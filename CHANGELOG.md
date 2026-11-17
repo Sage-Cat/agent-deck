@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `agent-deck needs-me [--json]` lists the sessions waiting for you, longest first, across every local profile and every configured remote (a host that does not answer in 3 s is listed under `errors`). `agent-deck voice state [--json]` reports the voice daemon's phase (`listening`, `hearing`, `thinking`, `speaking`, `resting`, `off`) and the session the mic is on. Both are read-only; see `docs/voice.md`.
+
 ## [1.16.40] - 2026-11-22
 
 ### Highlights
