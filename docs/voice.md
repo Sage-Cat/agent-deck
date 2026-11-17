@@ -2,6 +2,7 @@
 
 ```
 agent-deck voice state [--json]
+agent-deck voice do [--json] [--dry-run] [--from …] [--on <id>] [--pending <token>] [--answer-delay-ms <n>] "<sentence>"
 agent-deck needs-me [--json] [--timeout 3s]
 ```
 
@@ -41,3 +42,7 @@ Sessions whose status is `waiting`, longest first, across every local profile an
 **Errors.** `errors` entries carry fixed words: `timeout`; `unreachable` (a remote that could not be asked: ssh failed, or its agent-deck is missing or exited non-zero); `bad-reply` (the reply was not a session list); `failed` (a local profile that could not be listed, or a source that crashed, local or remote). A remote is `host: "<name>"`; this machine is `host: ""` plus `profile`. Raw ssh text is never shown. `--timeout` is more than 0 and at most 3 s. Plain text prints one line per session (`title [host]: reason, waiting 2m`); errors go to stderr.
 
 The Go entry point is `needsme.Collect(ctx, needsme.Options{Sources: needsme.DefaultSources(self, profile)})` in `internal/needsme`. Voice uses `needsme.ProfileSources(self, profile)` instead: the current profile only, plus the remotes. Voice never lists or targets a session of another local profile.
+
+## voice do
+
+The voice desk: one heard sentence in, one deck action and the short line to speak out. See [voice-desk.md](voice-desk.md).
