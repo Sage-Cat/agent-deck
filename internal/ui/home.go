@@ -147,7 +147,7 @@ const (
 const leftGutterWidth = 2
 
 // minSessionTitleWidth is the floor the session title cell keeps in narrow
-// list columns. The account badge (" [account:...]") is the first thing
+// list columns. The account badge is the first thing
 // shortened, then dropped, when the row runs out of room — never the title,
 // which is the one piece of the row a user can't do without (#2201).
 const minSessionTitleWidth = 12
