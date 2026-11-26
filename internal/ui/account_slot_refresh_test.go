@@ -62,7 +62,7 @@ func TestAccountSlotsConfigurationTransition(t *testing.T) {
 					h.renderSessionItem(&row, h.flatItems[i], selected, h.getSessionRenderSnapshot(), 240)
 					require.Contains(t, row.String(), "cached title")
 					if inst == inherited && !tc.configured {
-						require.NotContains(t, row.String(), "[account:")
+						require.NotContains(t, row.String(), "[inherited]")
 					} else {
 						require.Contains(t, row.String(), strings.TrimSpace(want.accountDisplay.badge))
 					}

@@ -22,7 +22,7 @@ func TestStoredAccountRemoteRowDoesNotInventSlot(t *testing.T) {
 			h.renderRemoteSessionItem(&b, session.Item{Type: session.ItemTypeRemoteSession, RemoteSession: &remote, RemoteName: "dev"}, selected)
 			row := strings.TrimSuffix(b.String(), "\n")
 			require.Contains(t, row, "remote日本")
-			require.NotContains(t, row, "[account:")
+			require.NotContains(t, row, "[inherited]")
 			require.NotContains(t, row, "private-local-slot")
 			require.NotContains(t, row, "inherited")
 			require.True(t, utf8.ValidString(row))
