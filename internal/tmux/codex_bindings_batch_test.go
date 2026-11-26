@@ -86,10 +86,10 @@ if [ "$1" = -u ]; then shift; fi
 if [ "$1" = -L ]; then shift 2; fi
 case "$1" in
 list-sessions)
- printf 'agentdeck_unbound\tglobal-leak\n'
- printf 'agentdeck_bound\tbound-id\n'
- printf 'agentdeck_same\tglobal-leak\n'
- printf 'other\tglobal-leak\n' ;;
+ printf 'agentdeck_unbound|global-leak\n'
+ printf 'agentdeck_bound|bound-id\n'
+ printf 'agentdeck_same|global-leak\n'
+ printf 'other|global-leak\n' ;;
 show-environment)
  if [ "$2" = -g ]; then printf 'CODEX_SESSION_ID=global-leak\n'; exit 0; fi
  # A key-less per-session read lists that session's environment, exit 0.

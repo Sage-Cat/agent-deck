@@ -1,6 +1,7 @@
 package statedb
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -17,11 +18,15 @@ import (
 // LoadInstanceByID returns the row with the given id, or (nil, nil) if it
 // does not exist. Any other error (driver, schema, etc.) is returned as-is.
 func (s *StateDB) LoadInstanceByID(id string) (*InstanceRow, error) {
+	return loadInstanceByID(s.db.QueryRowContext, id)
+}
+
+func loadInstanceByID(queryRow func(context.Context, string, ...any) *sql.Row, id string) (*InstanceRow, error) {
 	row := &InstanceRow{}
 	var createdUnix, accessedUnix, archivedUnix int64
 	var toolDataStr string
 	var isConductorInt, noTransitionNotifyInt, titleLockedInt, autoNameInt int
-	err := s.db.QueryRow(`
+	err := queryRow(context.Background(), `
 		SELECT id, title, project_path, group_path, sort_order,
 			command, wrapper, tool, status, tmux_session, tmux_socket_name,
 			created_at, last_accessed,

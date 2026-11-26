@@ -216,6 +216,31 @@ branch_prefix       = "fork/" # auto branch name = <branch_prefix><sanitized-tit
 > **Web/API fork** (`POST /api/sessions/{id}/fork`) is plain tool-native fork — it does **not** apply `[fork]` worktree/state/Docker defaults (those are TUI quick-fork/dialog scope).
 > **Codex** forking requires a codex CLI with `codex fork <session-id>` support.
 
+## Exact conversation resume
+
+Use this command to restore a stopped local Claude Code or Codex session when you
+know the complete Agent Deck session ID and the UUID of its existing conversation.
+
+```sh
+agent-deck -p PROFILE session start FULL_ID --expected-native-id UUID --json
+```
+
+Automation can additionally require the saved provider, account and group with
+`--expected-native-tool claude --expected-account= --expected-group GROUP`.
+Supply the provider and account together. An empty account selects a row
+that uses its existing default account resolution.
+
+Exact resume checks the stored binding, local conversation artifact and
+process ownership. It refuses missing or ambiguous artifacts, queued or archived
+sessions, known authentication holds, live targets and unsupported launch
+configurations. The native command receives the exact UUID. Custom session
+commands and additional arguments are refused. A configured single-executable
+launcher must preserve the native command arguments and account resolution.
+
+A successful JSON response includes `native_id` and `tmux`. It confirms the
+resume command spawned a live pane. Provider readiness is reported by the
+session's usual status checks.
+
 ## Archive Sessions
 
 Done with a session but not ready to delete it? Archive it. Archiving stops the tmux process and hides the session from the default list — the conversation, metadata, worktree, and parent linkage are all preserved.
