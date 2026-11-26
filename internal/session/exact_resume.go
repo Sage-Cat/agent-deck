@@ -256,8 +256,9 @@ func (i *Instance) buildExactClaudeResumeCommand(nativeID string) (string, error
 		return "", errors.New("exact resume requires a single Claude executable or launcher")
 	}
 	cfgDir := GetClaudeConfigDirForInstance(i)
-	path := exactClaudeTranscriptPath(cfgDir, i.EffectiveWorkingDir(), nativeID)
-	if path == "" || !claudeTranscriptHasExactMessage(path, nativeID) {
+	workDir := i.EffectiveWorkingDir()
+	path := exactClaudeTranscriptPath(cfgDir, workDir, nativeID)
+	if path == "" || !claudeTranscriptHasExactMessage(path, nativeID, workDir) {
 		return "", errors.New("the expected Claude conversation has no verified transcript in this account and working directory")
 	}
 	if continuedInSuccessor(filepath.Join(cfgDir, "projects"), path) != "" {
@@ -284,7 +285,7 @@ func (i *Instance) buildExactClaudeResumeCommand(nativeID string) (string, error
 	return env + shellescape.Quote(launcher) + " --resume " + shellescape.Quote(nativeID) + i.buildClaudeExtraFlags(opts) + "; }", nil
 }
 
-func claudeTranscriptHasExactMessage(path, nativeID string) bool {
+func claudeTranscriptHasExactMessage(path, nativeID, workDir string) bool {
 	f, err := os.Open(path)
 	if err != nil {
 		return false
@@ -294,12 +295,20 @@ func claudeTranscriptHasExactMessage(path, nativeID string) bool {
 	scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
 	for scanner.Scan() {
 		var record struct {
-			Type      string `json:"type"`
-			SessionID string `json:"sessionId"`
+			Type        string `json:"type"`
+			SessionID   string `json:"sessionId"`
+			Cwd         string `json:"cwd"`
+			IsSidechain bool   `json:"isSidechain"`
 		}
-		if json.Unmarshal(scanner.Bytes(), &record) == nil &&
-			(record.Type == "user" || record.Type == "assistant") && record.SessionID != "" {
-			return record.SessionID == nativeID
+		if json.Unmarshal(scanner.Bytes(), &record) != nil || record.IsSidechain ||
+			(record.Type != "user" && record.Type != "assistant") || record.SessionID == "" {
+			continue
+		}
+		if record.SessionID != nativeID {
+			return false
+		}
+		if record.Cwd != "" {
+			return sameClaudeCWD(record.Cwd, workDir)
 		}
 	}
 	return false

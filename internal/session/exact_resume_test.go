@@ -150,6 +150,22 @@ func TestExactResumeRefusesChangedBinding(t *testing.T) {
 	require.ErrorContains(t, err, "queued start")
 }
 
+func TestExactResumeRefusesClaudeProjectSlugCollision(t *testing.T) {
+	home := withIsolatedHomeAndConfig(t, "")
+	root := t.TempDir()
+	project := filepath.Join(root, "project-folder")
+	other := filepath.Join(root, "project", "folder")
+	require.NoError(t, os.MkdirAll(project, 0o700))
+	require.NoError(t, os.MkdirAll(other, 0o700))
+	require.Equal(t, ConvertToClaudeDirName(project), ConvertToClaudeDirName(other))
+	inst := NewInstanceWithTool("exact native", project, "claude")
+	inst.ClaudeSessionID = exactFixtureUUID
+	writeExactNativeFixture(t, home, other, "claude", exactFixtureUUID)
+
+	_, err := inst.buildExactResumeCommand(exactFixtureUUID)
+	require.ErrorContains(t, err, "no verified transcript")
+}
+
 func TestExactResumeRefusesCodexChildOrDisappearingArtifact(t *testing.T) {
 	project := t.TempDir()
 	dir := t.TempDir()

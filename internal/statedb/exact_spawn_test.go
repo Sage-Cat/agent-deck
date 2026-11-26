@@ -26,8 +26,16 @@ func TestExactSpawnRefusesRegistryChange(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "starting", expected.Status)
 	require.Contains(t, string(expected.ToolData), "\"last_started_at\"")
-	old.Account = "different-account"
-	require.NoError(t, db.InsertInstanceRow(old))
+	transitioned := CloneInstanceRow(expected)
+	transitioned.Status = "stopped"
+	require.NoError(t, db.InsertInstanceRow(transitioned))
+	started, err = db.SpawnExactSession(expected, launch)
+	require.ErrorContains(t, err, "stored session changed")
+	require.False(t, started)
+
+	changedAccount := CloneInstanceRow(expected)
+	changedAccount.Account = "different-account"
+	require.NoError(t, db.InsertInstanceRow(changedAccount))
 	started, err = db.SpawnExactSession(expected, launch)
 	require.ErrorContains(t, err, "stored session changed")
 	require.False(t, started)

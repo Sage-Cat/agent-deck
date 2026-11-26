@@ -38,7 +38,7 @@ func (s *StateDB) SpawnExactSession(expected *InstanceRow, launch func() error) 
 		row.TmuxSession != expected.TmuxSession || row.TmuxSocketName != expected.TmuxSocketName ||
 		row.ProjectPath != expected.ProjectPath || row.WorktreePath != expected.WorktreePath ||
 		row.ParentSessionID != expected.ParentSessionID || row.IsConductor != expected.IsConductor ||
-		row.Status == "queued" || !row.ArchivedAt.IsZero() || !bytes.Equal(row.ToolData, expected.ToolData) {
+		row.Status != expected.Status || !row.ArchivedAt.IsZero() || !bytes.Equal(row.ToolData, expected.ToolData) {
 		return false, errors.New("stored session changed during exact resume; launch was refused")
 	}
 	if err := launch(); err != nil {
