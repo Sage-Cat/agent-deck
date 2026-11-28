@@ -184,6 +184,7 @@ func cliSessionStop(profile string, args []string) {
 	fs.Var(&jsonOutput, "json", "Output as JSON")
 	quiet := fs.Bool("quiet", false, "Minimal output")
 	quietShort := fs.Bool("q", false, "Minimal output (short)")
+	deadOnly := fs.Bool("dead-only", false, deadOnlyFlagUsage)
 
 	fs.Usage = func() {
 		fmt.Println("Usage: agent-deck session stop <id|title> [options]")
@@ -199,6 +200,13 @@ func cliSessionStop(profile string, args []string) {
 	}
 
 	out := NewCLIOutput(jsonOutput.enabled(), *quiet || *quietShort)
+
+	// --dead-only is a status-only write; it bypasses the stop command (and
+	// its kill, queue drain and telemetry) and always uses the legacy JSON.
+	if *deadOnly {
+		runSessionStopDeadOnly(profile, fs.Arg(0), out)
+		return
+	}
 
 	res := runCore(profile, &jsonOutput, core.IDSessionStop, core.SessionStopIn{Profile: profile, Session: fs.Arg(0)}, func(ev core.Event) {
 		if ev.Kind == core.EventQueueDrainFailed {

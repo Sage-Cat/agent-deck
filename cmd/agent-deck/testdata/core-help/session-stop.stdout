@@ -3,6 +3,8 @@ Usage: agent-deck session stop <id|title> [options]
 Stop/kill a session's process (tmux session remains).
 
 Options:
+  -dead-only
+    	Only mark a session whose process is already gone as stopped; never kills, fails if it is alive
   -json
     	Output as JSON
   -q	Minimal output (short)

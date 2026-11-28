@@ -301,6 +301,7 @@ func handleSessionStop(profile string, args []string) {
 	jsonOutput := fs.Bool("json", false, "Output as JSON")
 	quiet := fs.Bool("quiet", false, "Minimal output")
 	quietShort := fs.Bool("q", false, "Minimal output (short)")
+	deadOnly := fs.Bool("dead-only", false, deadOnlyFlagUsage)
 
 	fs.Usage = func() {
 		fmt.Println("Usage: agent-deck session stop <id|title> [options]")
@@ -318,6 +319,11 @@ func handleSessionStop(profile string, args []string) {
 	identifier := fs.Arg(0)
 	quietMode := *quiet || *quietShort
 	out := NewCLIOutput(*jsonOutput, quietMode)
+
+	if *deadOnly {
+		runSessionStopDeadOnly(profile, identifier, out)
+		return
+	}
 
 	// Load sessions
 	storage, instances, groups, err := loadSessionData(profile)

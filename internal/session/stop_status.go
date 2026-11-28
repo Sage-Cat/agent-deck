@@ -1,6 +1,10 @@
 package session
 
-import "github.com/asheshgoplani/agent-deck/internal/tmux"
+import (
+	"fmt"
+
+	"github.com/asheshgoplani/agent-deck/internal/tmux"
+)
 
 // Defect 317: a stop kills the pane and then saves stopped. Another process
 // (the notify daemon, a TUI) that samples the pane in between sees it gone
@@ -118,4 +122,104 @@ func stopPaneGone(storage *Storage, inst *Instance, pre StopPreKill) bool {
 		}
 	}
 	return true
+}
+
+// DeadStopRefusal is why MarkDeadStopped did not record stopped.
+type DeadStopRefusal int
+
+const (
+	// DeadStopRunning: the session's tmux session is alive.
+	DeadStopRunning DeadStopRefusal = iota + 1
+	// DeadStopIndeterminate: the probe could not prove absence (error, or the
+	// absence is only this process's view of a foreign tmux server).
+	DeadStopIndeterminate
+	// DeadStopChanged: the row changed after it was read; nothing was written.
+	DeadStopChanged
+)
+
+// DeadStopError carries the refusal of MarkDeadStopped.
+type DeadStopError struct {
+	Kind  DeadStopRefusal
+	Title string
+	Cause error
+}
+
+func (e *DeadStopError) Error() string {
+	switch e.Kind {
+	case DeadStopRunning:
+		return fmt.Sprintf("session '%s' is running; --dead-only never stops a live session", e.Title)
+	case DeadStopIndeterminate:
+		msg := fmt.Sprintf("cannot tell whether session '%s' is alive; --dead-only refuses without proof of absence", e.Title)
+		if e.Cause != nil {
+			msg += ": " + e.Cause.Error()
+		}
+		return msg
+	default:
+		return fmt.Sprintf("session '%s' changed concurrently; not marking stopped", e.Title)
+	}
+}
+
+// DeadStopAfterProbeHook runs between MarkDeadStopped's probe and its write
+// (tests only: it lets a test change the row in that window).
+var DeadStopAfterProbeHook func(id string)
+
+// probeDeadStop reports whether inst's tmux session is proven absent. A
+// session with no tmux object was never started and counts as absent.
+func probeDeadStop(inst *Instance) *DeadStopError {
+	ts := inst.GetTmuxSession()
+	if ts == nil {
+		return nil
+	}
+	alive, err := ts.ProbeExists()
+	if err != nil {
+		return &DeadStopError{Kind: DeadStopIndeterminate, Title: inst.Title, Cause: err}
+	}
+	if alive {
+		return &DeadStopError{Kind: DeadStopRunning, Title: inst.Title}
+	}
+	if ts.AbsenceIsForeignServer() {
+		return &DeadStopError{Kind: DeadStopIndeterminate, Title: inst.Title,
+			Cause: fmt.Errorf("session is alive on the default tmux server this process does not follow")}
+	}
+	return nil
+}
+
+// MarkDeadStopped records stopped for a session whose process is already gone
+// (no tmux session, e.g. after a reboot), without any kill. The row is read
+// first (status S0), then the session is probed, and only a proven absence
+// writes S0 -> stopped as a compare-and-swap through WriteStatusIfCurrent, so
+// the status-change observers fire as for a normal stop. A live or
+// indeterminate probe, or a row that changed since the read, is refused with
+// a *DeadStopError and nothing is written. It returns the status S0.
+func MarkDeadStopped(storage *Storage, inst *Instance) (prior string, err error) {
+	if storage == nil || storage.GetDB() == nil || inst == nil {
+		return "", fmt.Errorf("session storage unavailable")
+	}
+	db := storage.GetDB()
+	row, err := db.LoadInstanceByID(inst.ID)
+	if err != nil {
+		return "", fmt.Errorf("failed to read session status: %w", err)
+	}
+	if row == nil {
+		return "", fmt.Errorf("session %s not found in storage", inst.ID)
+	}
+	if refusal := probeDeadStop(inst); refusal != nil {
+		return "", refusal
+	}
+	if DeadStopAfterProbeHook != nil {
+		DeadStopAfterProbeHook(inst.ID)
+	}
+	stopped := string(StatusStopped)
+	if row.Status == stopped {
+		return stopped, nil
+	}
+	applied, err := db.WriteStatusIfCurrent(inst.ID, row.Status, stopped, inst.Tool)
+	if err != nil {
+		return "", fmt.Errorf("failed to write stopped status: %w", err)
+	}
+	if !applied {
+		return "", &DeadStopError{Kind: DeadStopChanged, Title: inst.Title}
+	}
+	inst.Status = StatusStopped
+	return row.Status, nil
 }
