@@ -1514,7 +1514,7 @@ func TestBuildCodexCommand_UsesConfiguredCommandForBuiltinCodex(t *testing.T) {
 
 	inst := NewInstanceWithTool("configured", "/tmp/configured", "codex")
 	cmd := inst.buildCodexCommand("codex")
-	if !strings.Contains(cmd, "codex-v2 --yolo") {
+	if !strings.Contains(cmd, "codex-v2 --no-daemon --yolo") {
 		t.Fatalf("configured Codex command should be used with yolo flag, got %q", cmd)
 	}
 	if strings.Contains(cmd, " codex --yolo") {
@@ -1641,7 +1641,7 @@ func TestBuildCodexCommand_ConfiguredCommandResume(t *testing.T) {
 	// pins the configured-command/CODEX_HOME adjacency, so switch it off.
 	inst.IdentityInjectionDisabled = true
 	cmd := inst.buildCodexCommand("codex")
-	if !strings.Contains(cmd, "codex-v2 resume "+id) {
+	if !strings.Contains(cmd, "codex-v2 --no-daemon resume "+id) {
 		t.Fatalf("configured Codex command should be used for resume, got %q", cmd)
 	}
 }
@@ -1703,7 +1703,7 @@ func TestBuildCodexCommand_InlineCodexHomeForRolloutCheck(t *testing.T) {
 	// pins the configured-command/CODEX_HOME adjacency, so switch it off.
 	inst.IdentityInjectionDisabled = true
 	cmd := inst.buildCodexCommand("codex")
-	if !strings.Contains(cmd, "CODEX_HOME="+codexHome+" codex resume "+id) {
+	if !strings.Contains(cmd, "CODEX_HOME="+codexHome+" codex --no-daemon resume "+id) {
 		t.Fatalf("inline CODEX_HOME command should resume from configured home, got %q", cmd)
 	}
 }
@@ -1740,7 +1740,7 @@ func TestBuildCodexCommand_QuotedInlineCodexHomeWithSpaces(t *testing.T) {
 	// pins the configured-command/CODEX_HOME adjacency, so switch it off.
 	inst.IdentityInjectionDisabled = true
 	cmd := inst.buildCodexCommand("codex")
-	if !strings.Contains(cmd, `CODEX_HOME="`+codexHome+`" codex resume `+id) {
+	if !strings.Contains(cmd, `CODEX_HOME="`+codexHome+`" codex --no-daemon resume `+id) {
 		t.Fatalf("quoted inline CODEX_HOME command should resume from configured home, got %q", cmd)
 	}
 	if inst.CodexSessionID != id {

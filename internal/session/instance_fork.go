@@ -595,10 +595,10 @@ func (i *Instance) buildCodexForkCommandForTarget(target *Instance, baseCommand 
 	// identities are config-defined — keep the generated fork command injection-safe.
 	envPrefix += fmt.Sprintf("AGENTDECK_INSTANCE_ID=%s AGENTDECK_TITLE=%s AGENTDECK_TOOL=%s AGENTDECK_PROFILE=%s ",
 		shellescape.Quote(target.ID), shellescape.Quote(target.Title), shellescape.Quote(target.Tool), shellescape.Quote(sessionProfileEnvValue()))
-	yoloFlag := target.resolveCodexYoloFlag()
+	command := target.resolveCodexCommand(baseCommand)
+	yoloFlag := codexNoDaemonFlag(command) + target.resolveCodexYoloFlag()
 	modelFlag := target.resolveCodexModelFlag()
 	reasoningFlag := target.resolveCodexReasoningEffortFlag()
-	command := target.resolveCodexCommand(baseCommand)
 	if codexHome := target.codexHomeToExport(); codexHome != "" {
 		if err := os.MkdirAll(codexHome, 0o755); err != nil {
 			sessionLog.Warn("codex_home_mkdir_failed",

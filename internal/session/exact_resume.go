@@ -336,7 +336,7 @@ func (i *Instance) buildExactCodexResumeCommand(nativeID string) (string, error)
 	env := i.buildEnvSourceCommand() + exactArtifactGuard(path) + fmt.Sprintf(
 		"AGENTDECK_INSTANCE_ID=%s AGENTDECK_TITLE=%s AGENTDECK_TOOL=codex AGENTDECK_PROFILE=%s CODEX_HOME=%s ",
 		shellescape.Quote(i.ID), shellescape.Quote(i.Title), shellescape.Quote(sessionProfileEnvValue()), shellescape.Quote(home))
-	flags := i.resolveCodexYoloFlag() + i.resolveCodexModelFlag() + i.resolveCodexReasoningEffortFlag() +
+	flags := codexNoDaemonFlag(launcher) + i.resolveCodexYoloFlag() + i.resolveCodexModelFlag() + i.resolveCodexReasoningEffortFlag() +
 		i.codexIdentityFlag(home, i.EffectiveWorkingDir())
 	return env + shellescape.Quote(launcher) + flags + " resume " + shellescape.Quote(nativeID), nil
 }

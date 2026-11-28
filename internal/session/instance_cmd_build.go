@@ -986,6 +986,25 @@ func (i *Instance) resolveCodexYoloFlag() string {
 	return ""
 }
 
+// codexNoDaemonFlag returns " --no-daemon" for a Codex launch command.
+//
+// Codex 0.171+ attaches the TUI by default to one shared managed daemon
+// (`codex app-server --listen unix:// --managed-daemon`) per CODEX_HOME. That
+// daemon is setsid'd, carries the environment of whichever session started it
+// (including its AGENTDECK_INSTANCE_ID), holds the rollout files of every TUI
+// open and outlives the TUI. It breaks the open-file probe, the ownership
+// receipts and the notify hook's session lookup. `--no-daemon` runs the
+// app-server inside each TUI instead. The flag is skipped when the command
+// already carries `--no-daemon`, or `--remote` (incompatible with it).
+func codexNoDaemonFlag(command string) string {
+	for _, word := range strings.Fields(command) {
+		if word == "--no-daemon" || word == "--remote" || strings.HasPrefix(word, "--remote=") {
+			return ""
+		}
+	}
+	return " --no-daemon"
+}
+
 func (i *Instance) resolveCodexModelFlag() string {
 	opts := i.GetCodexOptions()
 	if opts != nil && strings.TrimSpace(opts.Model) != "" {
@@ -1203,10 +1222,10 @@ func (i *Instance) buildCodexCommand(baseCommand string) string {
 		envPrefix += "CODEX_HOME=" + shellescape.Quote(codexHome) + " "
 	}
 
-	yoloFlag := i.resolveCodexYoloFlag()
+	command := i.resolveCodexCommand(baseCommand)
+	yoloFlag := codexNoDaemonFlag(command) + i.resolveCodexYoloFlag()
 	modelFlag := i.resolveCodexModelFlag()
 	reasoningFlag := i.resolveCodexReasoningEffortFlag()
-	command := i.resolveCodexCommand(baseCommand)
 	// Must be the home this launch exports (above), not the process-wide one:
 	// the gates below decide whether a rollout exists, and looking in the wrong
 	// home destroys a live binding (#1929).

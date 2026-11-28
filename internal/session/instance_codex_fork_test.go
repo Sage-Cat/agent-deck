@@ -126,7 +126,7 @@ func TestCreateForkedCodexInstance_UsesConfiguredCodexHome(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateForkedCodexInstanceWithOptions: %v", err)
 	}
-	want := `CODEX_HOME="` + codexHome + `" codex fork ` + sid
+	want := `CODEX_HOME="` + codexHome + `" codex --no-daemon fork ` + sid
 	if !strings.Contains(cmd, want) {
 		t.Fatalf("configured CODEX_HOME command must be preserved for fork; want %q in %q", want, cmd)
 	}
@@ -204,7 +204,7 @@ func TestCreateForkedCodexInstance_PreservesCompatibleToolIdentity(t *testing.T)
 	if !strings.Contains(cmd, "AGENTDECK_TOOL=my-codex") {
 		t.Fatalf("fork command must preserve AGENTDECK_TOOL identity; got %q", cmd)
 	}
-	if !strings.Contains(cmd, "codex-wrapper fork "+sid) {
+	if !strings.Contains(cmd, "codex-wrapper --no-daemon fork "+sid) {
 		t.Fatalf("fork command must use the compatible tool command; got %q", cmd)
 	}
 }
