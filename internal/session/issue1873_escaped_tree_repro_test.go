@@ -473,25 +473,19 @@ func startEscapedInstance(t *testing.T, w *escapedWrapper, id string) (*Instance
 	return inst, child
 }
 
-// TestIssue1873_RestartIsNotAdmittedWhileTheOwnedTreeSurvives is the
-// behavioural core of the report, written against the public seams only so it
-// runs unchanged on pre-fix code — where it fails, because the restart is
-// admitted and a second tree appears alongside the survivor.
-func TestIssue1873_RestartIsNotAdmittedWhileTheOwnedTreeSurvives(t *testing.T) {
+// TestIssue1873_RestartReapsTheOwnedTreeInsteadOfDuplicatingIt is the
+// behavioural core of the report: a restart never leaves two trees. Since #2921
+// it gets there by reaping the identity-matched survivor and replacing it, not
+// by refusing; the gate still refuses where the verdict is not a firm "owned".
+func TestIssue1873_RestartReapsTheOwnedTreeInsteadOfDuplicatingIt(t *testing.T) {
 	requireEscapedWrapperSupport(t)
 
 	w := newSynchronisedEscapedWrapper(t)
 	inst, survivor := startEscapedInstance(t, w, "test-1873-escaped")
 
-	err := inst.Restart()
-
-	require.Error(t, err,
-		"restart must not be admitted while an identity-matched owned process is still alive")
-	assert.Contains(t, strings.ToLower(err.Error()), "refused")
-	requireChildAlive(t, survivor, "a refused restart must not signal the survivor")
-	assert.False(t, paneAliveNow(inst.GetTmuxSession()),
-		"no replacement pane may exist: that is the second tree this issue is about")
-	assert.Len(t, w.children(), 1,
+	replacement := restartReapsSurvivorAndReplaces(t, inst, w, survivor)
+	assert.NotEqual(t, survivor.PID, replacement.PID)
+	assert.Equal(t, 1, liveWrappedTrees(w),
 		"exactly one wrapped tree may exist for this instance")
 }
 

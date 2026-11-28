@@ -542,6 +542,9 @@ func (i *Instance) restart(env map[string]string) (err error) {
 	// that spawns a second one. The gate runs before the generation bump and
 	// before any tmux work, so a refusal changes nothing at all: no kill, no
 	// respawn, no signal, and the receipt left intact for inspection.
+	// #2921: an explicit restart replaces the session's process anyway, so first
+	// reap verified survivors of the earlier spawn, as RestartFresh does.
+	i.reapOwnedSurvivorsBeforeRestart()
 	if err := i.guardOwnedProcessesBeforeSpawn("restart"); err != nil {
 		return err
 	}

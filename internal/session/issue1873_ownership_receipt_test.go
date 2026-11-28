@@ -47,17 +47,18 @@ func TestIssue1873_TwoFastDeathWavesLeaveExactlyOneOwnedTree(t *testing.T) {
 		"the escaped tree must be reported as an owned survivor: %s", status.Report.Describe())
 	assert.False(t, status.PaneAttached, "the pane this tree escaped from is gone")
 
-	err := inst.Restart()
-	require.Error(t, err, "restart must be refused while the owned tree is alive")
-	assert.True(t, IsOwnedProcessRecoveryRequired(err), "want a typed recovery error, got %T: %v", err, err)
-	requireChildAlive(t, wave1, "a refused restart signals nothing")
-	assert.Len(t, w.children(), 1, "no replacement tree may have been spawned")
+	// A restart reaps the identity-matched survivor (#2921) and replaces it.
+	wave1b := restartReapsSurvivorAndReplaces(t, inst, w, wave1)
+	assert.Equal(t, 1, liveWrappedTrees(w), "the restart must replace the tree, not add one")
+	status = inst.OwnershipStatus()
+	require.NotNil(t, status.Receipt)
+	require.Contains(t, survivorPIDs(status), wave1b.PID)
 
-	// Safe reaping: identity-checked, verified dead, receipt cleared.
+	// Safe reaping by hand: identity-checked, verified dead, receipt cleared.
 	report, err := inst.ReconcileOwnership()
 	require.NoError(t, err)
 	require.Equal(t, procowner.VerdictClear, report.Verdict, report.Describe())
-	requireChildGone(t, wave1, "reconciliation must terminate the owned tree")
+	requireChildGone(t, wave1b, "reconciliation must terminate the owned tree")
 	assert.Nil(t, inst.OwnershipStatus().Receipt, "a verified teardown clears the receipt")
 
 	// --- Wave 2 -----------------------------------------------------------
@@ -86,22 +87,22 @@ func TestIssue1873_TwoFastDeathWavesLeaveExactlyOneOwnedTree(t *testing.T) {
 	assert.NotContains(t, survivorPIDs(status), wave1.PID,
 		"the reaped generation leaves nothing behind in the new receipt")
 
-	err = inst.Restart()
-	require.Error(t, err, "the second wave's survivor blocks a restart exactly like the first")
-	assert.True(t, IsOwnedProcessRecoveryRequired(err))
+	wave2b := restartReapsSurvivorAndReplaces(t, inst, w, wave2)
+	assert.Equal(t, 1, liveWrappedTrees(w), "the second wave's restart must not duplicate either")
 
 	report, err = inst.ReconcileOwnership()
 	require.NoError(t, err)
 	require.Equal(t, procowner.VerdictClear, report.Verdict, report.Describe())
-	requireChildGone(t, wave2, "reconciliation must terminate the second wave's tree too")
+	requireChildGone(t, wave2b, "reconciliation must terminate the replacement tree too")
 	assert.Equal(t, 0, liveWrappedTrees(w), "no survivor from either wave is left behind")
 	assert.Nil(t, inst.OwnershipStatus().Receipt)
 }
 
-// Two restarts racing the same escaped tree: both must be refused, and neither
-// may spawn a replacement. The spawn lock serialises them; the gate is what
-// makes the second one's answer the same as the first's.
-func TestIssue1873_ConcurrentRestartsAreBothRefused(t *testing.T) {
+// Two restarts racing the same escaped tree: the spawn lock serialises them, so
+// the first reaps the survivor and replaces it, and the second must neither
+// resurrect the survivor nor leave the original tree alive. (#2921 made the
+// first one succeed; before, both were refused.)
+func TestIssue1873_ConcurrentRestartsNeverKeepTheSurvivor(t *testing.T) {
 	requireEscapedWrapperSupport(t)
 
 	w := newSynchronisedEscapedWrapper(t)
@@ -118,12 +119,14 @@ func TestIssue1873_ConcurrentRestartsAreBothRefused(t *testing.T) {
 	}
 	wg.Wait()
 
-	for n, err := range errs {
-		require.Error(t, err, "racing restart %d must be refused", n)
-		assert.True(t, IsOwnedProcessRecoveryRequired(err), "racing restart %d: %v", n, err)
+	succeeded := 0
+	for _, err := range errs {
+		if err == nil {
+			succeeded++
+		}
 	}
-	requireChildAlive(t, survivor, "neither racing restart may signal the survivor")
-	assert.Equal(t, 1, liveWrappedTrees(w), "no racing restart may spawn a second tree")
+	assert.GreaterOrEqual(t, succeeded, 1, "the restart that wins the lock reaps the survivor and proceeds: %v", errs)
+	requireChildGone(t, survivor, "the survivor of the earlier spawn must be reaped")
 }
 
 // The guard must not fire on a healthy session: its pane process and every live
