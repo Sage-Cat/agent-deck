@@ -8485,6 +8485,11 @@ func (h *Home) renderSessionItem(
 	default:
 		titleStyle = SessionTitleDefault
 	}
+	// The row that asks for an action is highlighted as a whole, not only by
+	// its "!" glyph. An explicit Instance.Color below still wins (#391).
+	if requestsAction(instStatus, instSubstate) && !inst.IsArchived() {
+		titleStyle = SessionTitleAction
+	}
 
 	// Issue #391: per-session color tint. When the user has set
 	// Instance.Color (validated CLI-side in isValidSessionColor), override

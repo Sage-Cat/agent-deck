@@ -84,10 +84,26 @@ func rowStatusGlyph(status session.Status, substate session.Substate, archived b
 		icon = "🔒"
 	}
 
+	// A session sitting at an open menu (a permission dialog, a question with
+	// choices, a Codex approval) asks the operator for an action: "!" in the
+	// action style instead of the waiting/idle circle. Gated on the coarse
+	// status like the error glyphs, so a stale cached menu substate never marks
+	// a running, stopped or errored row; archived still wins below.
+	if requestsAction(status, substate) {
+		icon, style = "!", SessionStatusAction
+	}
+
 	if archived {
 		icon, style = "■", SessionStatusStopped
 	}
 	return icon, style
+}
+
+// requestsAction reports whether a session asks the operator for an action:
+// it waits (or idles after a visit) at an open selection menu.
+func requestsAction(status session.Status, substate session.Substate) bool {
+	return (status == session.StatusWaiting || status == session.StatusIdle) &&
+		substate == session.SubstateInteractiveMenu
 }
 
 // remoteRowStatusGlyph is the remote-session entry point to rowStatusGlyph.

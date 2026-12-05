@@ -266,12 +266,14 @@ var (
 	SessionStatusIdle     lipgloss.Style
 	SessionStatusError    lipgloss.Style
 	SessionStatusStopped  lipgloss.Style
+	SessionStatusAction   lipgloss.Style // "!": the agent waits on an open menu
 	SessionStatusSelStyle lipgloss.Style
 
 	// Session title styles by state
 	SessionTitleDefault  lipgloss.Style
 	SessionTitleActive   lipgloss.Style
 	SessionTitleError    lipgloss.Style
+	SessionTitleAction   lipgloss.Style
 	SessionTitleSelStyle lipgloss.Style
 
 	// Selection indicator
@@ -515,12 +517,14 @@ func initStyles() {
 	SessionStatusIdle = lipgloss.NewStyle().Foreground(ColorTextDim)
 	SessionStatusError = lipgloss.NewStyle().Foreground(ColorRed)
 	SessionStatusStopped = lipgloss.NewStyle().Foreground(ColorTextDim)
+	SessionStatusAction = lipgloss.NewStyle().Foreground(ColorRed).Bold(true)
 	SessionStatusSelStyle = lipgloss.NewStyle().Foreground(ColorBg).Background(ColorAccent)
 
 	// Session title styles by state
 	SessionTitleDefault = lipgloss.NewStyle().Foreground(ColorText)
 	SessionTitleActive = lipgloss.NewStyle().Foreground(ColorText).Bold(true)
 	SessionTitleError = lipgloss.NewStyle().Foreground(ColorText).Underline(true)
+	SessionTitleAction = lipgloss.NewStyle().Foreground(ColorRed).Bold(true)
 	SessionTitleSelStyle = lipgloss.NewStyle().Bold(true).Foreground(ColorBg).Background(ColorAccent)
 
 	// Selection indicator
