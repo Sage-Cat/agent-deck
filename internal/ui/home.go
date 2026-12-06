@@ -9018,14 +9018,21 @@ func (h *Home) renderSessionItem(
 	// ⚡N: how many triggers wake this session (triggers_live.go). Read from
 	// the poll's cached map only; it shrinks and drops after the viewers
 	// badge and before the account badge.
+	// wf / wf!: the session belongs to a workflow, and ! says it waits for the
+	// user (workflow_rows.go). Zero width on every other row.
+	workflowBudget := badgeBudget
+	if badgeBudget >= 0 {
+		workflowBudget = max(0, badgeBudget-viewersWidth)
+	}
+	workflowBadgeText, workflowWidth := h.workflowRowBadge(inst, selected, workflowBudget)
 	triggersBudget := badgeBudget
 	if badgeBudget >= 0 {
-		triggersBudget = max(0, badgeBudget-viewersWidth)
+		triggersBudget = max(0, badgeBudget-viewersWidth-workflowWidth)
 	}
 	triggersBadgeText, triggersWidth := fitTriggersBadge(h.triggerBadges[inst.ID], selected, triggersBudget)
 	accountBudget := instState.accountDisplay.width
 	if badgeBudget >= 0 {
-		accountBudget = min(accountBudget, badgeBudget-viewersWidth-triggersWidth)
+		accountBudget = min(accountBudget, badgeBudget-viewersWidth-workflowWidth-triggersWidth)
 	}
 	accountBadge, accountWidth := instState.accountDisplay.fit(accountBudget)
 	if accountBadge != "" {
@@ -9038,12 +9045,12 @@ func (h *Home) renderSessionItem(
 	if voiceWidth > 0 {
 		wordsBudget := -1
 		if listWidth > 0 {
-			wordsBudget = max(0, listWidth-reserved-cellWidth(displayTitle)-viewersWidth-triggersWidth-accountWidth-1)
+			wordsBudget = max(0, listWidth-reserved-cellWidth(displayTitle)-viewersWidth-workflowWidth-triggersWidth-accountWidth-1)
 		}
 		voiceBadgeText, voiceWidth = fitVoiceBadge(voiceState, selected, -1, wordsBudget, h.voiceClock())
 	}
 	if listWidth > 0 {
-		budget := max(0, listWidth-reserved-voiceWidth-viewersWidth-triggersWidth-accountWidth-1)
+		budget := max(0, listWidth-reserved-voiceWidth-viewersWidth-workflowWidth-triggersWidth-accountWidth-1)
 		if cellWidth(displayTitle) > budget {
 			displayTitle = cellTruncate(displayTitle, budget, "…")
 		}
@@ -9054,7 +9061,7 @@ func (h *Home) renderSessionItem(
 	// The leading gutter (leftGutterWidth) keeps sessions aligned with group
 	// rows, which reserve the same gutter for root hotkey numbers.
 	row := fmt.Sprintf(
-		"%s%s%s%s%s%s %s%s%s%s%s%s%s%s%s%s%s%s%s%s%s",
+		"%s%s%s%s%s%s %s%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s",
 		strings.Repeat(" ", leftGutterWidth),
 		baseIndent,
 		selectionPrefix,
@@ -9072,6 +9079,7 @@ func (h *Home) renderSessionItem(
 		sshBadge,
 		agentBadge,
 		viewersBadgeText,
+		workflowBadgeText,
 		triggersBadgeText,
 		accountBadge,
 		timestampBadge,

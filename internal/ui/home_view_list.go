@@ -390,6 +390,8 @@ func (h *Home) renderGroupItem(
 	if !group.Expanded && h.voiceInLocalGroup(group.Path) {
 		countStr += h.voiceGroupMarker(selected)
 	}
+	// A collapsed workflows group hides a workflow that waits for the user.
+	countStr += h.workflowGroupMarker(group.Path, selected)
 	if h.compactEmbeddedSidebar() {
 		prefix := ""
 		if selected {
