@@ -166,7 +166,7 @@ func (p *WorkflowPanel) SetSize(width, height int) {
 	if p != nil {
 		p.width, p.height = width, height
 		if p.dialog != nil {
-			p.dialog.width, p.dialog.height = width, height
+			p.dialog.setSize(width, height)
 		}
 	}
 }
@@ -460,7 +460,7 @@ func (p *WorkflowPanel) openDialog() tea.Cmd {
 	}
 	p.dialogCfg = p.settings()
 	d := newWorkflowDialog(p.dialogCfg, p.repoDefault)
-	d.width, d.height = p.width, p.height
+	d.setSize(p.width, p.height)
 	p.dialog, p.mode = d, workflowModeCreate
 	return d.branchCmd()
 }
@@ -524,7 +524,7 @@ func (p *WorkflowPanel) updateConfirm(key tea.KeyMsg) tea.Cmd {
 }
 
 func (p *WorkflowPanel) updateDiff(key tea.KeyMsg) tea.Cmd {
-	page := max(p.height-8, 5)
+	page := p.diffRows()
 	switch key.String() {
 	case "esc", "q", "h", "backspace":
 		p.mode = workflowModeList
@@ -616,25 +616,39 @@ func (p *WorkflowPanel) View() string {
 	width := min(max(p.width-4, 40), 140)
 	inner := width - 4 // border + padding
 	box := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(ColorBorder).Padding(0, 1).Width(width)
-	rows := p.bodyRows()
 	switch p.mode {
 	case workflowModeDiff:
-		return box.Render(strings.Join(p.renderDiff(inner, rows), "\n"))
+		return box.Render(strings.Join(p.renderDiff(inner, p.diffRows()), "\n"))
 	case workflowModeConfirmCancel:
 		return box.Render(strings.Join(p.renderConfirm(inner), "\n"))
 	case workflowModeCreate:
 		return p.dialog.View()
 	}
-	return box.Render(strings.Join(p.renderList(inner, rows), "\n"))
+	return box.Render(strings.Join(p.renderList(inner), "\n"))
 }
 
-// bodyRows is how many rows the list or diff may use: the screen less the
-// frame, the title, the rule, the footer and the status.
-func (p *WorkflowPanel) bodyRows() int {
+// workflowChromeRows is what the list and the diff spend besides their body:
+// the border (2), the title, the rule above the body, the rule below it and
+// the key hints. The status rows come on top, up to workflowStatusRows.
+const (
+	workflowChromeRows = 6
+	workflowStatusRows = 3
+)
+
+// listRows is how many body rows the list may use beside statusRows of status.
+func (p *WorkflowPanel) listRows(statusRows int) int {
 	if p.height <= 0 {
 		return 30
 	}
-	return max(p.height-9, 4)
+	return max(p.height-workflowChromeRows-statusRows, 3)
+}
+
+// diffRows is how many diff lines fit on screen.
+func (p *WorkflowPanel) diffRows() int {
+	if p.height <= 0 {
+		return 30
+	}
+	return max(p.height-workflowChromeRows, 3)
 }
 
 func (p *WorkflowPanel) titleLine(width int) string {
@@ -661,40 +675,74 @@ func (p *WorkflowPanel) titleLine(width int) string {
 	return title + "  " + lipgloss.NewStyle().Foreground(ColorTextDim).Render(truncateDisplay(summary, max(width-12, 10), "…"))
 }
 
-func (p *WorkflowPanel) statusLine(width int) string {
-	if p.status == "" {
-		return ""
-	}
-	color := ColorGreen
-	if p.statusErr {
+// statusRows is the footer message, wrapped and cut to workflowStatusRows
+// rows: the last action's result, else a failed read (the list stays as last
+// read).
+func (p *WorkflowPanel) statusRows(width int) []string {
+	text, color := p.status, ColorGreen
+	switch {
+	case text != "" && p.statusErr:
 		color = ColorRed
+	case text == "" && p.loadErr != "" && p.loaded:
+		text, color = "cannot read workflows (showing the last read): "+p.loadErr, ColorRed
 	}
-	rows := wrapRows(p.status, width)
-	if len(rows) > 3 {
-		rows = rows[:3]
+	if text == "" {
+		return nil
 	}
-	return lipgloss.NewStyle().Foreground(color).Render(strings.Join(rows, "\n"))
+	rows := wrapRows(text, width)
+	if len(rows) > workflowStatusRows {
+		rows = rows[:workflowStatusRows]
+	}
+	for i, r := range rows {
+		rows[i] = lipgloss.NewStyle().Foreground(color).Render(truncateDisplay(r, width, "…"))
+	}
+	return rows
 }
 
-func (p *WorkflowPanel) hints(v *workflow.View) string {
-	parts := []string{"j/k move"}
-	if v != nil {
-		pause := "p pause"
-		if v.Workflow.Paused {
-			pause = "p resume"
+// hints is the key line. On a narrow panel the least used keys drop out
+// before the line is cut, so the ones that end or leave it stay.
+func (p *WorkflowPanel) hints(v *workflow.View, width int) string {
+	pause := "p pause"
+	if v != nil && v.Workflow.Paused {
+		pause = "p resume"
+	}
+	// In dropping order: first to go first.
+	type hint struct {
+		text string
+		item bool // needs a selected workflow
+	}
+	all := []hint{{"e export", true}, {"r retry", true}, {"d diff", true}, {"o open", true}, {"j/k move", false},
+		{pause, true}, {"x cancel", true}, {"n new", false}, {"esc close", false}}
+	drop := 0
+	for {
+		var parts []string
+		// Display order: movement and the per-workflow keys first, esc last.
+		order := []int{4, 3, 2, 5, 6, 1, 0, 7, 8}
+		for _, i := range order {
+			if i < drop && i != 8 {
+				continue
+			}
+			if all[i].item && v == nil {
+				continue
+			}
+			parts = append(parts, all[i].text)
 		}
-		parts = append(parts, "o open", "d diff", pause, "x cancel", "r retry", "e export")
+		line := strings.Join(parts, " · ")
+		if lipgloss.Width(line) <= width || drop >= len(all) {
+			return lipgloss.NewStyle().Foreground(ColorTextDim).Render(truncateDisplay(line, width, "…"))
+		}
+		drop++
 	}
-	parts = append(parts, "n new", "esc close")
-	return lipgloss.NewStyle().Foreground(ColorTextDim).Render(strings.Join(parts, " · "))
 }
 
-func (p *WorkflowPanel) renderList(width, rows int) []string {
+func (p *WorkflowPanel) renderList(width int) []string {
+	status := p.statusRows(width)
+	rows := p.listRows(len(status))
 	out := []string{p.titleLine(width), strings.Repeat("─", width)}
 	var body []string
 	selHeader := 0
 	switch {
-	case p.loadErr != "":
+	case !p.loaded && p.loadErr != "":
 		body = wrapRows(lipgloss.NewStyle().Foreground(ColorRed).Render("cannot read workflows: "+p.loadErr), width)
 	case !p.loaded:
 		body = []string{lipgloss.NewStyle().Foreground(ColorTextDim).Render("loading…")}
@@ -721,10 +769,8 @@ func (p *WorkflowPanel) renderList(width, rows int) []string {
 		out = append(out, body...)
 	}
 	out = append(out, strings.Repeat("─", width))
-	if s := p.statusLine(width); s != "" {
-		out = append(out, s)
-	}
-	return append(out, p.hints(p.selected()))
+	out = append(out, status...)
+	return append(out, p.hints(p.selected(), width))
 }
 
 func (p *WorkflowPanel) renderConfirm(width int) []string {
@@ -757,6 +803,6 @@ func (p *WorkflowPanel) renderDiff(width, rows int) []string {
 		out = append(out, line)
 	}
 	out = append(out, strings.Repeat("─", width),
-		lipgloss.NewStyle().Foreground(ColorTextDim).Render(fmt.Sprintf("j/k scroll · pgup/pgdn page · esc back · %d/%d", min(p.diffScroll+rows, len(p.diffLines)), len(p.diffLines))))
+		lipgloss.NewStyle().Foreground(ColorTextDim).Render(truncateDisplay(fmt.Sprintf("%d/%d · j/k scroll · pgup/pgdn page · esc back", min(p.diffScroll+rows, len(p.diffLines)), len(p.diffLines)), width, "…")))
 	return out
 }

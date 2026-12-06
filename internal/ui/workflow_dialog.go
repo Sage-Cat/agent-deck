@@ -125,6 +125,7 @@ func newWorkflowDialog(cfg session.WorkflowSettings, repo string) *workflowDialo
 		}
 		d.applyPreset()
 	}
+	d.setSize(0, 0)
 	d.setFocus(0)
 	return d
 }
@@ -431,8 +432,29 @@ func (d *workflowDialog) Update(key tea.KeyMsg) (submit, closeForm bool, cmd tea
 	return false, false, cmd
 }
 
+// workflowDialogLabelW is the width of the label column.
+const workflowDialogLabelW = 10
+
 func (d *workflowDialog) boxWidth() int {
 	return fitDialogWidth(104, 60, d.width)
+}
+
+// fieldWidth is the room an input has beside its label.
+func (d *workflowDialog) fieldWidth() int {
+	return max(d.boxWidth()-4-workflowDialogLabelW-1, 10)
+}
+
+// setSize records the screen size and sizes the real inputs to the box, so a
+// value longer than the field scrolls inside it instead of widening the row.
+func (d *workflowDialog) setSize(width, height int) {
+	d.width, d.height = width, height
+	fieldW := d.fieldWidth()
+	for _, f := range workflowDialogOrder {
+		if in := d.input(f); in != nil {
+			in.Width = max(fieldW-2, 5) // the cursor takes a cell
+		}
+	}
+	d.goal.SetWidth(fieldW)
 }
 
 // View renders the form.
@@ -442,8 +464,8 @@ func (d *workflowDialog) View() string {
 	inner := boxW - 4
 	label := lipgloss.NewStyle().Foreground(ColorTextDim)
 	focusLabel := lipgloss.NewStyle().Foreground(ColorAccent).Bold(true)
-	const labelW = 10
-	fieldW := max(inner-labelW-1, 10)
+	const labelW = workflowDialogLabelW
+	fieldW := d.fieldWidth()
 
 	row := func(f workflowDialogField, name, content string) string {
 		st := label
@@ -452,11 +474,7 @@ func (d *workflowDialog) View() string {
 		}
 		return st.Render(padRight(name, labelW)) + content
 	}
-	in := func(f workflowDialogField) string {
-		m := *d.input(f)
-		m.Width = max(fieldW-1, 5)
-		return m.View()
-	}
+	in := func(f workflowDialogField) string { return d.input(f).View() }
 
 	var body []string
 	focusRow := 0
@@ -468,9 +486,7 @@ func (d *workflowDialog) View() string {
 	}
 	add(wfFieldProject, row(wfFieldProject, "Project", in(wfFieldProject)))
 	add(wfFieldTarget, row(wfFieldTarget, "Target", in(wfFieldTarget)))
-	g := d.goal
-	g.SetWidth(max(fieldW, 10))
-	goalRows := strings.Split(g.View(), "\n")
+	goalRows := strings.Split(d.goal.View(), "\n")
 	goalRows[0] = row(wfFieldGoal, "Goal", goalRows[0])
 	for i := 1; i < len(goalRows); i++ {
 		goalRows[i] = strings.Repeat(" ", labelW) + goalRows[i]
