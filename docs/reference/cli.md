@@ -5052,6 +5052,14 @@ Options:
     	Attach to the session after starting (requires an interactive terminal)
   -auto
     	Enable Never Ask mode when starting Kimi sessions
+  -expected-account string
+    	Require this account with --expected-native-id and --expected-native-tool
+  -expected-group string
+    	Require this stored group with --expected-native-id
+  -expected-native-id string
+    	Resume only the bound Claude or Codex UUID; requires the full Agent Deck ID
+  -expected-native-tool string
+    	Require this provider with --expected-native-id and --expected-account
   -ignore-budget
     	Send even when an enforced [costs.budgets] limit is spent (for messages a person starts)
   -json
@@ -5076,6 +5084,7 @@ Examples:
   agent-deck session start my-project -m "Explain this codebase"
   agent-deck session start my-project --message-file task.md   # long prompt from file, no shell quoting
   git diff | agent-deck session start my-project --message-file -   # initial message from stdin
+  agent-deck session start FULL_ID --expected-native-id UUID --json
 ```
 
 ## agent-deck session stop
@@ -5086,6 +5095,8 @@ Usage: agent-deck session stop <id|title> [options]
 Stop/kill a session's process (tmux session remains).
 
 Options:
+  -dead-only
+    	Only mark a session whose process is already gone as stopped; never kills, fails if it is alive
   -json
     	Output as JSON
   -q	Minimal output (short)
