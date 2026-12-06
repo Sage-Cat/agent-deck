@@ -9,6 +9,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
+	"github.com/asheshgoplani/agent-deck/internal/session"
 	"github.com/asheshgoplani/agent-deck/internal/workflow"
 )
 
@@ -54,6 +55,14 @@ type WorkflowPanel struct {
 	diffTitle  string
 	diffLines  []string
 	diffScroll int
+
+	// The new-workflow form. repoDefault is the project it starts with;
+	// settings and profilePath are swapped by tests.
+	dialog      *workflowDialog
+	dialogCfg   session.WorkflowSettings
+	repoDefault string
+	settings    func() session.WorkflowSettings
+	profilePath func(name string) (string, error)
 }
 
 type workflowPanelMode int
@@ -62,6 +71,7 @@ const (
 	workflowModeList workflowPanelMode = iota
 	workflowModeDiff
 	workflowModeConfirmCancel
+	workflowModeCreate
 )
 
 const (
@@ -115,7 +125,23 @@ func NewWorkflowPanel(src workflowSource, ctx func() context.Context) *WorkflowP
 	if ctx == nil {
 		ctx = context.Background
 	}
-	return &WorkflowPanel{src: src, ctx: ctx, details: map[string]workflowDetail{}}
+	return &WorkflowPanel{src: src, ctx: ctx, details: map[string]workflowDetail{},
+		settings: workflowSettingsFromConfig, profilePath: workflowProfileFile}
+}
+
+// workflowSettingsFromConfig reads the [workflow] section of the user config.
+func workflowSettingsFromConfig() session.WorkflowSettings {
+	if cfg, err := session.LoadUserConfig(); err == nil && cfg != nil {
+		return cfg.Workflow
+	}
+	return session.WorkflowSettings{}
+}
+
+// SetRepoDefault sets the project a new workflow starts with.
+func (p *WorkflowPanel) SetRepoDefault(dir string) {
+	if p != nil {
+		p.repoDefault = dir
+	}
 }
 
 func (p *WorkflowPanel) Show() {
@@ -139,6 +165,9 @@ func (p *WorkflowPanel) IsVisible() bool { return p != nil && p.visible }
 func (p *WorkflowPanel) SetSize(width, height int) {
 	if p != nil {
 		p.width, p.height = width, height
+		if p.dialog != nil {
+			p.dialog.width, p.dialog.height = width, height
+		}
 	}
 }
 
@@ -264,6 +293,8 @@ func (p *WorkflowPanel) Update(msg tea.Msg) (*WorkflowPanel, tea.Cmd) {
 		return p, p.updateDiff(key)
 	case workflowModeConfirmCancel:
 		return p, p.updateConfirm(key)
+	case workflowModeCreate:
+		return p, p.updateDialog(key)
 	}
 	return p, p.updateList(key)
 }
@@ -284,6 +315,8 @@ func (p *WorkflowPanel) updateList(key tea.KeyMsg) tea.Cmd {
 		return p.move(-len(p.views))
 	case "G", "end":
 		return p.move(len(p.views))
+	case "n":
+		return p.openDialog()
 	}
 	v := p.selected()
 	if v == nil {
@@ -418,6 +451,56 @@ func (p *WorkflowPanel) diffCmd(v workflow.View) tea.Cmd {
 	}
 }
 
+// openDialog shows the new-workflow form. It reads the config (cached) for
+// the presets and starts the read of the project's current branch.
+func (p *WorkflowPanel) openDialog() tea.Cmd {
+	if p.src == nil {
+		p.setStatus(errWorkflowNoState.Error(), true)
+		return nil
+	}
+	p.dialogCfg = p.settings()
+	d := newWorkflowDialog(p.dialogCfg, p.repoDefault)
+	d.width, d.height = p.width, p.height
+	p.dialog, p.mode = d, workflowModeCreate
+	return d.branchCmd()
+}
+
+func (p *WorkflowPanel) updateDialog(key tea.KeyMsg) tea.Cmd {
+	d := p.dialog
+	submit, closeForm, cmd := d.Update(key)
+	switch {
+	case closeForm:
+		p.dialog, p.mode = nil, workflowModeList
+		return nil
+	case submit:
+		req, err := d.request(p.dialogCfg)
+		if err != nil {
+			d.err = err.Error()
+			return nil
+		}
+		d.err, d.creating = "", true
+		return p.createCmd(req)
+	}
+	return cmd
+}
+
+// createCmd loads the profile and creates the workflow off the Update
+// goroutine.
+func (p *WorkflowPanel) createCmd(req workflowCreateRequest) tea.Cmd {
+	src, ctx, path := p.src, p.ctx(), p.profilePath
+	return func() tea.Msg {
+		prof, err := loadWorkflowProfile(req.ProfileName, req.Checks, path)
+		if err != nil {
+			return workflowCreatedMsg{err: err}
+		}
+		w, err := src.Create(ctx, req.options(prof))
+		if err != nil {
+			return workflowCreatedMsg{err: err}
+		}
+		return workflowCreatedMsg{id: w.ID, title: w.Title}
+	}
+}
+
 func (p *WorkflowPanel) updateConfirm(key tea.KeyMsg) tea.Cmd {
 	switch key.String() {
 	case "y", "Y", "enter":
@@ -497,6 +580,21 @@ func (p *WorkflowPanel) Handle(msg tea.Msg) (bool, tea.Cmd) {
 			}
 			p.diffLines = lines
 		}
+	case workflowBranchMsg:
+		if p.dialog != nil {
+			p.dialog.SetBranch(m)
+		}
+	case workflowCreatedMsg:
+		switch {
+		case p.dialog == nil:
+		case m.err != nil:
+			p.dialog.creating = false
+			p.dialog.err = m.err.Error()
+		default:
+			p.dialog, p.mode = nil, workflowModeList
+			p.selID = m.id
+			p.setStatus(fmt.Sprintf("created %s (%s); its first step starts within a few seconds", m.title, m.id), false)
+		}
 	default:
 		return false, nil
 	}
@@ -524,6 +622,8 @@ func (p *WorkflowPanel) View() string {
 		return box.Render(strings.Join(p.renderDiff(inner, rows), "\n"))
 	case workflowModeConfirmCancel:
 		return box.Render(strings.Join(p.renderConfirm(inner), "\n"))
+	case workflowModeCreate:
+		return p.dialog.View()
 	}
 	return box.Render(strings.Join(p.renderList(inner, rows), "\n"))
 }
@@ -585,7 +685,7 @@ func (p *WorkflowPanel) hints(v *workflow.View) string {
 		}
 		parts = append(parts, "o open", "d diff", pause, "x cancel", "r retry", "e export")
 	}
-	parts = append(parts, "esc close")
+	parts = append(parts, "n new", "esc close")
 	return lipgloss.NewStyle().Foreground(ColorTextDim).Render(strings.Join(parts, " · "))
 }
 
@@ -599,7 +699,7 @@ func (p *WorkflowPanel) renderList(width, rows int) []string {
 	case !p.loaded:
 		body = []string{lipgloss.NewStyle().Foreground(ColorTextDim).Render("loading…")}
 	case len(p.views) == 0:
-		body = []string{lipgloss.NewStyle().Foreground(ColorTextDim).Render("No workflows yet. Create one with `agent-deck workflow create`.")}
+		body = []string{lipgloss.NewStyle().Foreground(ColorTextDim).Render("No workflows yet. Press n to start one.")}
 	default:
 		for i, v := range p.views {
 			selected := i == p.cursor

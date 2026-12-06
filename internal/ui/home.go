@@ -4128,7 +4128,7 @@ func (h *Home) updateInner(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case triggersTickMsg, triggersPolledMsg:
 		return h, h.handleTriggersMsg(msg)
 
-	case workflowTickMsg, workflowPolledMsg, workflowDetailMsg, workflowActionMsg, workflowDiffMsg, workflowJumpMsg:
+	case workflowTickMsg, workflowPolledMsg, workflowDetailMsg, workflowActionMsg, workflowDiffMsg, workflowJumpMsg, workflowBranchMsg, workflowCreatedMsg:
 		return h, h.handleWorkflowMsg(msg)
 
 	case reviverTickMsg:

@@ -74,12 +74,22 @@ func (h *Home) openWorkflowPanel() tea.Cmd {
 	p.SetSize(h.width, h.height)
 	p.SetCloseKey(h.actionKey(hotkeyWorkflows))
 	p.SetDriver(h.workflows.rt.Busy(), h.workflows.rt.Err())
+	p.SetRepoDefault(h.workflowRepoDefault())
 	var cmds []tea.Cmd
 	if h.workflows.loaded {
 		cmds = append(cmds, p.SetViews(h.workflows.views, nil))
 	}
 	h.workflows.gen++
 	return tea.Batch(append(cmds, h.workflowPollCmd())...)
+}
+
+// workflowRepoDefault is the project of the selected session, the repository a
+// new workflow starts in; "" when none is selected.
+func (h *Home) workflowRepoDefault() string {
+	if sel := h.getSelectedSession(); sel != nil {
+		return sel.ProjectPath
+	}
+	return ""
 }
 
 // workflowPollCmd reads every workflow, and the evidence of the one the
@@ -152,7 +162,8 @@ func (h *Home) handleWorkflowMsg(msg tea.Msg) tea.Cmd {
 	if !handled {
 		return nil
 	}
-	if _, acted := msg.(workflowActionMsg); acted {
+	switch msg.(type) {
+	case workflowActionMsg, workflowCreatedMsg:
 		// An action changed workflow state: show it now, not at the next tick.
 		return tea.Batch(cmd, h.workflowPollCmd())
 	}
