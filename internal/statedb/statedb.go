@@ -678,6 +678,11 @@ func (s *StateDB) Migrate() error {
 		return err
 	}
 
+	// Agent workflows: additive tables, SchemaVersion unchanged.
+	if err := migrateWorkflowTables(tx); err != nil {
+		return err
+	}
+
 	if _, err := tx.Exec(claudeStatuslineSchema); err != nil {
 		return fmt.Errorf("statedb: create Claude statusline cache: %w", err)
 	}

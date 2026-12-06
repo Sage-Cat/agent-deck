@@ -1,0 +1,604 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"text/tabwriter"
+	"time"
+
+	"github.com/asheshgoplani/agent-deck/internal/agentpaths"
+	"github.com/asheshgoplani/agent-deck/internal/session"
+	"github.com/asheshgoplani/agent-deck/internal/workflow"
+)
+
+func printWorkflowHelp() {
+	fmt.Println(`Usage: agent-deck workflow <command> [options]
+
+Run one task through an implementer, a program-run verification and an
+independent review to a local integration commit with evidence.
+
+Commands:
+  create       Create a workflow (it starts when the controller runs)
+  run          Run the controller: advance every workflow until interrupted (--once: one pass)
+  list         List workflows
+  status <id>  Show one workflow: phase, attempts, evidence, reason
+  pause <id>   Stop new steps (running ones continue)
+  resume <id>  Allow new steps again
+  cancel <id>  Stop this workflow's sessions; keep worktrees, commits and evidence
+  retry <id>   Start a new attempt of the blocked or waiting step
+               (--code/--review/--think <assignment> to run it with another assignment)
+  assign <id> --role code|review|think <assignment>
+               Change a role's assignment for steps that have not started
+  report <id>  Export report.json and report.md (--out <dir>)
+  release-lease <resource>
+               Free a resource a verifier kept after ending without a summary,
+               once you have checked that it is free
+  presets      List the role presets from [workflow.presets]
+  exec-check   Run a verification (started by the controller in its own session)
+
+Role assignments are tool[:account[:model[:effort]]], for example
+  --code codex::gpt-6.2-sol:xhigh   --review claude:personal`)
+}
+
+func handleWorkflow(profile string, args []string) {
+	if len(args) == 0 || args[0] == "help" || args[0] == "-h" || args[0] == "--help" {
+		printWorkflowHelp()
+		return
+	}
+	var err error
+	switch args[0] {
+	case "create":
+		err = workflowCreate(profile, args[1:])
+	case "run":
+		err = workflowRun(profile, args[1:])
+	case "list", "ls":
+		err = workflowList(profile, args[1:])
+	case "status", "show":
+		err = workflowStatus(profile, args[1:])
+	case "pause", "resume":
+		err = workflowOneID(profile, args[0], args[1:])
+	case "cancel":
+		err = workflowCancel(profile, args[1:])
+	case "retry":
+		err = workflowRetry(profile, args[1:])
+	case "assign":
+		err = workflowAssign(profile, args[1:])
+	case "report", "export":
+		err = workflowReport(profile, args[1:])
+	case "release-lease":
+		err = workflowReleaseLease(profile, args[1:])
+	case "presets":
+		err = workflowPresets(args[1:])
+	case "exec-check":
+		err = workflowExecCheck(args[1:])
+	default:
+		err = fmt.Errorf("unknown workflow command %q (see agent-deck workflow help)", args[0])
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		exitCLI(1)
+	}
+}
+
+// openWorkflowController opens the profile's workflow state with a
+// controller that drives this binary.
+func openWorkflowController(profile string) (*workflow.Controller, func(), error) {
+	return workflow.OpenController(profile, workflow.SelfExe())
+}
+
+// parseAssignment reads tool[:account[:model[:effort]]].
+func parseAssignment(s string) (workflow.Assignment, error) { return workflow.ParseAssignment(s) }
+
+type stringList []string
+
+func (l *stringList) String() string     { return strings.Join(*l, ", ") }
+func (l *stringList) Set(v string) error { *l = append(*l, v); return nil }
+
+// workflowProfilePath resolves a profile name to its file.
+func workflowProfilePath(name string) (string, error) {
+	dir, err := agentpaths.ConfigDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "workflow-profiles", name+".toml"), nil
+}
+
+func workflowCreate(profile string, args []string) error {
+	fs := flag.NewFlagSet("workflow create", flag.ContinueOnError)
+	repo := fs.String("repo", ".", "Repository (any directory inside it)")
+	target := fs.String("target", "", "Branch the result is for (default: the repository's current branch)")
+	goal := fs.String("goal", "", "What to achieve")
+	goalFile := fs.String("goal-file", "", "Read the goal from a file")
+	doneWhen := fs.String("done-when", "", "Acceptance criteria in words")
+	kind := fs.String("kind", "feature", "feature, bugfix, refactor or docs")
+	title := fs.String("title", "", "Short title (default: first line of the goal)")
+	profName := fs.String("profile", "", "Workflow profile name (<config>/workflow-profiles/<name>.toml)")
+	profFile := fs.String("profile-file", "", "Workflow profile file")
+	preset := fs.String("preset", "", "Role preset from [workflow.presets] (default: [workflow] default_preset)")
+	think := fs.String("think", "", "Planner: tool[:account[:model[:effort]]], or none (overrides the preset)")
+	code := fs.String("code", "", "Implementer: tool[:account[:model[:effort]]] (overrides the preset)")
+	review := fs.String("review", "", "Reviewer: tool[:account[:model[:effort]]] (overrides the preset)")
+	fixLimit := fs.Int("fix-limit", -1, "Fix iterations allowed after the first review (default: [workflow] fix_limit, else 2)")
+	jsonOut := fs.Bool("json", false, "Output as JSON")
+	var checks stringList
+	fs.Var(&checks, "check", "Extra check NAME=SHELL-COMMAND, run by the verifier (repeatable)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *goalFile != "" {
+		b, err := os.ReadFile(*goalFile)
+		if err != nil {
+			return fmt.Errorf("reading goal file: %w", err)
+		}
+		*goal = string(b)
+	}
+	var prof workflow.Profile
+	path := *profFile
+	if path == "" && *profName != "" {
+		var err error
+		if path, err = workflowProfilePath(*profName); err != nil {
+			return err
+		}
+	}
+	if path != "" {
+		var err error
+		if prof, err = workflow.LoadProfile(path); err != nil {
+			return err
+		}
+	}
+	if prof.Name == "" {
+		prof.Name = *profName
+	}
+	for _, c := range checks {
+		name, cmd, ok := strings.Cut(c, "=")
+		if !ok {
+			return fmt.Errorf("--check %q: want NAME=SHELL-COMMAND", c)
+		}
+		prof.Checks = append(prof.Checks, workflow.Check{Name: name, Argv: []string{"sh", "-c", cmd}})
+	}
+	cfg, err := session.LoadUserConfig()
+	if err != nil {
+		return fmt.Errorf("loading config: %w", err)
+	}
+	roles, presetUsed, err := workflow.ResolveRoles(cfg.Workflow, workflow.RoleChoice{Preset: *preset, Think: *think, Code: *code, Review: *review})
+	if err != nil {
+		return err
+	}
+	if *fixLimit < 0 {
+		*fixLimit = workflow.DefaultFixLimit(cfg.Workflow)
+	}
+	limit := *fixLimit
+	c, done, err := openWorkflowController(profile)
+	if err != nil {
+		return err
+	}
+	defer done()
+	repoAbs, err := filepath.Abs(*repo)
+	if err != nil {
+		return err
+	}
+	w, err := c.Create(context.Background(), workflow.CreateOptions{Title: *title, Repo: repoAbs, TargetRef: *target, Goal: *goal,
+		DoneWhen: *doneWhen, Kind: *kind, Profile: prof, ProfileName: prof.Name, Roles: roles, Preset: presetUsed, FixLimit: &limit})
+	if err != nil {
+		return err
+	}
+	if *jsonOut {
+		return printWorkflowJSON(map[string]any{"success": true, "id": w.ID, "title": w.Title, "repo": w.RepoPath,
+			"target": w.TargetRef, "base_commit": w.BaseCommit, "state": w.State, "preset": presetUsed, "roles": w.Roles})
+	}
+	fmt.Printf("Created workflow %s (%s) on %s at %.12s\n", w.ID, w.Title, w.TargetRef, w.BaseCommit)
+	if w.Roles.Think != nil {
+		fmt.Printf("  think:  %s\n", w.Roles.Think)
+	}
+	fmt.Printf("  code:   %s\n  review: %s\nRun `agent-deck workflow run` to start it.\n", w.Roles.Code, w.Roles.Review)
+	return nil
+}
+
+func printWorkflowJSON(v any) error {
+	enc := json.NewEncoder(os.Stdout)
+	enc.SetIndent("", "  ")
+	return enc.Encode(v)
+}
+
+// workflowRun runs the controller loop under an exclusive per-profile lock:
+// a second controller exits at once instead of racing the first.
+func workflowRun(profile string, args []string) error {
+	fs := flag.NewFlagSet("workflow run", flag.ContinueOnError)
+	once := fs.Bool("once", false, "Run one pass and exit")
+	interval := fs.Duration("interval", 5*time.Second, "Time between passes")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	c, done, err := openWorkflowController(profile)
+	if err != nil {
+		return err
+	}
+	defer done()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return c.Run(ctx, *interval, *once)
+}
+
+func workflowList(profile string, args []string) error {
+	fs := flag.NewFlagSet("workflow list", flag.ContinueOnError)
+	jsonOut := fs.Bool("json", false, "Output as JSON")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	c, done, err := openWorkflowController(profile)
+	if err != nil {
+		return err
+	}
+	defer done()
+	wfs, err := c.Store.View().Workflows()
+	if err != nil {
+		return err
+	}
+	if *jsonOut {
+		out := []map[string]any{}
+		for _, w := range wfs {
+			out = append(out, workflowJSON(w))
+		}
+		return printWorkflowJSON(out)
+	}
+	tw := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
+	fmt.Fprintln(tw, "ID\tSTATE\tPHASE\tTITLE")
+	for _, w := range wfs {
+		state := string(w.State)
+		if w.Paused {
+			state += " (paused)"
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", w.ID, state, w.Phase, w.Title)
+	}
+	return tw.Flush()
+}
+
+func workflowJSON(w *workflow.Workflow) map[string]any {
+	return map[string]any{
+		"id": w.ID, "title": w.Title, "repo": w.RepoPath, "target": w.TargetRef, "base_commit": w.BaseCommit,
+		"state": w.State, "phase": w.Phase, "paused": w.Paused, "reason": w.Reason, "verification": w.Verification,
+		"result_commit": w.ResultCommit, "result_branch": w.ResultBranch, "roles": w.Roles,
+		"profile": w.ProfileName, "profile_digest": w.ProfileDigest, "fix_limit": w.FixLimit,
+		"created_at": w.CreatedAt, "updated_at": w.UpdatedAt,
+	}
+}
+
+func workflowStatus(profile string, args []string) error {
+	fs := flag.NewFlagSet("workflow status", flag.ContinueOnError)
+	jsonOut := fs.Bool("json", false, "Output as JSON")
+	if err := fs.Parse(reorderPositionalLast(args)); err != nil {
+		return err
+	}
+	if fs.NArg() != 1 {
+		return fmt.Errorf("usage: agent-deck workflow status <id> [--json]")
+	}
+	c, done, err := openWorkflowController(profile)
+	if err != nil {
+		return err
+	}
+	defer done()
+	v := c.Store.View()
+	w, err := v.Workflow(fs.Arg(0))
+	if err != nil {
+		return err
+	}
+	tasks, err := v.Tasks(w.ID)
+	if err != nil {
+		return err
+	}
+	var atts []*workflow.Attempt
+	if len(tasks) > 0 {
+		if atts, err = v.Attempts(tasks[0].ID); err != nil {
+			return err
+		}
+	}
+	if *jsonOut {
+		out := workflowJSON(w)
+		var list []map[string]any
+		for _, a := range atts {
+			rs, _ := v.Receipts(a.ID)
+			fsx, _ := v.Findings(a.ID)
+			list = append(list, map[string]any{
+				"id": a.ID, "seq": a.Seq, "role": a.Role, "phase": a.Phase, "exec_state": a.ExecState, "verdict": a.Verdict,
+				"reason": a.Reason, "assignment": a.Assignment, "session_id": a.SessionID, "session_title": a.SessionTitle,
+				"dispatch_state": a.DispatchState, "workspace": a.Workspace, "branch": a.Branch, "candidate_commit": a.CandidateCommit,
+				"snapshot_id": a.SnapshotID, "independence": a.Independence, "artifacts_dir": a.ArtifactsDir,
+				"receipts": rs, "findings": fsx,
+			})
+		}
+		out["attempts"] = list
+		if len(tasks) > 0 {
+			out["task"] = map[string]any{"id": tasks[0].ID, "phase": tasks[0].Phase, "exec_state": tasks[0].ExecState,
+				"acceptance": tasks[0].Acceptance, "fix_iterations": tasks[0].FixIterations}
+		}
+		return printWorkflowJSON(out)
+	}
+	fmt.Printf("%s  %s\n", w.ID, w.Title)
+	fmt.Printf("  repo     %s  (target %s, base %s)\n", w.RepoPath, w.TargetRef, shortCommit(w.BaseCommit))
+	state := string(w.State)
+	if w.Paused {
+		state += ", paused"
+	}
+	fmt.Printf("  state    %s, phase %s\n", state, w.Phase)
+	if w.Reason != "" {
+		fmt.Printf("  reason   %s\n", w.Reason)
+	}
+	if w.ResultCommit != "" {
+		fmt.Printf("  result   %s on %s (%s)\n", shortCommit(w.ResultCommit), w.ResultBranch, w.Verification)
+	}
+	tw := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
+	fmt.Fprintln(tw, "\n  #\tROLE\tPHASE\tSTATE\tVERDICT\tWHO\tCOMMIT\tSESSION")
+	for _, a := range atts {
+		who := "verifier"
+		if a.Assignment.Tool != "" {
+			who = a.Assignment.Tool + "/" + orDefaultAccount(a.Assignment.Account)
+			if a.Assignment.Model != "" {
+				who += "/" + a.Assignment.Model
+			}
+		}
+		fmt.Fprintf(tw, "  %d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", a.Seq, a.Role, a.Phase, a.ExecState, a.Verdict, who,
+			shortCommit(a.CandidateCommit), a.SessionTitle)
+	}
+	return tw.Flush()
+}
+
+func orDefaultAccount(s string) string {
+	if s == "" {
+		return "default"
+	}
+	return s
+}
+
+func shortCommit(c string) string {
+	if len(c) > 12 {
+		return c[:12]
+	}
+	return c
+}
+
+// reorderPositionalLast moves non-flag arguments after the flags so the
+// standard flag package sees "status <id> --json" like "status --json <id>".
+func reorderPositionalLast(args []string) []string {
+	var flags, pos []string
+	for _, a := range args {
+		if strings.HasPrefix(a, "-") {
+			flags = append(flags, a)
+		} else {
+			pos = append(pos, a)
+		}
+	}
+	return append(flags, pos...)
+}
+
+// workflowExecCheck is the verifier: it runs the checks of one spec file and
+// writes receipts and the summary. The controller starts it in its own
+// session so a closed TUI never kills a running build or testbed run.
+func workflowExecCheck(args []string) error {
+	fs := flag.NewFlagSet("workflow exec-check", flag.ContinueOnError)
+	specPath := fs.String("spec", "", "Check spec file written by the controller")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	b, err := os.ReadFile(*specPath)
+	if err != nil {
+		return fmt.Errorf("reading check spec: %w", err)
+	}
+	var spec workflow.CheckRunSpec
+	if err := json.Unmarshal(b, &spec); err != nil {
+		return fmt.Errorf("decoding check spec: %w", err)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	defer stop()
+	fmt.Printf("verifying %s (%s) for workflow %s\n", shortCommit(spec.Candidate), spec.Phase, spec.WorkflowID)
+	sum, err := workflow.RunChecks(ctx, spec)
+	if err != nil {
+		return err
+	}
+	for _, c := range sum.Checks {
+		fmt.Printf("  %-24s %s (%d/%d)\n", c.Name, c.Outcome, c.Passed, c.Required)
+	}
+	fmt.Printf("verdict: %s %s\n", sum.Verdict, sum.Reason)
+	return nil
+}
+
+func workflowOneID(profile, verb string, args []string) error {
+	if len(args) != 1 {
+		return fmt.Errorf("usage: agent-deck workflow %s <id>", verb)
+	}
+	c, done, err := openWorkflowController(profile)
+	if err != nil {
+		return err
+	}
+	defer done()
+	if verb == "pause" {
+		err = c.Pause(args[0])
+	} else {
+		err = c.Resume(args[0])
+	}
+	if err == nil {
+		fmt.Printf("%s: %sd\n", args[0], verb)
+	}
+	return err
+}
+
+func workflowCancel(profile string, args []string) error {
+	fs := flag.NewFlagSet("workflow cancel", flag.ContinueOnError)
+	jsonOut := fs.Bool("json", false, "Output as JSON")
+	if err := fs.Parse(reorderPositionalLast(args)); err != nil {
+		return err
+	}
+	if fs.NArg() != 1 {
+		return fmt.Errorf("usage: agent-deck workflow cancel <id>")
+	}
+	c, done, err := openWorkflowController(profile)
+	if err != nil {
+		return err
+	}
+	defer done()
+	res, err := c.Cancel(context.Background(), fs.Arg(0))
+	if err != nil {
+		return err
+	}
+	if *jsonOut {
+		return printWorkflowJSON(res)
+	}
+	fmt.Printf("%s: cancelled; stopped %d session(s), released %d lease(s)\n", fs.Arg(0), len(res.Stopped), len(res.Released))
+	if len(res.Kept) > 0 {
+		fmt.Printf("kept leases (a session did not confirm the stop): %s\n", strings.Join(res.Kept, ", "))
+	}
+	fmt.Println("Worktrees, branches, commits and evidence are kept.")
+	return nil
+}
+
+func workflowRetry(profile string, args []string) error {
+	fs := flag.NewFlagSet("workflow retry", flag.ContinueOnError)
+	var specs = map[string]*string{
+		"code":   fs.String("code", "", "Run the retried implementer step with this assignment"),
+		"review": fs.String("review", "", "Run the retried review step with this assignment"),
+		"think":  fs.String("think", "", "Run the retried planning step with this assignment"),
+	}
+	if err := fs.Parse(reorderPositionalLast(args)); err != nil {
+		return err
+	}
+	if fs.NArg() != 1 {
+		return fmt.Errorf("usage: agent-deck workflow retry <id> [--code|--review|--think <assignment>]")
+	}
+	var opts workflow.RetryOptions
+	for _, v := range specs {
+		if *v == "" {
+			continue
+		}
+		if opts.Assignment != nil {
+			return fmt.Errorf("give at most one new assignment")
+		}
+		as, err := parseAssignment(*v)
+		if err != nil {
+			return err
+		}
+		opts.Assignment = &as
+	}
+	c, done, err := openWorkflowController(profile)
+	if err != nil {
+		return err
+	}
+	defer done()
+	a, err := c.Retry(context.Background(), fs.Arg(0), opts)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("%s: new attempt %s (%s, %s) queued\n", fs.Arg(0), a.ID, a.Role, a.Phase)
+	return nil
+}
+
+func workflowAssign(profile string, args []string) error {
+	fs := flag.NewFlagSet("workflow assign", flag.ContinueOnError)
+	role := fs.String("role", "", "code, review or think")
+	if err := fs.Parse(reorderPositionalLast(args)); err != nil {
+		return err
+	}
+	if fs.NArg() != 2 {
+		return fmt.Errorf("usage: agent-deck workflow assign <id> --role code|review|think <tool[:account[:model[:effort]]]>")
+	}
+	as, err := parseAssignment(fs.Arg(1))
+	if err != nil {
+		return err
+	}
+	c, done, err := openWorkflowController(profile)
+	if err != nil {
+		return err
+	}
+	defer done()
+	if err := c.Assign(fs.Arg(0), workflow.Role(*role), as); err != nil {
+		return err
+	}
+	fmt.Printf("%s: %s is now %s\n", fs.Arg(0), *role, fs.Arg(1))
+	return nil
+}
+
+func workflowReport(profile string, args []string) error {
+	fs := flag.NewFlagSet("workflow report", flag.ContinueOnError)
+	out := fs.String("out", "", "Directory for report.json and report.md (default: the workflow's directory)")
+	jsonOut := fs.Bool("json", false, "Print the report as JSON instead of writing files")
+	if err := fs.Parse(reorderPositionalLast(args)); err != nil {
+		return err
+	}
+	if fs.NArg() != 1 {
+		return fmt.Errorf("usage: agent-deck workflow report <id> [--out <dir>] [--json]")
+	}
+	c, done, err := openWorkflowController(profile)
+	if err != nil {
+		return err
+	}
+	defer done()
+	if *jsonOut {
+		r, err := c.BuildReport(fs.Arg(0))
+		if err != nil {
+			return err
+		}
+		return printWorkflowJSON(r)
+	}
+	jsonPath, mdPath, err := c.ExportReport(fs.Arg(0), *out)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("%s\n%s\n", jsonPath, mdPath)
+	return nil
+}
+
+func workflowReleaseLease(profile string, args []string) error {
+	if len(args) != 1 {
+		return fmt.Errorf("usage: agent-deck workflow release-lease <resource>")
+	}
+	c, done, err := openWorkflowController(profile)
+	if err != nil {
+		return err
+	}
+	defer done()
+	if err := c.ReleaseLease(args[0]); err != nil {
+		return err
+	}
+	fmt.Printf("released %s\n", args[0])
+	return nil
+}
+
+func workflowPresets(args []string) error {
+	fs := flag.NewFlagSet("workflow presets", flag.ContinueOnError)
+	jsonOut := fs.Bool("json", false, "Output as JSON")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	cfg, err := session.LoadUserConfig()
+	if err != nil {
+		return fmt.Errorf("loading config: %w", err)
+	}
+	presets, err := workflow.PresetsFrom(cfg.Workflow)
+	if err != nil {
+		return err
+	}
+	if *jsonOut {
+		return printWorkflowJSON(map[string]any{"default": cfg.Workflow.DefaultPreset, "presets": presets})
+	}
+	if len(presets) == 0 {
+		fmt.Println("No presets. Define them in config.toml under [workflow.presets.<name>].")
+		return nil
+	}
+	for _, p := range presets {
+		mark := " "
+		if p.Name == cfg.Workflow.DefaultPreset {
+			mark = "*"
+		}
+		think := "-"
+		if p.Roles.Think != nil {
+			think = p.Roles.Think.String()
+		}
+		fmt.Printf("%s %-20s think %-28s code %-28s review %s\n", mark, p.Name, think, p.Roles.Code, p.Roles.Review)
+	}
+	return nil
+}

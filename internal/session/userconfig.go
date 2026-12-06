@@ -312,6 +312,10 @@ type UserConfig struct {
 	// Watcher defines event watcher settings
 	Watcher WatcherSettings `toml:"watcher,omitempty"`
 
+	// Workflow configures `agent-deck workflow`: named role presets and
+	// defaults for new workflows. See WorkflowSettings.
+	Workflow WorkflowSettings `toml:"workflow,omitempty"`
+
 	// IntervalHooks defines shell commands run on a wall-clock interval while
 	// the TUI is running, independent of session activity. Keyed by a
 	// user-chosen name (used in logs). See IntervalHookSettings.
@@ -7122,6 +7126,45 @@ type WatcherSettings struct {
 	// before its delivery fails, as a Go duration such as "72h". Unset or
 	// "0": it waits until the conductor takes it (#2537).
 	DeliveryDeadline string `toml:"delivery_deadline,omitempty"`
+}
+
+// WorkflowSettings configures `agent-deck workflow`.
+type WorkflowSettings struct {
+	// DefaultPreset names the preset `workflow create` (and the TUI dialog)
+	// uses when no --preset is given. Empty: no default; roles must be given.
+	DefaultPreset string `toml:"default_preset,omitempty"`
+
+	// FixLimit is the number of fix iterations a new workflow allows after
+	// its first review or failed check, 0 to 10 (default: 2).
+	FixLimit *int `toml:"fix_limit,omitempty"`
+
+	// Presets are named sets of role assignments ([workflow.presets.<name>]
+	// with code, review and optional think roles).
+	Presets map[string]WorkflowPreset `toml:"presets,omitempty"`
+}
+
+// WorkflowPreset assigns the agent roles of a workflow. The verifier is not
+// a role here: it is a program, not a model.
+type WorkflowPreset struct {
+	// Think plans the change before the implementer starts (optional).
+	Think *WorkflowRole `toml:"think,omitempty"`
+	// Code implements the change.
+	Code WorkflowRole `toml:"code,omitempty"`
+	// Review reviews the verified candidate in a fresh session.
+	Review WorkflowRole `toml:"review,omitempty"`
+}
+
+// WorkflowRole is one role's assignment.
+type WorkflowRole struct {
+	// Tool is the agent tool: claude, codex or another configured tool.
+	Tool string `toml:"tool,omitempty"`
+	// Account is the agent-deck account ([profiles.<name>] slot) the role
+	// runs on. Empty: the tool's default account.
+	Account string `toml:"account,omitempty"`
+	// Model is the model the role runs with. Empty: the tool's default.
+	Model string `toml:"model,omitempty"`
+	// Effort is the reasoning effort. Empty: the tool's default.
+	Effort string `toml:"effort,omitempty"`
 }
 
 // GetDeliveryDeadline returns DeliveryDeadline, 0 for no deadline. A value
