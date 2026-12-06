@@ -305,6 +305,7 @@ type Home struct {
 	deadLetterPanel      *DeadLetterPanel      // Inspect, retry, and explicitly purge delivery failures
 	todosPanel           *TodosPanel           // The owner's to-do list (hotkeyTodos)
 	triggersPanel        *TriggersPanel        // What wakes which session (#2702); read-only in P1
+	workflows            workflowHome          // Workflow controller, read model and panel (workflow_*.go)
 	// Triggers read model (triggers_live.go). A background tick reads the
 	// state DB's triggers_rev stamp and reloads only when it moved; the
 	// panel and the ⚡ row badge render from these cached values only.
@@ -7639,6 +7640,8 @@ func (h *Home) performFinalShutdown(shutdownPool bool) tea.Cmd {
 		if err := session.ShutdownGlobalPool(shutdownPool); err != nil {
 			mcpUILog.Warn("pool_shutdown_error", slog.String("error", err.Error()))
 		}
+		// Join the workflow controller before the state database is released.
+		h.stopWorkflows(workflowStopWait)
 		// Release primary claim and unregister from the heartbeat table
 		if db := statedb.GetGlobal(); db != nil {
 			_ = db.ResignPrimary()
