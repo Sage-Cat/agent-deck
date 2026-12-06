@@ -2367,6 +2367,7 @@ func (h *Home) updateInner(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if h.triggersPanel != nil {
 			h.triggersPanel.SetSize(msg.Width, msg.Height)
 		}
+		h.workflows.panel.SetSize(msg.Width, msg.Height)
 		if h.toolVisibilityPanel != nil {
 			h.toolVisibilityPanel.SetSize(msg.Width, msg.Height)
 		}
@@ -4127,6 +4128,9 @@ func (h *Home) updateInner(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case triggersTickMsg, triggersPolledMsg:
 		return h, h.handleTriggersMsg(msg)
 
+	case workflowTickMsg, workflowPolledMsg, workflowDetailMsg, workflowActionMsg, workflowDiffMsg, workflowJumpMsg:
+		return h, h.handleWorkflowMsg(msg)
+
 	case reviverTickMsg:
 		// Fire-and-forget reviver sweep for instances whose tmux server
 		// survived an SSH scope cleanup but whose pipe was reaped. Runs in
@@ -5263,6 +5267,11 @@ func (h *Home) updateInner(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if h.triggersPanel.IsVisible() {
 			var cmd tea.Cmd
 			h.triggersPanel, cmd = h.triggersPanel.Update(msg)
+			return h, cmd
+		}
+		if h.workflows.panel.IsVisible() {
+			var cmd tea.Cmd
+			h.workflows.panel, cmd = h.workflows.panel.Update(msg)
 			return h, cmd
 		}
 		if h.deadLetterPanel != nil && h.deadLetterPanel.IsVisible() {
@@ -6627,6 +6636,9 @@ func (h *Home) handleMainKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		// shows ⚡N) this opens that session's reverse view; esc widens it to
 		// the full list.
 		return h, h.openTriggersPanel()
+
+	case defaultHotkeyBindings[hotkeyWorkflows]:
+		return h, h.openWorkflowPanel()
 
 	case defaultHotkeyBindings[hotkeyAgentsPanel]:
 		// Open the Agents tab. Opt-in by presence: with nothing adopted there

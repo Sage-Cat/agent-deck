@@ -582,6 +582,9 @@ func (h *Home) renderFrame() string {
 	if h.triggersPanel.IsVisible() {
 		return h.triggersPanel.View()
 	}
+	if h.workflows.panel.IsVisible() {
+		return h.workflows.panel.View()
+	}
 	if h.deadLetterPanel != nil && h.deadLetterPanel.IsVisible() {
 		return h.deadLetterPanel.View()
 	}

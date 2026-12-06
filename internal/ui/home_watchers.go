@@ -98,7 +98,7 @@ func (h *Home) Init() tea.Cmd {
 	cmds = append(cmds, h.startWatcherEngine())
 
 	// Drive the profile's workflows while the TUI is open (workflow_runtime.go).
-	h.startWorkflows()
+	cmds = append(cmds, h.startWorkflows())
 
 	return tea.Batch(cmds...)
 }

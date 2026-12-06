@@ -137,32 +137,3 @@ func newWorkflowController(profile string) (*workflow.Controller, error) {
 	}
 	return workflow.NewController(db, filepath.Dir(dbPath), resolved, workflow.SelfExe()), nil
 }
-
-// workflowHome is the Home's workflow state.
-type workflowHome struct {
-	rt *workflowRuntime
-}
-
-// startWorkflows starts the controller for the TUI. It does nothing for a
-// headless Home (no TUI keeps it alive), in tests that disable background
-// workers, or without a state database.
-func (h *Home) startWorkflows() {
-	if h.headless || !homeBackgroundWorkersEnabled || h.workflows.rt != nil {
-		return
-	}
-	c, err := newWorkflowController(h.profile)
-	if err != nil {
-		if !errors.Is(err, errWorkflowNoState) {
-			uiLog.Warn("workflow_controller_unavailable", slog.String("error", err.Error()))
-		}
-		return
-	}
-	h.workflows.rt = startWorkflowRuntime(c, workflowTickInterval)
-}
-
-// stopWorkflows joins the controller goroutine started by startWorkflows.
-func (h *Home) stopWorkflows(wait time.Duration) {
-	if !h.workflows.rt.Stop(wait) {
-		uiLog.Warn("workflow_controller_stop_timeout")
-	}
-}

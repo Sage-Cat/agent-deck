@@ -86,6 +86,12 @@ const (
 	// have the bare key can set [hotkeys].agents_panel = "a" and move
 	// quick_approve.
 	hotkeyAgentsPanel = "agents_panel"
+	// hotkeyWorkflows opens the Workflows panel: the profile's agent
+	// workflows, the selected one's steps and evidence, and the actions on it
+	// (pause, cancel, retry, export, open, diff). Every letter is taken (see
+	// hotkeyReportProblem); "alt+f" (flow) is a chord no main-screen action,
+	// dialog or attach-loop intercept uses.
+	hotkeyWorkflows = "workflows"
 	// hotkeyReportProblem opens the "Report a problem" form: a bug
 	// or idea becomes a structured GitHub issue through internal/issuereport,
 	// shown in full and filed only after an explicit confirm. "Z" is the one
@@ -190,6 +196,7 @@ var hotkeyActionOrder = []string{
 	hotkeyTodos,
 	hotkeyTriggers,
 	hotkeyAgentsPanel,
+	hotkeyWorkflows,
 	hotkeyReportProblem,
 	hotkeyShowAround,
 	hotkeyWhatsNew,
@@ -253,6 +260,7 @@ var defaultHotkeyBindings = map[string]string{
 	hotkeyTodos:            "alt+o",
 	hotkeyTriggers:         "alt+t",
 	hotkeyAgentsPanel:      "alt+a",
+	hotkeyWorkflows:        "alt+f",
 	hotkeyReportProblem:    "Z",
 	hotkeyShowAround:       "alt+w",
 	hotkeyWhatsNew:         "alt+n",
