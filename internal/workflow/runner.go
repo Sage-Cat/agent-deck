@@ -1,0 +1,395 @@
+package workflow
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/asheshgoplani/agent-deck/internal/atomicfile"
+)
+
+// Check outcomes for one run and for a series.
+const (
+	OutcomePass      = "pass"
+	OutcomeFail      = "fail"    // the product failed: exit code says so
+	OutcomeInfra     = "infra"   // the run proves nothing about the product
+	OutcomeTimeout   = "timeout" // treated as infra unless a spec says otherwise
+	OutcomePreflight = "preflight_failed"
+	OutcomeKnownBase = "known_baseline_failure"
+)
+
+// Verification verdicts.
+const (
+	VerdictPass         = "pass"
+	VerdictFail         = "fail"
+	VerdictInconclusive = "inconclusive"
+	VerdictWaitInput    = "waiting_input" // a preflight said the resources are not usable
+)
+
+// Receipt is what the runner itself observed for one command run. It is
+// written by the runner, never reconstructed from an agent's account.
+type Receipt struct {
+	SchemaVersion int       `json:"schema_version"`
+	WorkflowID    string    `json:"workflow_id"`
+	AttemptID     string    `json:"attempt_id"`
+	SnapshotID    string    `json:"snapshot_id"`
+	Check         string    `json:"check"`
+	Kind          string    `json:"kind"` // "check" or "preflight"
+	Run           int       `json:"run"`
+	Argv          []string  `json:"argv"`
+	Cwd           string    `json:"cwd"`
+	StartedAt     time.Time `json:"started_at"`
+	FinishedAt    time.Time `json:"finished_at"`
+	ExitCode      int       `json:"exit_code"`
+	Signal        string    `json:"signal,omitempty"`
+	TimedOut      bool      `json:"timed_out"`
+	StartError    string    `json:"start_error,omitempty"`
+	Outcome       string    `json:"outcome"`
+	StdoutPath    string    `json:"stdout_path"`
+	StdoutSHA256  string    `json:"stdout_sha256"`
+	StderrPath    string    `json:"stderr_path"`
+	StderrSHA256  string    `json:"stderr_sha256"`
+	Untracked     []string  `json:"untracked_after,omitempty"`
+}
+
+// RunRef points at one receipt from a summary.
+type RunRef struct {
+	Run           int    `json:"run"`
+	Outcome       string `json:"outcome"`
+	ExitCode      int    `json:"exit_code"`
+	Receipt       string `json:"receipt"`
+	ReceiptSHA256 string `json:"receipt_sha256"`
+}
+
+// CheckOutcome is the result of one check's series.
+type CheckOutcome struct {
+	Name     string   `json:"name"`
+	Outcome  string   `json:"outcome"`
+	PassRule string   `json:"pass_rule"`
+	Required int      `json:"required"`
+	Passed   int      `json:"passed"`
+	Runs     []RunRef `json:"runs"`
+	Reason   string   `json:"reason,omitempty"`
+}
+
+// VerificationSummary is the runner's machine-readable report.
+type VerificationSummary struct {
+	SchemaVersion int            `json:"schema_version"`
+	ReportType    string         `json:"report_type"`
+	WorkflowID    string         `json:"workflow_id"`
+	TaskID        string         `json:"task_id"`
+	AttemptID     string         `json:"attempt_id"`
+	SnapshotID    string         `json:"snapshot_id"`
+	Phase         string         `json:"phase"`
+	Candidate     string         `json:"candidate_commit"`
+	Verdict       string         `json:"verdict"`
+	Reason        string         `json:"reason,omitempty"`
+	Checks        []CheckOutcome `json:"checks"`
+	StartedAt     time.Time      `json:"started_at"`
+	FinishedAt    time.Time      `json:"finished_at"`
+}
+
+// CheckRunSpec is everything the runner needs; the controller writes it
+// next to the attempt before launching the runner.
+type CheckRunSpec struct {
+	WorkflowID string   `json:"workflow_id"`
+	TaskID     string   `json:"task_id"`
+	AttemptID  string   `json:"attempt_id"`
+	SnapshotID string   `json:"snapshot_id"`
+	Phase      string   `json:"phase"`
+	Worktree   string   `json:"worktree"`
+	Candidate  string   `json:"candidate_commit"`
+	Artifacts  string   `json:"artifacts_dir"`
+	Profile    Profile  `json:"profile"`
+	Manifest   Manifest `json:"manifest"`
+	// KnownBaselineFailures names checks that failed on the base commit.
+	KnownBaselineFailures []string `json:"known_baseline_failures,omitempty"`
+}
+
+// Artifact file names inside an attempt directory.
+const (
+	SpecFile    = "check-spec.json"
+	SummaryFile = "verification.json"
+	ReportFile  = "report.json"
+	PromptFile  = "prompt.md"
+)
+
+// killGrace is how long a timed-out check's process group gets between
+// SIGTERM and SIGKILL.
+var killGrace = 5 * time.Second
+
+// RunChecks runs every check of spec.Phase in order and writes receipts and
+// the summary under spec.Artifacts. A check whose preflight fails stops the
+// run with VerdictWaitInput: nothing is reset or retried here.
+func RunChecks(ctx context.Context, spec CheckRunSpec) (VerificationSummary, error) {
+	sum := VerificationSummary{
+		SchemaVersion: 1, ReportType: "verification",
+		WorkflowID: spec.WorkflowID, TaskID: spec.TaskID, AttemptID: spec.AttemptID,
+		SnapshotID: spec.SnapshotID, Phase: spec.Phase, Candidate: spec.Candidate,
+		StartedAt: time.Now().UTC(),
+	}
+	known := map[string]bool{}
+	for _, n := range spec.KnownBaselineFailures {
+		known[n] = true
+	}
+	verdict := VerdictPass
+	for _, c := range spec.Profile.Checks {
+		if !c.RunsIn(spec.Phase) {
+			continue
+		}
+		if reason := integrity(ctx, spec); reason != "" {
+			verdict, sum.Reason = VerdictInconclusive, reason
+			break
+		}
+		out, err := runSeries(ctx, spec, c)
+		if err != nil {
+			return sum, err
+		}
+		if out.Outcome == OutcomeFail && c.AllowBaselineFailures && known[c.Name] {
+			out.Outcome = OutcomeKnownBase
+		}
+		sum.Checks = append(sum.Checks, out)
+		if out.Outcome == OutcomePreflight {
+			verdict, sum.Reason = VerdictWaitInput, fmt.Sprintf("preflight of %s failed: %s", c.Name, out.Reason)
+			break
+		}
+		if reason := integrity(ctx, spec); reason != "" {
+			verdict, sum.Reason = VerdictInconclusive, reason+" (after "+c.Name+")"
+			break
+		}
+		switch out.Outcome {
+		case OutcomeFail:
+			verdict = VerdictFail
+		case OutcomeInfra, OutcomeTimeout:
+			if verdict == VerdictPass {
+				verdict = VerdictInconclusive
+				sum.Reason = fmt.Sprintf("check %s did not produce a product verdict", c.Name)
+			}
+		}
+	}
+	sum.Verdict = verdict
+	sum.FinishedAt = time.Now().UTC()
+	b, err := json.MarshalIndent(sum, "", "  ")
+	if err != nil {
+		return sum, fmt.Errorf("encoding verification summary: %w", err)
+	}
+	if err := atomicfile.WriteFileDurable(filepath.Join(spec.Artifacts, SummaryFile), b, 0o644); err != nil {
+		return sum, fmt.Errorf("writing verification summary: %w", err)
+	}
+	return sum, nil
+}
+
+// integrity checks that the checkout is still exactly the candidate and that
+// pinned external inputs did not change. A non-empty reason voids the run.
+func integrity(ctx context.Context, spec CheckRunSpec) string {
+	head := worktreeHead(ctx, spec.Worktree)
+	if head != spec.Candidate {
+		return fmt.Sprintf("workspace HEAD is %q, want candidate %s", head, spec.Candidate)
+	}
+	dirt, err := TrackedDirt(ctx, spec.Worktree)
+	if err != nil {
+		return "reading workspace status: " + err.Error()
+	}
+	if len(dirt) > 0 {
+		return "tracked files changed in the workspace: " + strings.Join(dirt, "; ")
+	}
+	if name := spec.Manifest.VerifyInputs(); name != "" {
+		return "pinned input changed: " + name
+	}
+	return ""
+}
+
+func runSeries(ctx context.Context, spec CheckRunSpec, c Check) (CheckOutcome, error) {
+	required, err := c.required()
+	if err != nil {
+		return CheckOutcome{}, err
+	}
+	rule := c.PassRule
+	if rule == "" {
+		rule = "all"
+	}
+	out := CheckOutcome{Name: c.Name, PassRule: rule, Required: required}
+	dir := filepath.Join(spec.Artifacts, "checks", c.Name)
+	if len(c.Preflight) > 0 {
+		r, ref, err := runOne(ctx, spec, c, dir, "preflight", 0, c.Preflight)
+		if err != nil {
+			return out, err
+		}
+		if r.Outcome != OutcomePass {
+			out.Outcome = OutcomePreflight
+			out.Runs = append(out.Runs, ref)
+			out.Reason = fmt.Sprintf("exit %d, see %s", r.ExitCode, r.StdoutPath)
+			return out, nil
+		}
+		out.Runs = append(out.Runs, ref)
+	}
+	fails, infra := 0, 0
+	for i := 1; i <= c.Runs(); i++ {
+		r, ref, err := runOne(ctx, spec, c, dir, "check", i, c.Argv)
+		if err != nil {
+			return out, err
+		}
+		out.Runs = append(out.Runs, ref)
+		switch r.Outcome {
+		case OutcomePass:
+			out.Passed++
+		case OutcomeFail:
+			fails++
+		default:
+			infra++
+		}
+	}
+	switch {
+	case out.Passed >= required:
+		out.Outcome = OutcomePass
+	case infra == 0:
+		out.Outcome = OutcomeFail
+	case fails > 0 && c.Runs()-fails < required:
+		out.Outcome = OutcomeFail // enough product failures that the rule cannot pass
+	default:
+		out.Outcome = OutcomeInfra
+	}
+	return out, nil
+}
+
+func expand(argv []string, spec CheckRunSpec, buildDir string) []string {
+	r := strings.NewReplacer("{worktree}", spec.Worktree, "{build_dir}", buildDir,
+		"{artifacts}", spec.Artifacts, "{candidate}", spec.Candidate)
+	out := make([]string, len(argv))
+	for i, a := range argv {
+		out[i] = r.Replace(a)
+	}
+	return out
+}
+
+func runOne(ctx context.Context, spec CheckRunSpec, c Check, dir, kind string, run int, argv []string) (Receipt, RunRef, error) {
+	name := fmt.Sprintf("%s-%d", kind, run)
+	runDir := filepath.Join(dir, name)
+	if err := os.MkdirAll(runDir, 0o755); err != nil {
+		return Receipt{}, RunRef{}, fmt.Errorf("creating run directory: %w", err)
+	}
+	buildDir := filepath.Join(spec.Artifacts, "build", c.Name)
+	if err := os.MkdirAll(buildDir, 0o755); err != nil {
+		return Receipt{}, RunRef{}, fmt.Errorf("creating build directory: %w", err)
+	}
+	timeout, _ := c.TimeoutDuration()
+	r := Receipt{
+		SchemaVersion: 1, WorkflowID: spec.WorkflowID, AttemptID: spec.AttemptID, SnapshotID: spec.SnapshotID,
+		Check: c.Name, Kind: kind, Run: run, Argv: expand(argv, spec, buildDir), Cwd: spec.Worktree,
+		StdoutPath: filepath.Join(runDir, "stdout.log"), StderrPath: filepath.Join(runDir, "stderr.log"),
+	}
+	stdout, err := os.Create(r.StdoutPath)
+	if err != nil {
+		return r, RunRef{}, fmt.Errorf("creating stdout log: %w", err)
+	}
+	stderr, err := os.Create(r.StderrPath)
+	if err != nil {
+		stdout.Close()
+		return r, RunRef{}, fmt.Errorf("creating stderr log: %w", err)
+	}
+	r.StartedAt = time.Now().UTC()
+	r.ExitCode, r.Signal, r.TimedOut, r.StartError = execGroup(ctx, r.Argv, r.Cwd, timeout, stdout, stderr)
+	r.FinishedAt = time.Now().UTC()
+	stdout.Close()
+	stderr.Close()
+	switch {
+	case r.StartError != "":
+		r.Outcome = OutcomeInfra
+	case r.TimedOut:
+		r.Outcome = OutcomeTimeout
+	case r.Signal != "":
+		r.Outcome = OutcomeInfra
+	case r.ExitCode == 0:
+		r.Outcome = OutcomePass
+	case kind == "preflight":
+		r.Outcome = OutcomeFail
+	case c.IsProductFailure(r.ExitCode):
+		r.Outcome = OutcomeFail
+	default:
+		r.Outcome = OutcomeInfra
+	}
+	if r.StdoutSHA256, err = FileSHA256(r.StdoutPath); err != nil {
+		return r, RunRef{}, fmt.Errorf("hashing stdout log: %w", err)
+	}
+	if r.StderrSHA256, err = FileSHA256(r.StderrPath); err != nil {
+		return r, RunRef{}, fmt.Errorf("hashing stderr log: %w", err)
+	}
+	if dirt, err := Dirt(ctx, spec.Worktree); err == nil {
+		for _, d := range dirt {
+			if strings.HasPrefix(d, "??") {
+				r.Untracked = append(r.Untracked, strings.TrimSpace(d[2:]))
+			}
+		}
+	}
+	b, err := json.MarshalIndent(r, "", "  ")
+	if err != nil {
+		return r, RunRef{}, fmt.Errorf("encoding receipt: %w", err)
+	}
+	path := filepath.Join(runDir, "receipt.json")
+	if err := atomicfile.WriteFileDurable(path, b, 0o644); err != nil {
+		return r, RunRef{}, fmt.Errorf("writing receipt: %w", err)
+	}
+	rel, _ := filepath.Rel(spec.Artifacts, path)
+	return r, RunRef{Run: run, Outcome: r.Outcome, ExitCode: r.ExitCode, Receipt: rel, ReceiptSHA256: BytesSHA256(b)}, nil
+}
+
+// execGroup runs argv in its own process group, so a timeout or a cancel
+// stops everything the check started, not only its first process.
+func execGroup(ctx context.Context, argv []string, cwd string, timeout time.Duration, stdout, stderr *os.File) (code int, signal string, timedOut bool, startErr string) {
+	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd.Dir = cwd
+	cmd.Stdout, cmd.Stderr = stdout, stderr
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := cmd.Start(); err != nil {
+		return -1, "", false, err.Error()
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	var err error
+	select {
+	case err = <-done:
+	case <-timer.C:
+		timedOut = true
+		err = stopGroup(cmd.Process.Pid, done)
+	case <-ctx.Done():
+		err = stopGroup(cmd.Process.Pid, done)
+		signal = "cancelled"
+	}
+	if err == nil {
+		return 0, signal, timedOut, ""
+	}
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		if ws, ok := exit.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+			if signal == "" {
+				signal = ws.Signal().String()
+			}
+			return -1, signal, timedOut, ""
+		}
+		return exit.ExitCode(), signal, timedOut, ""
+	}
+	return -1, signal, timedOut, err.Error()
+}
+
+// stopGroup sends SIGTERM to the process group, then SIGKILL after
+// killGrace, and returns the Wait result. The waiter goroutine always ends
+// because the group is killed.
+func stopGroup(pid int, done <-chan error) error {
+	_ = syscall.Kill(-pid, syscall.SIGTERM)
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(killGrace):
+		_ = syscall.Kill(-pid, syscall.SIGKILL)
+		return <-done
+	}
+}
