@@ -57,6 +57,7 @@ All options for `$XDG_CONFIG_HOME/agent-deck/config.toml` (default `~/.config/ag
 - [[browser] Section](#browser-section)
 - [[ask] Section](#ask-section)
 - [[feedback] Section](#feedback-section)
+- [[workflow] Section](#workflow-section)
 - [[tmux] Section](#tmux-section)
 - [Skills Registry (Outside config.toml)](#skills-registry-outside-configtoml)
 - [[mcp_pool] Section](#mcp_pool-section)
@@ -1633,6 +1634,39 @@ agent_reports = false   # true lets agent sessions post with --from-agent
 |-----|------|---------|-------------|
 | `disabled` | bool | `false` | Suppresses the passive feedback rating prompts. Set when you answer `n`; `agent-deck feedback` asks to re-enable. |
 | `agent_reports` | bool | `false` | Lets agent sessions post public GitHub issues, "seen again" comments and "is it fixed" answers as this machine's `gh` account (`feedback bug|idea --from-agent`, `feedback fixed --from-agent`). Off means those refuse with `consent_required`; `--yes` does not stand in. A person turns it on with `agent-deck feedback agent-consent`, which shows where it posts, as which account and what is posted, then asks y/N; `--off` turns it off. |
+
+## [workflow] Section
+
+Role presets and defaults for `agent-deck workflow`, which carries one task from an implementer through a program-run verification and a fresh reviewer to a local integration commit. A preset names who does each role; the verifier is a program and has no entry.
+
+```toml
+[workflow]
+default_preset = "claude-writes"  # Used when `workflow create` gets no --preset
+fix_limit      = 2                # Fix iterations after a failed check or review
+
+[workflow.presets.claude-writes]
+think  = { tool = "codex", model = "gpt-6.2-astra", effort = "xhigh" }  # optional planner
+code   = { tool = "claude", account = "work" }
+review = { tool = "claude", account = "personal" }
+
+[workflow.presets.codex-writes]
+code   = { tool = "codex" }
+review = { tool = "claude", account = "personal" }
+```
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `default_preset` | string | `""` | Preset `workflow create` uses without `--preset`. Empty: roles must come from `--preset` or `--code` and `--review`. Must name a defined preset. |
+| `fix_limit` | int | `2` | Fix iterations a new workflow allows, 0 to 10. At the limit the workflow is `blocked`; `workflow retry` allows one more. `--fix-limit` overrides it. |
+| `presets.<name>.think` | table | none | Optional planner: runs first on a read-only checkout of the base and writes a plan the implementer follows. |
+| `presets.<name>.code` | table | required | The implementer. |
+| `presets.<name>.review` | table | required | The reviewer, a fresh session that never sees the implementer's notes. A reviewer on the same tool as the implementer is recorded as partially independent. |
+| `presets.<name>.<role>.tool` | string | required | Agent tool: `claude`, `codex` or another configured tool. |
+| `presets.<name>.<role>.account` | string | tool default | Account slot (`[profiles.<name>]`) the role runs on. Never taken from the environment of the process that runs the workflow. |
+| `presets.<name>.<role>.model` | string | tool default | Model of the role. |
+| `presets.<name>.<role>.effort` | string | tool default | Reasoning effort of the role. |
+
+Flags of `workflow create` (`--think`, `--code`, `--review`, each `tool[:account[:model[:effort]]]`, `--think none`) override one role of the preset. A quota, auth or model error of a role blocks the step; the workflow never switches account, model or billing on its own.
 
 ## [tmux] Section
 
