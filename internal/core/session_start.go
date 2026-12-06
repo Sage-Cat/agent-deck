@@ -150,8 +150,8 @@ func startExactNativeSession(in SessionStartIn) (SessionStartOut, error) {
 	if in.ExpectedNativeID == nil || (in.ExpectedNativeTool == nil) != (in.ExpectedAccount == nil) {
 		return SessionStartOut{}, Errorf(CodeInvalidInput, "exact resume requires expected_native_id; expected_native_tool and expected_account must be supplied together")
 	}
-	if in.Message != "" || in.Yolo || in.NoWait {
-		return SessionStartOut{}, Errorf(CodeInvalidInput, "exact resume does not accept an initial message, YOLO mode, or no-wait")
+	if in.Message != "" || in.Yolo || in.Auto || in.NoWait {
+		return SessionStartOut{}, Errorf(CodeInvalidInput, "exact resume does not accept an initial message, YOLO mode, auto mode, or no-wait")
 	}
 	storage, err := session.NewStorageWithProfile(in.Profile)
 	if err != nil {

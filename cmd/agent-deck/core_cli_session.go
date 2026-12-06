@@ -76,8 +76,8 @@ func cliSessionStart(profile string, args []string) {
 		if hasTool {
 			exactTool, exactAccount = expectedTool, expectedAccount
 		}
-		if fs.NArg() != 1 || *attach || *noWait || *yoloMode || *message != "" || *messageShort != "" || *messageFile != "" {
-			exitCLIError(out, &jsonOutput, core.IDSessionStart, core.CodeInvalidInput, "exact resume requires one full Agent Deck ID and does not accept --attach, --no-wait, --yolo, or an initial message", 1)
+		if fs.NArg() != 1 || *attach || *noWait || *yoloMode || *autoMode || *message != "" || *messageShort != "" || *messageFile != "" {
+			exitCLIError(out, &jsonOutput, core.IDSessionStart, core.CodeInvalidInput, "exact resume requires one full Agent Deck ID and does not accept --attach, --no-wait, --yolo, --auto, or an initial message", 1)
 		}
 	}
 

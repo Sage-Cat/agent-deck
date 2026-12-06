@@ -31,7 +31,7 @@ type ExactResumeBinding struct {
 // StartExactNativeSession starts only an existing, locally verifiable native
 // conversation. Unlike Start, this entry point deliberately has no recovery
 // path that can select a different conversation or create one.
-func (s *Storage) StartExactNativeSession(id string, binding ExactResumeBinding, verifyWait time.Duration) (*Instance, error) {
+func (s *Storage) StartExactNativeSession(id string, binding ExactResumeBinding, verifyWait time.Duration) (_ *Instance, startErr error) {
 	if !uuidBareRegex.MatchString(binding.NativeID) {
 		return nil, errors.New("expected native ID must be a UUID")
 	}
@@ -86,6 +86,10 @@ func (s *Storage) StartExactNativeSession(id string, binding ExactResumeBinding,
 	if err := s.refuseLiveExactBinding(inst, nativeID, instances); err != nil {
 		return nil, err
 	}
+	// Secret launch env files built with the command: removed at once when
+	// the start fails, handed to a timed delete when it succeeds, as Start
+	// does (the instance's spawn lock is held).
+	defer func() { inst.finishSecretLaunchEnvFiles(startErr) }()
 	command, err := inst.buildExactResumeCommand(nativeID)
 	if err != nil {
 		return nil, err
@@ -333,9 +337,8 @@ func (i *Instance) buildExactCodexResumeCommand(nativeID string) (string, error)
 		return "", errors.New("the expected Codex rollout is not a resumable conversation in this working directory")
 	}
 
-	env := i.buildEnvSourceCommand() + exactArtifactGuard(path) + fmt.Sprintf(
-		"AGENTDECK_INSTANCE_ID=%s AGENTDECK_TITLE=%s AGENTDECK_TOOL=codex AGENTDECK_PROFILE=%s CODEX_HOME=%s ",
-		shellescape.Quote(i.ID), shellescape.Quote(i.Title), shellescape.Quote(sessionProfileEnvValue()), shellescape.Quote(home))
+	env := i.buildEnvSourceCommand() + exactArtifactGuard(path) + i.agentDeckEnvAssignments("codex") +
+		"CODEX_HOME=" + shellescape.Quote(home) + " "
 	flags := codexNoDaemonFlag(launcher) + i.resolveCodexYoloFlag() + i.resolveCodexModelFlag() + i.resolveCodexReasoningEffortFlag() +
 		i.codexIdentityFlag(home, i.EffectiveWorkingDir())
 	return env + shellescape.Quote(launcher) + flags + " resume " + shellescape.Quote(nativeID), nil
