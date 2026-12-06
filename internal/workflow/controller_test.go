@@ -78,6 +78,7 @@ type fakeSessions struct {
 	sessions map[string]*fakeSession
 	launches []LaunchSpec
 	// behaviours; nil means the session just sits there idle.
+	think        func(f *fakeSessions, s *fakeSession)
 	code         func(f *fakeSessions, s *fakeSession)
 	review       func(f *fakeSessions, s *fakeSession)
 	failCheckRun bool
@@ -123,6 +124,8 @@ func (f *fakeSessions) Launch(ctx context.Context, spec LaunchSpec) (LaunchResul
 			return LaunchResult{}, err
 		}
 		s.info.Status = "stopped"
+	case strings.HasSuffix(spec.Title, "-think") && f.think != nil:
+		f.think(f, s)
 	case strings.HasSuffix(spec.Title, "-code") && f.code != nil:
 		f.code(f, s)
 	case strings.HasSuffix(spec.Title, "-review") && f.review != nil:
@@ -172,7 +175,7 @@ func (f *fakeSessions) count(suffix string) int {
 // attemptOf reads the attempt behind a fake session by its title.
 func attemptOf(t *testing.T, c *Controller, s *fakeSession) *Attempt {
 	t.Helper()
-	id := strings.TrimSuffix(strings.TrimSuffix(s.title, "-code"), "-review")
+	id := s.title[:strings.LastIndex(s.title, "-")]
 	a, err := c.Store.View().Attempt(id)
 	if err != nil {
 		t.Fatal(err)
