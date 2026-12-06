@@ -426,7 +426,7 @@ func (c *Controller) finishCode(ctx context.Context, w *Workflow, t *Task, atts 
 	next := c.newAttempt(w, t, len(atts)+1, RoleVerify, PhaseVerify)
 	next.SubjectAttemptID = a.ID
 	next.CandidateCommit, next.CandidateTree, next.BaseCommit = head, tree, w.BaseCommit
-	next.Workspace = filepath.Join(c.Root, w.ID, "ws", fmt.Sprintf("%02d-verify", next.Seq))
+	next.Workspace = c.attemptWorkspace(w, next)
 	return true, c.Store.Update(func(tx *Tx) error {
 		a.ExecState, a.FinishedAt, a.Reason = ExecFinished, c.now(), ""
 		a.CandidateCommit, a.CandidateTree = head, tree
@@ -662,7 +662,7 @@ func (c *Controller) afterVerifyPass(tx *Tx, w *Workflow, t *Task, atts []*Attem
 		next := c.newAttempt(w, t, len(atts)+1, RoleReview, PhaseFinalReview)
 		next.SubjectAttemptID, next.BaseCommit = a.SubjectAttemptID, w.BaseCommit
 		next.CandidateCommit, next.CandidateTree = a.CandidateCommit, a.CandidateTree
-		next.Workspace = filepath.Join(c.Root, w.ID, "ws", fmt.Sprintf("%02d-review", next.Seq))
+		next.Workspace = c.attemptWorkspace(w, next)
 		t.Phase, w.Phase = PhaseFinalReview, PhaseFinalReview
 		if err := tx.UpdateTask(t); err != nil {
 			return err
@@ -675,7 +675,7 @@ func (c *Controller) afterVerifyPass(tx *Tx, w *Workflow, t *Task, atts []*Attem
 	next := c.newAttempt(w, t, len(atts)+1, RoleReview, PhaseReview)
 	next.SubjectAttemptID, next.BaseCommit = a.SubjectAttemptID, w.BaseCommit
 	next.CandidateCommit, next.CandidateTree = a.CandidateCommit, a.CandidateTree
-	next.Workspace = filepath.Join(c.Root, w.ID, "ws", fmt.Sprintf("%02d-review", next.Seq))
+	next.Workspace = c.attemptWorkspace(w, next)
 	t.Phase, w.Phase = PhaseReview, PhaseReview
 	if err := tx.UpdateTask(t); err != nil {
 		return err
@@ -968,7 +968,7 @@ func (c *Controller) integrate(ctx context.Context, w *Workflow, t *Task, atts [
 	next := c.newAttempt(w, t, len(atts)+1, RoleVerify, PhaseFinalVerify)
 	next.SubjectAttemptID, next.BaseCommit = a.ID, tip
 	next.CandidateCommit, next.CandidateTree = head, tree
-	next.Workspace = filepath.Join(c.Root, w.ID, "ws", fmt.Sprintf("%02d-verify", next.Seq))
+	next.Workspace = c.attemptWorkspace(w, next)
 	return true, c.Store.Update(func(tx *Tx) error {
 		a.ExecState, a.Verdict, a.FinishedAt = ExecFinished, AccAccepted, c.now()
 		a.BaseCommit, a.CandidateCommit, a.CandidateTree = tip, head, tree

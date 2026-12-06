@@ -3,6 +3,8 @@ package main
 import (
 	"strings"
 	"testing"
+
+	"github.com/asheshgoplani/agent-deck/internal/workflow"
 )
 
 // A role launched by the controller must never inherit the controller's own
@@ -14,7 +16,7 @@ func TestWorkflowChildEnv_DropsControllerIdentity(t *testing.T) {
 		t.Setenv(name, value)
 	}
 	t.Setenv("WORKFLOW_KEEP_ME", "1")
-	env := workflowChildEnv()
+	env := workflow.ChildEnv()
 	kept := false
 	for _, kv := range env {
 		name, _, _ := strings.Cut(kv, "=")
@@ -55,10 +57,10 @@ func TestParseAssignment(t *testing.T) {
 
 func TestLastJSONObject(t *testing.T) {
 	out := "Starting...\nwaiting for agent\n{\n  \"success\": true,\n  \"id\": \"x1\",\n  \"nested\": {\"a\": 1}\n}\n"
-	if got := string(lastJSONObject([]byte(out))); !strings.Contains(got, `"id": "x1"`) || !strings.HasPrefix(got, "{") {
+	if got := string(workflow.LastJSONObject([]byte(out))); !strings.Contains(got, `"id": "x1"`) || !strings.HasPrefix(got, "{") {
 		t.Fatalf("got %q", got)
 	}
-	if got := string(lastJSONObject([]byte(`{"a":1}`))); got != `{"a":1}` {
+	if got := string(workflow.LastJSONObject([]byte(`{"a":1}`))); got != `{"a":1}` {
 		t.Fatalf("single line: %q", got)
 	}
 }

@@ -154,3 +154,8 @@ func firstLine(s string, max int) string {
 	}
 	return runewidth.Truncate(s, max, "…")
 }
+
+// attemptWorkspace is the private checkout of a verify or review attempt.
+func (c *Controller) attemptWorkspace(w *Workflow, a *Attempt) string {
+	return filepath.Join(c.Root, w.ID, "ws", fmt.Sprintf("%02d-%s", a.Seq, a.Role))
+}

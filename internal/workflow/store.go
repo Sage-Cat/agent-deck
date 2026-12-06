@@ -485,3 +485,14 @@ func (t *Tx) Leases() ([]Lease, error) {
 	}
 	return out, rows.Err()
 }
+
+// UpdateAttemptAssignment rewrites the assignment of an attempt that has
+// not been dispatched yet.
+func (t *Tx) UpdateAttemptAssignment(a *Attempt) error {
+	a.UpdatedAt = t.now
+	if _, err := t.q.Exec(`UPDATE wf_attempts SET tool=?, account=?, model=?, effort=?, updated_at=? WHERE id=? AND session_id=''`,
+		a.Assignment.Tool, a.Assignment.Account, a.Assignment.Model, a.Assignment.Effort, ms(a.UpdatedAt), a.ID); err != nil {
+		return fmt.Errorf("updating assignment of attempt %s: %w", a.ID, err)
+	}
+	return nil
+}

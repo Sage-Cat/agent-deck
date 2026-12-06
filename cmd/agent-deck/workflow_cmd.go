@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/asheshgoplani/agent-deck/internal/agentpaths"
-	"github.com/asheshgoplani/agent-deck/internal/session"
 	"github.com/asheshgoplani/agent-deck/internal/workflow"
 )
 
@@ -30,6 +29,17 @@ Commands:
   run          Run the controller: advance every workflow until interrupted (--once: one pass)
   list         List workflows
   status <id>  Show one workflow: phase, attempts, evidence, reason
+  pause <id>   Stop new steps (running ones continue)
+  resume <id>  Allow new steps again
+  cancel <id>  Stop this workflow's sessions; keep worktrees, commits and evidence
+  retry <id>   Start a new attempt of the blocked or waiting step
+               (--code/--review/--think <assignment> to run it with another assignment)
+  assign <id> --role code|review|think <assignment>
+               Change a role's assignment for steps that have not started
+  report <id>  Export report.json and report.md (--out <dir>)
+  release-lease <resource>
+               Free a resource a verifier kept after ending without a summary,
+               once you have checked that it is free
   exec-check   Run a verification (started by the controller in its own session)
 
 Role assignments are tool[:account[:model[:effort]]], for example
@@ -51,6 +61,18 @@ func handleWorkflow(profile string, args []string) {
 		err = workflowList(profile, args[1:])
 	case "status", "show":
 		err = workflowStatus(profile, args[1:])
+	case "pause", "resume":
+		err = workflowOneID(profile, args[0], args[1:])
+	case "cancel":
+		err = workflowCancel(profile, args[1:])
+	case "retry":
+		err = workflowRetry(profile, args[1:])
+	case "assign":
+		err = workflowAssign(profile, args[1:])
+	case "report", "export":
+		err = workflowReport(profile, args[1:])
+	case "release-lease":
+		err = workflowReleaseLease(profile, args[1:])
 	case "exec-check":
 		err = workflowExecCheck(args[1:])
 	default:
@@ -62,41 +84,10 @@ func handleWorkflow(profile string, args []string) {
 	}
 }
 
-// openWorkflowController opens the profile's state and builds a controller
-// that drives this binary.
+// openWorkflowController opens the profile's workflow state with a
+// controller that drives this binary.
 func openWorkflowController(profile string) (*workflow.Controller, func(), error) {
-	resolved, err := session.ResolveProfileForStorage(profile)
-	if err != nil {
-		return nil, nil, err
-	}
-	db, err := openWatcherDB(resolved)
-	if err != nil {
-		return nil, nil, err
-	}
-	dir, err := session.GetProfileDir(resolved)
-	if err != nil {
-		db.Close()
-		return nil, nil, fmt.Errorf("resolving profile dir: %w", err)
-	}
-	exe := selfExe()
-	c := &workflow.Controller{
-		Store:    workflow.NewStore(db),
-		Sessions: &workflowSessions{exe: exe, profile: resolved},
-		Root:     filepath.Join(dir, "workflows"),
-		RunnerCommand: func(spec string) string {
-			return workflowShellQuote(exe) + " workflow exec-check --spec " + workflowShellQuote(spec)
-		},
-	}
-	return c, func() { db.Close() }, nil
-}
-
-func workflowShellQuote(s string) string {
-	if s != "" && strings.IndexFunc(s, func(r rune) bool {
-		return !(r == '/' || r == '-' || r == '_' || r == '.' || r == ':' || r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z')
-	}) < 0 {
-		return s
-	}
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+	return workflow.OpenController(profile, workflow.SelfExe())
 }
 
 // parseAssignment reads tool[:account[:model[:effort]]].
@@ -434,5 +425,165 @@ func workflowExecCheck(args []string) error {
 		fmt.Printf("  %-24s %s (%d/%d)\n", c.Name, c.Outcome, c.Passed, c.Required)
 	}
 	fmt.Printf("verdict: %s %s\n", sum.Verdict, sum.Reason)
+	return nil
+}
+
+func workflowOneID(profile, verb string, args []string) error {
+	if len(args) != 1 {
+		return fmt.Errorf("usage: agent-deck workflow %s <id>", verb)
+	}
+	c, done, err := openWorkflowController(profile)
+	if err != nil {
+		return err
+	}
+	defer done()
+	if verb == "pause" {
+		err = c.Pause(args[0])
+	} else {
+		err = c.Resume(args[0])
+	}
+	if err == nil {
+		fmt.Printf("%s: %sd\n", args[0], verb)
+	}
+	return err
+}
+
+func workflowCancel(profile string, args []string) error {
+	fs := flag.NewFlagSet("workflow cancel", flag.ContinueOnError)
+	jsonOut := fs.Bool("json", false, "Output as JSON")
+	if err := fs.Parse(reorderPositionalLast(args)); err != nil {
+		return err
+	}
+	if fs.NArg() != 1 {
+		return fmt.Errorf("usage: agent-deck workflow cancel <id>")
+	}
+	c, done, err := openWorkflowController(profile)
+	if err != nil {
+		return err
+	}
+	defer done()
+	res, err := c.Cancel(context.Background(), fs.Arg(0))
+	if err != nil {
+		return err
+	}
+	if *jsonOut {
+		return printWorkflowJSON(res)
+	}
+	fmt.Printf("%s: cancelled; stopped %d session(s), released %d lease(s)\n", fs.Arg(0), len(res.Stopped), len(res.Released))
+	if len(res.Kept) > 0 {
+		fmt.Printf("kept leases (a session did not confirm the stop): %s\n", strings.Join(res.Kept, ", "))
+	}
+	fmt.Println("Worktrees, branches, commits and evidence are kept.")
+	return nil
+}
+
+func workflowRetry(profile string, args []string) error {
+	fs := flag.NewFlagSet("workflow retry", flag.ContinueOnError)
+	var specs = map[string]*string{
+		"code":   fs.String("code", "", "Run the retried implementer step with this assignment"),
+		"review": fs.String("review", "", "Run the retried review step with this assignment"),
+		"think":  fs.String("think", "", "Run the retried planning step with this assignment"),
+	}
+	if err := fs.Parse(reorderPositionalLast(args)); err != nil {
+		return err
+	}
+	if fs.NArg() != 1 {
+		return fmt.Errorf("usage: agent-deck workflow retry <id> [--code|--review|--think <assignment>]")
+	}
+	var opts workflow.RetryOptions
+	for _, v := range specs {
+		if *v == "" {
+			continue
+		}
+		if opts.Assignment != nil {
+			return fmt.Errorf("give at most one new assignment")
+		}
+		as, err := parseAssignment(*v)
+		if err != nil {
+			return err
+		}
+		opts.Assignment = &as
+	}
+	c, done, err := openWorkflowController(profile)
+	if err != nil {
+		return err
+	}
+	defer done()
+	a, err := c.Retry(context.Background(), fs.Arg(0), opts)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("%s: new attempt %s (%s, %s) queued\n", fs.Arg(0), a.ID, a.Role, a.Phase)
+	return nil
+}
+
+func workflowAssign(profile string, args []string) error {
+	fs := flag.NewFlagSet("workflow assign", flag.ContinueOnError)
+	role := fs.String("role", "", "code, review or think")
+	if err := fs.Parse(reorderPositionalLast(args)); err != nil {
+		return err
+	}
+	if fs.NArg() != 2 {
+		return fmt.Errorf("usage: agent-deck workflow assign <id> --role code|review|think <tool[:account[:model[:effort]]]>")
+	}
+	as, err := parseAssignment(fs.Arg(1))
+	if err != nil {
+		return err
+	}
+	c, done, err := openWorkflowController(profile)
+	if err != nil {
+		return err
+	}
+	defer done()
+	if err := c.Assign(fs.Arg(0), workflow.Role(*role), as); err != nil {
+		return err
+	}
+	fmt.Printf("%s: %s is now %s\n", fs.Arg(0), *role, fs.Arg(1))
+	return nil
+}
+
+func workflowReport(profile string, args []string) error {
+	fs := flag.NewFlagSet("workflow report", flag.ContinueOnError)
+	out := fs.String("out", "", "Directory for report.json and report.md (default: the workflow's directory)")
+	jsonOut := fs.Bool("json", false, "Print the report as JSON instead of writing files")
+	if err := fs.Parse(reorderPositionalLast(args)); err != nil {
+		return err
+	}
+	if fs.NArg() != 1 {
+		return fmt.Errorf("usage: agent-deck workflow report <id> [--out <dir>] [--json]")
+	}
+	c, done, err := openWorkflowController(profile)
+	if err != nil {
+		return err
+	}
+	defer done()
+	if *jsonOut {
+		r, err := c.BuildReport(fs.Arg(0))
+		if err != nil {
+			return err
+		}
+		return printWorkflowJSON(r)
+	}
+	jsonPath, mdPath, err := c.ExportReport(fs.Arg(0), *out)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("%s\n%s\n", jsonPath, mdPath)
+	return nil
+}
+
+func workflowReleaseLease(profile string, args []string) error {
+	if len(args) != 1 {
+		return fmt.Errorf("usage: agent-deck workflow release-lease <resource>")
+	}
+	c, done, err := openWorkflowController(profile)
+	if err != nil {
+		return err
+	}
+	defer done()
+	if err := c.ReleaseLease(args[0]); err != nil {
+		return err
+	}
+	fmt.Printf("released %s\n", args[0])
 	return nil
 }

@@ -1,4 +1,4 @@
-package main
+package workflow
 
 import (
 	"bytes"
@@ -10,37 +10,36 @@ import (
 	"strings"
 
 	"github.com/asheshgoplani/agent-deck/internal/childenv"
-	"github.com/asheshgoplani/agent-deck/internal/workflow"
 )
 
-// workflowSessions drives agent-deck itself for the workflow controller: each
-// operation is one run of this binary (launch, list, session show, session
-// stop) on the same profile, so a workflow session is created, validated and
-// registered exactly like one the user launches.
-type workflowSessions struct {
-	exe     string
-	profile string
+// AgentDeckSessions drives agent-deck itself for the controller: each
+// operation is one run of the agent-deck binary (launch, list, session
+// show, session stop) on the same profile, so a workflow session is
+// created, validated and registered exactly like one the user launches.
+type AgentDeckSessions struct {
+	Exe     string
+	Profile string
 }
 
-// workflowChildEnv is the controller's environment without what would let
+// ChildEnv is the controller's environment without what would let
 // the controller's own identity leak into a role: the account slot, the
 // tool config dirs and the parent session. A role with no account gets the
 // tool's configured default, never the account the controller runs under.
-func workflowChildEnv() []string {
+func ChildEnv() []string {
 	return childenv.ForSelfReexec("AGENTDECK_ACCOUNT", "CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR",
 		"CODEX_HOME", "AGENTDECK_INSTANCE_ID")
 }
 
-func (s *workflowSessions) run(ctx context.Context, args ...string) ([]byte, []byte, error) {
-	cmd := exec.CommandContext(ctx, s.exe, append([]string{"-p", s.profile}, args...)...)
-	cmd.Env = workflowChildEnv()
+func (s *AgentDeckSessions) run(ctx context.Context, args ...string) ([]byte, []byte, error) {
+	cmd := exec.CommandContext(ctx, s.Exe, append([]string{"-p", s.Profile}, args...)...)
+	cmd.Env = ChildEnv()
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()
 	return stdout.Bytes(), stderr.Bytes(), err
 }
 
-func (s *workflowSessions) Launch(ctx context.Context, spec workflow.LaunchSpec) (workflow.LaunchResult, error) {
+func (s *AgentDeckSessions) Launch(ctx context.Context, spec LaunchSpec) (LaunchResult, error) {
 	args := []string{"launch", spec.Path, "-t", spec.Title, "-g", spec.Group, "--no-parent", "--json"}
 	if spec.Command != "" {
 		args = append(args, "-c", spec.Command)
@@ -68,14 +67,14 @@ func (s *workflowSessions) Launch(ctx context.Context, spec workflow.LaunchSpec)
 		Message        string `json:"message"`
 		MessagePending bool   `json:"message_pending"`
 	}
-	if jerr := json.Unmarshal(lastJSONObject(stdout), &res); jerr != nil {
+	if jerr := json.Unmarshal(LastJSONObject(stdout), &res); jerr != nil {
 		if err != nil {
-			return workflow.LaunchResult{}, fmt.Errorf("launch %s: %w: %s", spec.Title, err, strings.TrimSpace(string(stderr)))
+			return LaunchResult{}, fmt.Errorf("launch %s: %w: %s", spec.Title, err, strings.TrimSpace(string(stderr)))
 		}
-		return workflow.LaunchResult{}, fmt.Errorf("launch %s: unreadable output: %w", spec.Title, jerr)
+		return LaunchResult{}, fmt.Errorf("launch %s: unreadable output: %w", spec.Title, jerr)
 	}
 	if res.Code == "ALREADY_EXISTS" {
-		return workflow.LaunchResult{}, workflow.ErrSessionExists
+		return LaunchResult{}, ErrSessionExists
 	}
 	if err != nil || !res.Success || res.ID == "" {
 		msg := res.Error
@@ -85,14 +84,14 @@ func (s *workflowSessions) Launch(ctx context.Context, spec workflow.LaunchSpec)
 		if msg == "" {
 			msg = strings.TrimSpace(string(stderr))
 		}
-		return workflow.LaunchResult{}, fmt.Errorf("launch %s: %s", spec.Title, msg)
+		return LaunchResult{}, fmt.Errorf("launch %s: %s", spec.Title, msg)
 	}
-	return workflow.LaunchResult{SessionID: res.ID, MessagePending: res.MessagePending}, nil
+	return LaunchResult{SessionID: res.ID, MessagePending: res.MessagePending}, nil
 }
 
-// lastJSONObject returns the last JSON object in out, which may be indented
+// LastJSONObject returns the last JSON object in out, which may be indented
 // over several lines and preceded by progress text.
-func lastJSONObject(out []byte) []byte {
+func LastJSONObject(out []byte) []byte {
 	out = bytes.TrimSpace(out)
 	for start := bytes.LastIndexByte(out, '{'); start >= 0; start = bytes.LastIndexByte(out[:start], '{') {
 		if start > 0 && out[start-1] != '\n' {
@@ -107,7 +106,7 @@ func lastJSONObject(out []byte) []byte {
 	return out
 }
 
-func (s *workflowSessions) Find(ctx context.Context, title string) (string, bool, error) {
+func (s *AgentDeckSessions) Find(ctx context.Context, title string) (string, bool, error) {
 	stdout, stderr, err := s.run(ctx, "list", "--json")
 	if err != nil {
 		return "", false, fmt.Errorf("list: %w: %s", err, strings.TrimSpace(string(stderr)))
@@ -127,16 +126,16 @@ func (s *workflowSessions) Find(ctx context.Context, title string) (string, bool
 	return "", false, nil
 }
 
-func (s *workflowSessions) Info(ctx context.Context, id string) (workflow.SessionInfo, error) {
+func (s *AgentDeckSessions) Info(ctx context.Context, id string) (SessionInfo, error) {
 	stdout, stderr, err := s.run(ctx, "session", "show", id, "--json")
-	info := workflow.SessionInfo{ID: id}
+	info := SessionInfo{ID: id}
 	var res struct {
 		ID       string `json:"id"`
 		Status   string `json:"status"`
 		Substate string `json:"substate"`
 		Code     string `json:"code"`
 	}
-	if jerr := json.Unmarshal(lastJSONObject(stdout), &res); jerr != nil {
+	if jerr := json.Unmarshal(LastJSONObject(stdout), &res); jerr != nil {
 		if err != nil {
 			return info, fmt.Errorf("session show %s: %w: %s", id, err, strings.TrimSpace(string(stderr)))
 		}
@@ -149,7 +148,7 @@ func (s *workflowSessions) Info(ctx context.Context, id string) (workflow.Sessio
 	return info, nil
 }
 
-func (s *workflowSessions) Stop(ctx context.Context, id string) error {
+func (s *AgentDeckSessions) Stop(ctx context.Context, id string) error {
 	info, err := s.Info(ctx, id)
 	if err != nil {
 		return err
@@ -163,8 +162,9 @@ func (s *workflowSessions) Stop(ctx context.Context, id string) error {
 	return nil
 }
 
-// selfExe is the path of this binary, for the controller to call itself.
-func selfExe() string {
+// SelfExe is the path of the running binary, for the controller to call
+// agent-deck itself.
+func SelfExe() string {
 	if p, err := os.Executable(); err == nil {
 		return p
 	}
