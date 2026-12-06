@@ -155,6 +155,8 @@ func (c *Controller) step(ctx context.Context, id string) (bool, error) {
 // start begins a queued attempt.
 func (c *Controller) start(ctx context.Context, w *Workflow, t *Task, atts []*Attempt, a *Attempt) (bool, error) {
 	switch a.Role {
+	case RoleThink:
+		return c.startThink(ctx, w, t, a)
 	case RoleCode:
 		return c.startCode(ctx, w, t, atts, a)
 	case RoleVerify:
@@ -170,6 +172,8 @@ func (c *Controller) start(ctx context.Context, w *Workflow, t *Task, atts []*At
 // observe checks a running or waiting attempt.
 func (c *Controller) observe(ctx context.Context, w *Workflow, t *Task, atts []*Attempt, a *Attempt) (bool, error) {
 	switch a.Role {
+	case RoleThink:
+		return c.observeThink(ctx, w, t, atts, a)
 	case RoleCode:
 		return c.observeCode(ctx, w, t, atts, a)
 	case RoleVerify:
@@ -269,6 +273,7 @@ func (c *Controller) startCode(ctx context.Context, w *Workflow, t *Task, atts [
 	if trig := byID(atts, a.SubjectAttemptID); trig != nil {
 		data.FixCause, data.FixEvidence = fixCause(trig)
 	}
+	data.PlanPath = planPath(atts)
 	prompt, err := RenderPrompt(RoleCode, data)
 	if err != nil {
 		return false, err
@@ -279,6 +284,75 @@ func (c *Controller) startCode(ctx context.Context, w *Workflow, t *Task, atts [
 	}
 	return c.dispatch(ctx, w, a, LaunchSpec{Path: a.Workspace, Tool: a.Assignment.Tool, Account: a.Assignment.Account,
 		Model: a.Assignment.Model, Effort: a.Assignment.Effort, MessageFile: path})
+}
+
+// planPath is the plan of the workflow's finished planning attempt, "" when
+// there is none.
+func planPath(atts []*Attempt) string {
+	for i := len(atts) - 1; i >= 0; i-- {
+		if a := atts[i]; a.Role == RoleThink && a.ExecState == ExecFinished {
+			return filepath.Join(a.ArtifactsDir, PlanFile)
+		}
+	}
+	return ""
+}
+
+// --- think ------------------------------------------------------------------
+
+// startThink runs the planner on a read-only checkout of the base commit.
+func (c *Controller) startThink(ctx context.Context, w *Workflow, t *Task, a *Attempt) (bool, error) {
+	if err := EnsureDetachedWorktree(ctx, w.RepoPath, a.Workspace, w.BaseCommit); err != nil {
+		return true, c.blockAttempt(w, a, ExecBlocked, "preparing planning workspace: "+err.Error())
+	}
+	prompt, err := RenderPrompt(RoleThink, PromptData{WorkflowID: w.ID, TaskID: t.ID, AttemptID: a.ID, Goal: w.Goal,
+		DoneWhen: orNone(w.DoneWhen), Workspace: a.Workspace, Base: w.BaseCommit,
+		PlanPath: filepath.Join(a.ArtifactsDir, PlanFile), ReportPath: filepath.Join(a.ArtifactsDir, ReportFile)})
+	if err != nil {
+		return false, err
+	}
+	path, err := writePrompt(a, prompt)
+	if err != nil {
+		return false, err
+	}
+	return c.dispatch(ctx, w, a, LaunchSpec{Path: a.Workspace, Tool: a.Assignment.Tool, Account: a.Assignment.Account,
+		Model: a.Assignment.Model, Effort: a.Assignment.Effort, MessageFile: path})
+}
+
+func (c *Controller) observeThink(ctx context.Context, w *Workflow, t *Task, atts []*Attempt, a *Attempt) (bool, error) {
+	rep, err := ReadPlanReport(filepath.Join(a.ArtifactsDir, ReportFile), a)
+	if errors.Is(err, ErrNoReport) {
+		return c.watchAgent(ctx, w, a)
+	}
+	if err != nil {
+		return true, c.blockAttempt(w, a, ExecWaitingInput, "invalid plan report: "+err.Error())
+	}
+	if rep.Status == "blocked" {
+		return true, c.blockAttempt(w, a, ExecBlocked, "planner reports blocked: "+rep.Summary)
+	}
+	plan := filepath.Join(a.ArtifactsDir, PlanFile)
+	sum, err := FileSHA256(plan)
+	if err != nil {
+		return c.setWaiting(w, a, "the plan report is written but "+PlanFile+" is missing")
+	}
+	next := c.newCodeAttempt(w, t, len(atts)+1)
+	return true, c.Store.Update(func(tx *Tx) error {
+		a.ExecState, a.Verdict, a.FinishedAt, a.Reason = ExecFinished, AccAccepted, c.now(), ""
+		if err := tx.UpdateAttempt(a); err != nil {
+			return err
+		}
+		t.Phase, t.ExecState = PhaseImplement, ExecRunning
+		if err := tx.UpdateTask(t); err != nil {
+			return err
+		}
+		w.Phase, w.State, w.Reason = PhaseImplement, StateActive, ""
+		if err := tx.UpdateWorkflow(w); err != nil {
+			return err
+		}
+		if err := tx.InsertAttempt(next); err != nil {
+			return err
+		}
+		return tx.AddEvent(w.ID, a.ID, "planned", map[string]string{"plan": plan, "sha256": sum, "summary": rep.Summary})
+	})
 }
 
 // fixCause explains a fix attempt from the attempt that asked for it.
@@ -784,7 +858,7 @@ func (c *Controller) startReview(ctx context.Context, w *Workflow, t *Task, atts
 	}
 	prompt, err := RenderPrompt(RoleReview, PromptData{WorkflowID: w.ID, TaskID: t.ID, AttemptID: a.ID, SnapshotID: snap,
 		Workspace: a.Workspace, Base: a.BaseCommit, Candidate: a.CandidateCommit, ContextDir: ctxDir, ScratchDir: scratch,
-		ReportPath: filepath.Join(a.ArtifactsDir, ReportFile)})
+		PlanPath: reviewPlanPath(ctxDir), ReportPath: filepath.Join(a.ArtifactsDir, ReportFile)})
 	if err != nil {
 		return false, err
 	}
@@ -812,6 +886,16 @@ func (c *Controller) reviewContext(ctx context.Context, w *Workflow, atts []*Att
 		return nil, fmt.Errorf("writing review diff: %w", err)
 	}
 	files := []string{"task.md", "diff.patch"}
+	if p := planPath(atts); p != "" {
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return nil, fmt.Errorf("reading plan for review: %w", err)
+		}
+		if err := atomicfile.WriteFileDurable(filepath.Join(dir, PlanFile), b, 0o644); err != nil {
+			return nil, fmt.Errorf("writing review plan: %w", err)
+		}
+		files = append(files, PlanFile)
+	}
 	for i := len(atts) - 1; i >= 0; i-- {
 		v := atts[i]
 		if v.Role == RoleVerify && v.CandidateCommit == a.CandidateCommit && v.Verdict == AccAccepted {
@@ -827,6 +911,14 @@ func (c *Controller) reviewContext(ctx context.Context, w *Workflow, atts []*Att
 		}
 	}
 	return files, nil
+}
+
+func reviewPlanPath(ctxDir string) string {
+	p := filepath.Join(ctxDir, PlanFile)
+	if _, err := os.Stat(p); err != nil {
+		return ""
+	}
+	return p
 }
 
 // Independence records how independent a review is and what context the

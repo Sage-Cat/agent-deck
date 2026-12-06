@@ -165,7 +165,7 @@ func (c *Controller) Retry(ctx context.Context, id string, o RetryOptions) (*Att
 	next.PrevAttemptID, next.SubjectAttemptID = old.ID, old.SubjectAttemptID
 	next.Workspace, next.Branch, next.BaseCommit = old.Workspace, old.Branch, old.BaseCommit
 	next.CandidateCommit, next.CandidateTree = old.CandidateCommit, old.CandidateTree
-	if old.Role == RoleVerify || old.Role == RoleReview {
+	if old.Role == RoleVerify || old.Role == RoleReview || old.Role == RoleThink {
 		// A fresh checkout for the new attempt: the old one is evidence.
 		next.Workspace = c.attemptWorkspace(w, next)
 	}

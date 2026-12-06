@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/asheshgoplani/agent-deck/internal/agentpaths"
+	"github.com/asheshgoplani/agent-deck/internal/session"
 	"github.com/asheshgoplani/agent-deck/internal/workflow"
 )
 
@@ -40,6 +41,7 @@ Commands:
   release-lease <resource>
                Free a resource a verifier kept after ending without a summary,
                once you have checked that it is free
+  presets      List the role presets from [workflow.presets]
   exec-check   Run a verification (started by the controller in its own session)
 
 Role assignments are tool[:account[:model[:effort]]], for example
@@ -73,6 +75,8 @@ func handleWorkflow(profile string, args []string) {
 		err = workflowReport(profile, args[1:])
 	case "release-lease":
 		err = workflowReleaseLease(profile, args[1:])
+	case "presets":
+		err = workflowPresets(args[1:])
 	case "exec-check":
 		err = workflowExecCheck(args[1:])
 	default:
@@ -91,17 +95,7 @@ func openWorkflowController(profile string) (*workflow.Controller, func(), error
 }
 
 // parseAssignment reads tool[:account[:model[:effort]]].
-func parseAssignment(s string) (workflow.Assignment, error) {
-	parts := strings.SplitN(s, ":", 4)
-	for len(parts) < 4 {
-		parts = append(parts, "")
-	}
-	a := workflow.Assignment{Tool: parts[0], Account: parts[1], Model: parts[2], Effort: parts[3]}
-	if a.Tool == "" {
-		return a, fmt.Errorf("role assignment %q has no tool", s)
-	}
-	return a, nil
-}
+func parseAssignment(s string) (workflow.Assignment, error) { return workflow.ParseAssignment(s) }
 
 type stringList []string
 
@@ -128,9 +122,11 @@ func workflowCreate(profile string, args []string) error {
 	title := fs.String("title", "", "Short title (default: first line of the goal)")
 	profName := fs.String("profile", "", "Workflow profile name (<config>/workflow-profiles/<name>.toml)")
 	profFile := fs.String("profile-file", "", "Workflow profile file")
-	code := fs.String("code", "", "Implementer: tool[:account[:model[:effort]]]")
-	review := fs.String("review", "", "Reviewer: tool[:account[:model[:effort]]]")
-	fixLimit := fs.Int("fix-limit", 2, "Fix iterations allowed after the first review")
+	preset := fs.String("preset", "", "Role preset from [workflow.presets] (default: [workflow] default_preset)")
+	think := fs.String("think", "", "Planner: tool[:account[:model[:effort]]], or none (overrides the preset)")
+	code := fs.String("code", "", "Implementer: tool[:account[:model[:effort]]] (overrides the preset)")
+	review := fs.String("review", "", "Reviewer: tool[:account[:model[:effort]]] (overrides the preset)")
+	fixLimit := fs.Int("fix-limit", -1, "Fix iterations allowed after the first review (default: [workflow] fix_limit, else 2)")
 	jsonOut := fs.Bool("json", false, "Output as JSON")
 	var checks stringList
 	fs.Var(&checks, "check", "Extra check NAME=SHELL-COMMAND, run by the verifier (repeatable)")
@@ -168,14 +164,18 @@ func workflowCreate(profile string, args []string) error {
 		}
 		prof.Checks = append(prof.Checks, workflow.Check{Name: name, Argv: []string{"sh", "-c", cmd}})
 	}
-	var roles workflow.Roles
-	var err error
-	if roles.Code, err = parseAssignment(*code); err != nil {
-		return fmt.Errorf("--code: %w", err)
+	cfg, err := session.LoadUserConfig()
+	if err != nil {
+		return fmt.Errorf("loading config: %w", err)
 	}
-	if roles.Review, err = parseAssignment(*review); err != nil {
-		return fmt.Errorf("--review: %w", err)
+	roles, presetUsed, err := workflow.ResolveRoles(cfg.Workflow, workflow.RoleChoice{Preset: *preset, Think: *think, Code: *code, Review: *review})
+	if err != nil {
+		return err
 	}
+	if *fixLimit < 0 {
+		*fixLimit = workflow.DefaultFixLimit(cfg.Workflow)
+	}
+	limit := *fixLimit
 	c, done, err := openWorkflowController(profile)
 	if err != nil {
 		return err
@@ -186,15 +186,19 @@ func workflowCreate(profile string, args []string) error {
 		return err
 	}
 	w, err := c.Create(context.Background(), workflow.CreateOptions{Title: *title, Repo: repoAbs, TargetRef: *target, Goal: *goal,
-		DoneWhen: *doneWhen, Kind: *kind, Profile: prof, ProfileName: prof.Name, Roles: roles, FixLimit: *fixLimit})
+		DoneWhen: *doneWhen, Kind: *kind, Profile: prof, ProfileName: prof.Name, Roles: roles, Preset: presetUsed, FixLimit: &limit})
 	if err != nil {
 		return err
 	}
 	if *jsonOut {
 		return printWorkflowJSON(map[string]any{"success": true, "id": w.ID, "title": w.Title, "repo": w.RepoPath,
-			"target": w.TargetRef, "base_commit": w.BaseCommit, "state": w.State})
+			"target": w.TargetRef, "base_commit": w.BaseCommit, "state": w.State, "preset": presetUsed, "roles": w.Roles})
 	}
-	fmt.Printf("Created workflow %s (%s) on %s at %s\nRun `agent-deck workflow run` to start it.\n", w.ID, w.Title, w.TargetRef, w.BaseCommit[:12])
+	fmt.Printf("Created workflow %s (%s) on %s at %.12s\n", w.ID, w.Title, w.TargetRef, w.BaseCommit)
+	if w.Roles.Think != nil {
+		fmt.Printf("  think:  %s\n", w.Roles.Think)
+	}
+	fmt.Printf("  code:   %s\n  review: %s\nRun `agent-deck workflow run` to start it.\n", w.Roles.Code, w.Roles.Review)
 	return nil
 }
 
@@ -218,17 +222,14 @@ func workflowRun(profile string, args []string) error {
 		return err
 	}
 	defer done()
-	if err := os.MkdirAll(c.Root, 0o755); err != nil {
-		return fmt.Errorf("creating workflow dir: %w", err)
-	}
-	lock, err := os.OpenFile(filepath.Join(c.Root, "controller.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	release, ok, err := workflow.TryControllerLock(c.Root)
 	if err != nil {
-		return fmt.Errorf("opening controller lock: %w", err)
+		return err
 	}
-	defer lock.Close()
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		return fmt.Errorf("another workflow controller is running for this profile")
+	if !ok {
+		return fmt.Errorf("another workflow controller (a TUI or workflow run) is running for this profile")
 	}
+	defer release()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	for {
@@ -585,5 +586,40 @@ func workflowReleaseLease(profile string, args []string) error {
 		return err
 	}
 	fmt.Printf("released %s\n", args[0])
+	return nil
+}
+
+func workflowPresets(args []string) error {
+	fs := flag.NewFlagSet("workflow presets", flag.ContinueOnError)
+	jsonOut := fs.Bool("json", false, "Output as JSON")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	cfg, err := session.LoadUserConfig()
+	if err != nil {
+		return fmt.Errorf("loading config: %w", err)
+	}
+	presets, err := workflow.PresetsFrom(cfg.Workflow)
+	if err != nil {
+		return err
+	}
+	if *jsonOut {
+		return printWorkflowJSON(map[string]any{"default": cfg.Workflow.DefaultPreset, "presets": presets})
+	}
+	if len(presets) == 0 {
+		fmt.Println("No presets. Define them in config.toml under [workflow.presets.<name>].")
+		return nil
+	}
+	for _, p := range presets {
+		mark := " "
+		if p.Name == cfg.Workflow.DefaultPreset {
+			mark = "*"
+		}
+		think := "-"
+		if p.Roles.Think != nil {
+			think = p.Roles.Think.String()
+		}
+		fmt.Printf("%s %-20s think %-28s code %-28s review %s\n", mark, p.Name, think, p.Roles.Code, p.Roles.Review)
+	}
 	return nil
 }

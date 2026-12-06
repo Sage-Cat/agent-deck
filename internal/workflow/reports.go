@@ -85,6 +85,38 @@ func checkIDs(fields [][3]string) error {
 	return nil
 }
 
+// PlanReport is what the planner writes next to its plan file.
+type PlanReport struct {
+	SchemaVersion int    `json:"schema_version"`
+	ReportType    string `json:"report_type"`
+	WorkflowID    string `json:"workflow_id"`
+	TaskID        string `json:"task_id"`
+	AttemptID     string `json:"attempt_id"`
+	Status        string `json:"status"` // done or blocked
+	Summary       string `json:"summary"`
+}
+
+// ReadPlanReport reads and validates the planner's report.
+func ReadPlanReport(path string, a *Attempt) (PlanReport, error) {
+	var r PlanReport
+	if err := readJSON(path, &r); err != nil {
+		return r, err
+	}
+	if err := checkIDs([][3]string{
+		{"schema_version", fmt.Sprint(r.SchemaVersion), "1"},
+		{"report_type", r.ReportType, "plan"},
+		{"workflow_id", r.WorkflowID, a.WorkflowID},
+		{"task_id", r.TaskID, a.TaskID},
+		{"attempt_id", r.AttemptID, a.ID},
+	}); err != nil {
+		return r, err
+	}
+	if r.Status != "done" && r.Status != "blocked" {
+		return r, fmt.Errorf("report status %q is neither done nor blocked", r.Status)
+	}
+	return r, nil
+}
+
 // ReadImplementationReport reads and validates the implementer's report.
 func ReadImplementationReport(path string, a *Attempt) (ImplementationReport, error) {
 	var r ImplementationReport

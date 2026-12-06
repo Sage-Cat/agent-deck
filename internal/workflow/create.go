@@ -23,7 +23,9 @@ type CreateOptions struct {
 	Profile     Profile
 	ProfileName string
 	Roles       Roles
-	FixLimit    int // default 2
+	Preset      string // preset the roles came from, for the record
+	// FixLimit is the number of fix iterations allowed; nil means 2.
+	FixLimit *int
 }
 
 // TaskSpec is the frozen requirement of a task; its digest is part of every
@@ -91,8 +93,12 @@ func (c *Controller) Create(ctx context.Context, o CreateOptions) (*Workflow, er
 	if err != nil {
 		return nil, fmt.Errorf("encoding task spec: %w", err)
 	}
-	if o.FixLimit <= 0 {
-		o.FixLimit = 2
+	fixLimit := 2
+	if o.FixLimit != nil {
+		if *o.FixLimit < 0 || *o.FixLimit > 10 {
+			return nil, fmt.Errorf("fix limit %d is outside 0..10", *o.FixLimit)
+		}
+		fixLimit = *o.FixLimit
 	}
 	id, err := newID("wf")
 	if err != nil {
@@ -104,16 +110,21 @@ func (c *Controller) Create(ctx context.Context, o CreateOptions) (*Workflow, er
 	w := &Workflow{
 		ID: id, Title: o.Title, RepoPath: repo, RepoIdentity: identity, TargetRef: o.TargetRef, BaseCommit: base,
 		Goal: o.Goal, DoneWhen: o.DoneWhen, ProfileName: o.ProfileName, ProfileJSON: profileJSON, ProfileDigest: profileDigest,
-		Roles: o.Roles, State: StateActive, Phase: PhaseImplement, FixLimit: o.FixLimit,
+		Roles: o.Roles, State: StateActive, Phase: PhaseImplement, FixLimit: fixLimit,
 	}
 	task := &Task{
 		ID: id + "-t1", WorkflowID: id, Title: o.Title, Kind: o.Kind, SpecJSON: string(spec), SpecDigest: BytesSHA256(spec),
 		SpecVersion: 1, ExecState: ExecQueued, Phase: PhaseImplement, Acceptance: AccPending,
 	}
-	first := c.newAttempt(w, task, 1, RoleCode, PhaseImplement)
-	first.Workspace = filepath.Join(c.Root, id, "ws", "code")
-	first.Branch = "wf/" + id
-	first.BaseCommit = base
+	var first *Attempt
+	if o.Roles.Think != nil {
+		w.Phase, task.Phase = PhasePlan, PhasePlan
+		first = c.newAttempt(w, task, 1, RoleThink, PhasePlan)
+		first.Workspace = c.attemptWorkspace(w, first)
+		first.BaseCommit = base
+	} else {
+		first = c.newCodeAttempt(w, task, 1)
+	}
 	err = c.Store.Update(func(tx *Tx) error {
 		if err := tx.InsertWorkflow(w); err != nil {
 			return err
@@ -124,7 +135,8 @@ func (c *Controller) Create(ctx context.Context, o CreateOptions) (*Workflow, er
 		if err := tx.InsertAttempt(first); err != nil {
 			return err
 		}
-		return tx.AddEvent(id, "", "created", map[string]string{"repo": repo, "target": o.TargetRef, "base": base})
+		return tx.AddEvent(id, "", "created", map[string]any{"repo": repo, "target": o.TargetRef, "base": base, "preset": o.Preset,
+			"roles": o.Roles, "fix_limit": fixLimit})
 	})
 	if err != nil {
 		return nil, err
@@ -158,4 +170,14 @@ func firstLine(s string, max int) string {
 // attemptWorkspace is the private checkout of a verify or review attempt.
 func (c *Controller) attemptWorkspace(w *Workflow, a *Attempt) string {
 	return filepath.Join(c.Root, w.ID, "ws", fmt.Sprintf("%02d-%s", a.Seq, a.Role))
+}
+
+// newCodeAttempt is the first implementer attempt: the workflow's own
+// branch and worktree, from the base commit.
+func (c *Controller) newCodeAttempt(w *Workflow, t *Task, seq int) *Attempt {
+	a := c.newAttempt(w, t, seq, RoleCode, PhaseImplement)
+	a.Workspace = filepath.Join(c.Root, w.ID, "ws", "code")
+	a.Branch = "wf/" + w.ID
+	a.BaseCommit = w.BaseCommit
+	return a
 }

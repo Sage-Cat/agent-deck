@@ -16,6 +16,7 @@ type PromptData struct {
 	ScratchDir                                string
 	FixCause                                  string // why this is a fix attempt
 	FixEvidence                               string // file with the findings or the failed checks
+	PlanPath                                  string // the planner's plan, when there is one
 }
 
 var codePrompt = template.Must(template.New("code").Parse(`# Implementer task — workflow {{.WorkflowID}}, attempt {{.AttemptID}}
@@ -33,7 +34,13 @@ It is on branch {{.Branch}}, which started from {{.Base}}.
 ## Done when
 
 {{.DoneWhen}}
-{{if .FixCause}}
+{{if .PlanPath}}
+## Plan
+
+A planner wrote a plan for this change: {{.PlanPath}}
+
+Follow it unless it is wrong for the code you find; if you deviate, say where and why in your report summary.
+{{end}}{{if .FixCause}}
 ## This is a fix attempt
 
 {{.FixCause}}
@@ -66,6 +73,9 @@ You are an independent reviewer in a local agent-deck workflow. You have not see
 - Requirements: {{.ContextDir}}/task.md
 - Diff from base to candidate: {{.ContextDir}}/diff.patch
 - Results of the checks the workflow ran itself: {{.ContextDir}}/verification.json
+{{- if .PlanPath}}
+- The planner's design, for context only (the requirements prevail): {{.PlanPath}}
+{{- end}}
 
 ## Rules
 
@@ -86,6 +96,35 @@ Write this JSON object to {{.ReportPath}}:
 Use "verdict": "pass" only when there is no blocking finding. An empty "findings" list is fine.
 `))
 
+var thinkPrompt = template.Must(template.New("think").Parse(`# Planning task — workflow {{.WorkflowID}}, attempt {{.AttemptID}}
+
+You are the planner in a local agent-deck workflow. Another agent will implement the change after you, in its own checkout, following your plan. You do not implement anything.
+
+- Checkout of the base commit {{.Base}} (detached, read only): {{.Workspace}}
+
+## Goal
+
+{{.Goal}}
+
+## Done when
+
+{{.DoneWhen}}
+
+## Rules
+
+- Do not modify, commit or stage anything in the checkout. Read code, history and docs as much as you need.
+- Write the plan for the implementer: which files and functions change and how, the order of steps, the tests to add (and which must fail before the change), the risks and what must not change.
+- Say what you could not determine instead of guessing.
+
+## When you finish
+
+Write the plan as Markdown to {{.PlanPath}}, then write this JSON object to {{.ReportPath}}:
+
+    {"schema_version": 1, "report_type": "plan", "workflow_id": "{{.WorkflowID}}", "task_id": "{{.TaskID}}", "attempt_id": "{{.AttemptID}}", "status": "done", "summary": "<the plan in two or three sentences>"}
+
+If the goal cannot be planned (contradictory, missing information), write the same object with "status": "blocked" and the reason in "summary".
+`))
+
 // RenderPrompt renders the prompt of an agent role.
 func RenderPrompt(role Role, d PromptData) ([]byte, error) {
 	var t *template.Template
@@ -94,6 +133,8 @@ func RenderPrompt(role Role, d PromptData) ([]byte, error) {
 		t = codePrompt
 	case RoleReview:
 		t = reviewPrompt
+	case RoleThink:
+		t = thinkPrompt
 	default:
 		return nil, fmt.Errorf("no prompt for role %s", role)
 	}

@@ -118,6 +118,7 @@ const (
 	SpecFile    = "check-spec.json"
 	SummaryFile = "verification.json"
 	ReportFile  = "report.json"
+	PlanFile    = "plan.md"
 	PromptFile  = "prompt.md"
 )
 
