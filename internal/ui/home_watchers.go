@@ -97,6 +97,9 @@ func (h *Home) Init() tea.Cmd {
 	// engine if it wins the owner lock, or takes it over when the owner exits.
 	cmds = append(cmds, h.startWatcherEngine())
 
+	// Drive the profile's workflows while the TUI is open (workflow_runtime.go).
+	cmds = append(cmds, h.startWorkflows())
+
 	return tea.Batch(cmds...)
 }
 

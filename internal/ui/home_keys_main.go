@@ -462,6 +462,7 @@ func (h *Home) hasModalVisible() bool {
 		(h.deadLetterPanel != nil && h.deadLetterPanel.IsVisible()) || // hotkeyDeadLetters overlay
 		h.todosPanel.IsVisible() || // hotkeyTodos overlay
 		h.triggersPanel.IsVisible() || // hotkeyTriggers overlay
+		h.workflows.panel.IsVisible() || // hotkeyWorkflows overlay
 		h.helpOverlay.IsVisible() || h.search.IsVisible() || h.globalSearch.IsVisible() ||
 		h.newDialog.IsVisible() || h.groupDialog.IsVisible() || h.forkDialog.IsVisible() ||
 		h.confirmDialog.IsVisible() || h.hookTrustDialog.IsVisible() || h.mcpDialog.IsVisible() || h.pluginDialog.IsVisible() || h.skillDialog.IsVisible() ||

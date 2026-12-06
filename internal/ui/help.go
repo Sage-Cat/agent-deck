@@ -317,6 +317,7 @@ func (h *HelpOverlay) allKeySections() []helpSection {
 	todosKey := h.key(hotkeyTodos, "alt+o")
 	triggersKey := h.key(hotkeyTriggers, "alt+t")
 	agentsPanelKey := h.key(hotkeyAgentsPanel, "alt+a")
+	workflowsKey := h.key(hotkeyWorkflows, "alt+f")
 	reportKey := h.key(hotkeyReportProblem, "Z")
 	showAroundKey := h.key(hotkeyShowAround, "alt+w")
 	whatsNewKey := h.key(hotkeyWhatsNew, "alt+n")
@@ -503,6 +504,7 @@ func (h *HelpOverlay) allKeySections() []helpSection {
 				{importKey, "Import tmux sessions"},
 				{switchKey, "Switch session (here or attached)"},
 				{scrollbackKey, "Scrollback pager (while attached)"},
+				{workflowsKey, "Workflows (agent workflows: status, pause, cancel, retry, export)"},
 				{reportKey, "Report a problem or idea (GitHub issue; you see it in full and confirm first)"},
 				{whatsNewKey, "What's new in this version (and whether your reports are fixed)"},
 				{"Ctrl+E", "Rate this version"},
