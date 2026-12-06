@@ -42,7 +42,7 @@ if [ "$1" = -L ]; then shift 2; fi
 case "$1" in
 list-sessions)
  case "$*" in
- *CODEX_SESSION_ID*) while IFS= read -r name; do printf '%s\t\n' "$name"; done < "$PS_FIXTURE/names";;
+ *CODEX_SESSION_ID*) while IFS= read -r name; do printf '%s|\n' "$name"; done < "$PS_FIXTURE/names";;
  *) cat "$PS_FIXTURE/names";;
  esac;;
 show-environment) case "$*" in *CODEX_SESSION_ID*) ;; *) printf 'CODEX_SESSION_ID=\n';; esac;;

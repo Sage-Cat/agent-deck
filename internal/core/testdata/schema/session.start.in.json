@@ -12,6 +12,22 @@
       "description": "Whether the user explicitly set --auto, including false; implied by auto:true",
       "type": "boolean"
     },
+    "expected_account": {
+      "description": "Require this stored account during exact resume; pair with expected_native_tool",
+      "type": "string"
+    },
+    "expected_group": {
+      "description": "Require this stored group during exact resume",
+      "type": "string"
+    },
+    "expected_native_id": {
+      "description": "Resume only this stored Claude or Codex UUID using the full Agent Deck session ID",
+      "type": "string"
+    },
+    "expected_native_tool": {
+      "description": "Require this stored provider during exact resume; pair with expected_account",
+      "type": "string"
+    },
     "message": {
       "description": "Initial message to send once the agent is ready",
       "type": "string"

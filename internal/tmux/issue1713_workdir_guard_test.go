@@ -385,8 +385,8 @@ func TestNewSpawnCommand_RunsFromSpawnBaseDir(t *testing.T) {
 	assert.True(t, info.IsDir())
 }
 
-// Lint: every subprocess spawn inside Session.Start must go through
-// newSpawnCommand. A bare execCommand there re-introduces the poisoning — the
+// Lint: every subprocess spawn inside Session.start (the body Start and
+// StartExact share) must go through newSpawnCommand. A bare execCommand there re-introduces the poisoning — the
 // tmux server would inherit agent-deck's own cwd, which is frequently a
 // worktree that later gets removed.
 func TestStartSpawnsGoThroughNewSpawnCommand(t *testing.T) {
@@ -403,13 +403,13 @@ func TestStartSpawnsGoThroughNewSpawnCommand(t *testing.T) {
 	var body string
 	for _, decl := range file.Decls {
 		fn, ok := decl.(*ast.FuncDecl)
-		if !ok || fn.Name.Name != "Start" || fn.Recv == nil || fn.Body == nil {
+		if !ok || fn.Name.Name != "start" || fn.Recv == nil || fn.Body == nil {
 			continue
 		}
 		body = string(src[fset.Position(fn.Body.Pos()).Offset:fset.Position(fn.Body.End()).Offset])
 		break
 	}
-	require.NotEmpty(t, body, "Session.Start not found in %s", path)
+	require.NotEmpty(t, body, "Session.start not found in %s", path)
 
 	assert.NotContains(t, body, "execCommand(",
 		"Session.Start must spawn via newSpawnCommand so the spawn (and any tmux server it "+

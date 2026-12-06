@@ -22,6 +22,10 @@
       "description": "Initial message that was sent",
       "type": "string"
     },
+    "native_id": {
+      "description": "Native UUID used by an exact resume",
+      "type": "string"
+    },
     "status": {
       "description": "started or queued",
       "type": "string"

@@ -40,7 +40,7 @@ list-sessions)
    touch "$STATUS_FIXTURE/entered"
    while [ -f "$STATUS_FIXTURE/gate" ]; do sleep 0.02; done
   fi
-  while IFS= read -r name; do printf '%s\t\n' "$name"; done < "$STATUS_FIXTURE/names";;
+  while IFS= read -r name; do printf '%s|\n' "$name"; done < "$STATUS_FIXTURE/names";;
  *) cat "$STATUS_FIXTURE/names";;
  esac;;
 show-environment)

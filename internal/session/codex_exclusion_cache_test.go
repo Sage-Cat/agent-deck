@@ -30,12 +30,12 @@ case "$1" in
 list-sessions)
  if [ "$CODEX_SCAN_FAIL" = 1 ]; then exit 1; fi
  if [ "$CODEX_SCAN_EMPTY" = 1 ]; then
-  printf '%s' "$CODEX_SCAN_NAMES" | while IFS= read -r name; do printf '%s\t\n' "$name"; done
+  printf '%s' "$CODEX_SCAN_NAMES" | while IFS= read -r name; do printf '%s|\n' "$name"; done
  else
   printf '%s' "$CODEX_SCAN_NAMES" | while IFS= read -r name; do
    case "$name" in
-   *_unbound_*) printf '%s\t%s\n' "$name" "$CODEX_SCAN_GLOBAL" ;;
-   *) printf '%s\tid-%s\n' "$name" "$name" ;;
+   *_unbound_*) printf '%s|%s\n' "$name" "$CODEX_SCAN_GLOBAL" ;;
+   *) printf '%s|id-%s\n' "$name" "$name" ;;
    esac
   done
  fi ;;
