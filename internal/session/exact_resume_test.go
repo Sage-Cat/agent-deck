@@ -2,6 +2,9 @@ package session
 
 import (
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -201,4 +204,38 @@ func writeExactNativeFixture(t *testing.T, home, project, tool, nativeID string)
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
 	require.NoError(t, os.WriteFile(path, []byte(record+"\n"), 0o600))
 	return path
+}
+
+// Every spawn entry point that builds a launch command may write secret
+// launch env files (secrets_env.go) and must settle them when it returns:
+// removed at once on failure, handed to a timed delete on success. Start,
+// StartWithMessage and restart defer finishSecretLaunchEnvFiles; the exact
+// resume path builds its command with buildEnvSourceCommand too, so a failed
+// exact start must not leave a file with secret values behind.
+func TestExactResumeSettlesSecretLaunchEnvFiles(t *testing.T) {
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "exact_resume.go", nil, 0)
+	require.NoError(t, err)
+	var fn *ast.FuncDecl
+	for _, decl := range file.Decls {
+		if d, ok := decl.(*ast.FuncDecl); ok && d.Name.Name == "StartExactNativeSession" {
+			fn = d
+		}
+	}
+	require.NotNil(t, fn, "StartExactNativeSession not found")
+	deferred := false
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		d, ok := n.(*ast.DeferStmt)
+		if !ok {
+			return true
+		}
+		ast.Inspect(d.Call, func(m ast.Node) bool {
+			if sel, ok := m.(*ast.SelectorExpr); ok && sel.Sel.Name == "finishSecretLaunchEnvFiles" {
+				deferred = true
+			}
+			return true
+		})
+		return true
+	})
+	require.True(t, deferred, "StartExactNativeSession must defer finishSecretLaunchEnvFiles with its result error")
 }

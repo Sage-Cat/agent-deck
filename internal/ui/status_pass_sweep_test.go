@@ -37,7 +37,7 @@ if [ "$1" = -L ]; then shift 2; fi
 case "$1" in
 list-sessions)
  case "$*" in
- *CODEX_SESSION_ID*) while IFS= read -r name; do printf '%s\t\n' "$name"; done < "$SWEEP_FIXTURE/names";;
+ *CODEX_SESSION_ID*) while IFS= read -r name; do printf '%s|\n' "$name"; done < "$SWEEP_FIXTURE/names";;
  *) cat "$SWEEP_FIXTURE/names";;
  esac;;
 list-windows) cat "$SWEEP_FIXTURE/windows";;
