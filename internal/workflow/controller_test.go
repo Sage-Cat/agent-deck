@@ -107,6 +107,8 @@ func (f *fakeSessions) Launch(ctx context.Context, spec LaunchSpec) (LaunchResul
 	f.launches = append(f.launches, spec)
 	f.mu.Unlock()
 	switch {
+	case spec.Command == "die":
+		// a verifier that dies before writing anything
 	case spec.Command != "":
 		specPath := strings.TrimPrefix(spec.Command, "run-checks ")
 		var cs CheckRunSpec
