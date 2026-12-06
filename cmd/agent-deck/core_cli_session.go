@@ -29,6 +29,10 @@ func cliSessionStart(profile string, args []string) {
 	autoMode := fs.Bool("auto", false, "Enable Never Ask mode when starting Kimi sessions")
 	attach := fs.Bool("attach", false, "Attach to the session after starting (requires an interactive terminal)")
 	noWait := fs.Bool("no-wait", false, "Return as soon as the process is spawned instead of waiting up to 3s for the tool's session id (a caller that attaches right away; the id is still captured by hooks)")
+	expectedNativeID := fs.String("expected-native-id", "", "Resume only the bound Claude or Codex UUID; requires the full Agent Deck ID")
+	expectedTool := fs.String("expected-native-tool", "", "Require this provider with --expected-native-id and --expected-account")
+	expectedAccount := fs.String("expected-account", "", "Require this account with --expected-native-id and --expected-native-tool")
+	expectedGroup := fs.String("expected-group", "", "Require this stored group with --expected-native-id")
 
 	fs.Usage = func() {
 		fmt.Println("Usage: agent-deck session start <id|title> [options]")
@@ -44,6 +48,7 @@ func cliSessionStart(profile string, args []string) {
 		fmt.Println("  agent-deck session start my-project -m \"Explain this codebase\"")
 		fmt.Println("  agent-deck session start my-project --message-file task.md   # long prompt from file, no shell quoting")
 		fmt.Println("  git diff | agent-deck session start my-project --message-file -   # initial message from stdin")
+		fmt.Println("  agent-deck session start FULL_ID --expected-native-id UUID --json")
 	}
 
 	if err := parseCLIFlags(fs, normalizeArgs(fs, args)); err != nil {
@@ -51,6 +56,30 @@ func cliSessionStart(profile string, args []string) {
 	}
 
 	out := NewCLIOutput(jsonOutput.enabled(), *quiet || *quietShort)
+
+	var exact, exactTool, exactAccount, exactGroup *string
+	hasID := cliFlagWasSet(fs, "expected-native-id")
+	hasTool := cliFlagWasSet(fs, "expected-native-tool")
+	hasAccount := cliFlagWasSet(fs, "expected-account")
+	hasGroup := cliFlagWasSet(fs, "expected-group")
+	if hasTool != hasAccount || (!hasID && hasTool) {
+		exitCLIError(out, &jsonOutput, core.IDSessionStart, core.CodeInvalidInput, "--expected-native-tool and --expected-account must be supplied together with --expected-native-id", 1)
+	}
+	if hasGroup && !hasID {
+		exitCLIError(out, &jsonOutput, core.IDSessionStart, core.CodeInvalidInput, "--expected-group requires --expected-native-id", 1)
+	}
+	if hasID {
+		exact = expectedNativeID
+		if hasGroup {
+			exactGroup = expectedGroup
+		}
+		if hasTool {
+			exactTool, exactAccount = expectedTool, expectedAccount
+		}
+		if fs.NArg() != 1 || *attach || *noWait || *yoloMode || *message != "" || *messageShort != "" || *messageFile != "" {
+			exitCLIError(out, &jsonOutput, core.IDSessionStart, core.CodeInvalidInput, "exact resume requires one full Agent Deck ID and does not accept --attach, --no-wait, --yolo, or an initial message", 1)
+		}
+	}
 
 	initialMessage, err := resolveMessageInput(mergeFlags(*message, *messageShort), *messageFile, os.Stdin)
 	if err != nil {
@@ -64,14 +93,18 @@ func cliSessionStart(profile string, args []string) {
 	}
 
 	res := runCore(profile, &jsonOutput, core.IDSessionStart, core.SessionStartIn{
-		Profile: profile,
-		Session: fs.Arg(0),
-		Message: initialMessage,
-		Yolo:    *yoloMode,
-		YoloSet: cliFlagWasSet(fs, "yolo"),
-		Auto:    *autoMode,
-		AutoSet: cliFlagWasSet(fs, "auto"),
-		NoWait:  *noWait,
+		Profile:            profile,
+		Session:            fs.Arg(0),
+		Message:            initialMessage,
+		Yolo:               *yoloMode,
+		YoloSet:            cliFlagWasSet(fs, "yolo"),
+		Auto:               *autoMode,
+		AutoSet:            cliFlagWasSet(fs, "auto"),
+		NoWait:             *noWait,
+		ExpectedNativeID:   exact,
+		ExpectedNativeTool: exactTool,
+		ExpectedAccount:    exactAccount,
+		ExpectedGroup:      exactGroup,
 	}, nil)
 	if res.Err != nil {
 		exitCoreError(out, &jsonOutput, res, nil)
@@ -136,6 +169,9 @@ func cliSessionStart(profile string, args []string) {
 	if started.ClaudeSessionID != "" {
 		jsonData["claude_session_id"] = started.ClaudeSessionID
 	}
+	if started.NativeID != "" {
+		jsonData["native_id"] = started.NativeID
+	}
 	noteUnarchived(out, started.Unarchived, started.Title, jsonData)
 	if started.Message != "" {
 		jsonData["message"] = started.Message
@@ -152,6 +188,7 @@ func cliSessionStop(profile string, args []string) {
 	fs.Var(&jsonOutput, "json", "Output as JSON")
 	quiet := fs.Bool("quiet", false, "Minimal output")
 	quietShort := fs.Bool("q", false, "Minimal output (short)")
+	deadOnly := fs.Bool("dead-only", false, deadOnlyFlagUsage)
 
 	fs.Usage = func() {
 		fmt.Println("Usage: agent-deck session stop <id|title> [options]")
@@ -167,6 +204,13 @@ func cliSessionStop(profile string, args []string) {
 	}
 
 	out := NewCLIOutput(jsonOutput.enabled(), *quiet || *quietShort)
+
+	// --dead-only is a status-only write; it bypasses the stop command (and
+	// its kill, queue drain and telemetry) and always uses the legacy JSON.
+	if *deadOnly {
+		runSessionStopDeadOnly(profile, fs.Arg(0), out)
+		return
+	}
 
 	res := runCore(profile, &jsonOutput, core.IDSessionStop, core.SessionStopIn{Profile: profile, Session: fs.Arg(0)}, func(ev core.Event) {
 		if ev.Kind == core.EventQueueDrainFailed {

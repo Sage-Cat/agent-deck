@@ -33,15 +33,14 @@ func TestIssue1873_WrappedTreeIsReapedAfterPaneLossAndNeverDuplicatedOnRestart(t
 	w := newSynchronisedEscapedWrapper(t)
 	inst, wave1 := startEscapedInstance(t, w, "test-1873-pane-loss-reap")
 
-	// --- Restart after pane loss: never a duplicate --------------------------
-	restartIsRefusedOrProvesADuplicate(t, inst, w)
+	// --- Restart after pane loss: the survivor is reaped, never duplicated ---
+	wave1b := restartReapsSurvivorAndReplaces(t, inst, w, wave1)
 	assert.Equal(t, 1, liveWrappedTrees(w),
-		"a restart after pane loss must not start a second wrapped tree")
-	requireChildAlive(t, wave1, "the survivor is never signalled by a restart")
+		"a restart after pane loss must replace the wrapped tree, not add a second one")
 
 	// --- Stop after pane loss: the escaped tree is reaped --------------------
 	stopEscapedInstance(t, inst, true)
-	requireChildGone(t, wave1, "a deliberate stop must reap the wrapped tree that escaped its pane")
+	requireChildGone(t, wave1b, "a deliberate stop must reap the wrapped tree that escaped its pane")
 	assert.Equal(t, 0, liveWrappedTrees(w), "nothing owned may survive a stop")
 
 	// --- Wave 2: same shape, still exactly one tree, then none ---------------
@@ -56,30 +55,29 @@ func TestIssue1873_WrappedTreeIsReapedAfterPaneLossAndNeverDuplicatedOnRestart(t
 	assert.False(t, childAlive(wave1), "the first wave's tree must still be dead")
 	assert.Equal(t, 1, liveWrappedTrees(w), "exactly one wrapped tree may be alive after two waves")
 
-	restartIsRefusedOrProvesADuplicate(t, inst, w)
+	wave2b := restartReapsSurvivorAndReplaces(t, inst, w, wave2)
 	assert.Equal(t, 1, liveWrappedTrees(w), "the second wave's restart must not duplicate either")
 
 	stopEscapedInstance(t, inst, true)
-	requireChildGone(t, wave2, "a stop must reap the second wave's tree too")
+	requireChildGone(t, wave2b, "a stop must reap the replacement tree too")
 	assert.Equal(t, 0, liveWrappedTrees(w), "no survivor from either wave is left behind")
 }
 
-// restartIsRefusedOrProvesADuplicate calls Restart and pins down the outcome
-// either way. A refusal is the fixed behaviour and must leave no replacement
-// pane. An admitted restart (pre-fix) must show its second child in the record
-// before the caller counts live trees — waiting on the record rather than on a
-// clock is what keeps the count honest on both sides.
-func restartIsRefusedOrProvesADuplicate(t *testing.T, inst *Instance, w *escapedWrapper) {
+// restartReapsSurvivorAndReplaces calls Restart on an instance whose pane is
+// gone and whose wrapped tree survived (#2921): the survivor is reaped by the
+// restart itself and exactly one replacement tree takes its place. It waits for
+// the receipt to name the replacement and for that pane to die the same way, and
+// returns the replacement child.
+func restartReapsSurvivorAndReplaces(t *testing.T, inst *Instance, w *escapedWrapper, survivor escapedChild) escapedChild {
 	t.Helper()
 	recorded := len(w.children())
-	err := inst.Restart()
-	if err != nil {
-		assert.False(t, paneAliveNow(inst.GetTmuxSession()),
-			"a refused restart must not have started a replacement pane: %v", err)
-		assert.Len(t, w.children(), recorded, "a refused restart must not have recorded a new child")
-		return
-	}
-	// Admitted: the duplicate is a certainty, not a possibility, and the
-	// fixture fails the test loudly if it never shows up.
-	w.waitForChildren(recorded+1, 15*time.Second)
+	require.NoError(t, inst.Restart(), "a restart must reap the verified survivor instead of refusing")
+	requireChildGone(t, survivor, "the restart must reap the survivor of the earlier spawn")
+	kids := w.waitForChildren(recorded+1, 15*time.Second)
+	replacement := kids[len(kids)-1]
+	requireReceiptHandshake(t, inst.ID, replacement)
+	w.release()
+	require.True(t, paneGoneWithin(inst, 20*time.Second), "the replacement dies the same way")
+	requireChildAlive(t, replacement, "the replacement tree escaped its pane too")
+	return replacement
 }

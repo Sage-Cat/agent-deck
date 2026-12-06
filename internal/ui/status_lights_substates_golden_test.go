@@ -12,6 +12,8 @@ import (
 // or extended (hook-lag; usage-limit on codex; interactive-menu on claude and
 // codex), pinned so the light legend stays healthy — each row must keep the
 // glyph of its coarse status, never borrow an error glyph or lose its light.
+// The one exception is interactive-menu: a session waiting at an open menu
+// asks the operator for an action and draws the "!" request mark instead.
 func TestStatusLightsSubstateRowsGolden(t *testing.T) {
 	forceTrueColorProfile()
 	h := &Home{width: 100}

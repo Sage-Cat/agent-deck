@@ -292,11 +292,17 @@ func (i *Instance) wrapLaunchShell(command string) string {
 // All code paths that launch or respawn a tmux pane should use this instead of calling
 // applyWrapper/wrapForSandbox/wrapIgnoreSuspend individually.
 func (i *Instance) prepareCommand(cmd string) (string, string, error) {
+	return i.prepareStartCommand(cmd, false)
+}
+
+func (i *Instance) prepareStartCommand(cmd string, exact bool) (string, string, error) {
 	// Exit-to-shell wrap FIRST, on the bare agent command, so the agent's own
 	// `exec ` launcher is still visible to neutralise and the trailing shell
 	// exec stays the outermost statement before any user-wrapper / bash -c /
 	// SSH layering. No-op unless opt-in for a built-in agent (issue #1161).
-	cmd = i.wrapExitToShell(cmd)
+	if !exact {
+		cmd = i.wrapExitToShell(cmd)
+	}
 
 	// PATH prelude next, so it sits inside every wrapper below (launch shell,
 	// user wrapper's bash -c, sandbox) and the pane resolves the tool the way

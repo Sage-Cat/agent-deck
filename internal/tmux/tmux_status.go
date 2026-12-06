@@ -1073,8 +1073,26 @@ func (s *Session) BackgroundWorkSince(notBefore time.Time) (work BackgroundWork,
 	s.bgWorkCheckedAt = time.Now()
 	s.bgWorkPaneActivity = currentActivity
 	s.lastBackgroundWork, s.lastBackgroundBlocked = work, blocked
+	s.recordMenuVerdictLocked(content)
 	s.mu.Unlock()
 	return work, blocked, foregroundBusy
+}
+
+// recordMenuVerdictLocked keeps the cached substate's menu verdict in step
+// with a frame read outside GetStatus/GetSubstate. On the Claude hook fast
+// path BackgroundWorkSince is the only capture a waiting session gets, so
+// without this an open permission dialog or question never reaches the
+// cached substate the session list renders, and a menu closed with Esc (no
+// hook fires) stays cached. Only the menu verdict moves here; every other
+// substate and the hook-lag sample stay with classifyFrameLocked. Caller
+// holds s.mu.
+func (s *Session) recordMenuVerdictLocked(content string) {
+	sub := s.classifySubstate(content)
+	if sub != SubstateInteractiveMenu && s.lastSubstate != SubstateInteractiveMenu {
+		return
+	}
+	s.lastSubstate = sub
+	s.lastSubstateDetail = s.substateDetailLocked(content)
 }
 
 // CachedBackgroundWork returns the background work the last classified pane

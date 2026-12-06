@@ -9,7 +9,7 @@ import (
 )
 
 // #2122 shipped the stored-slot badge ungated, so a machine with no
-// [profiles.<name>.claude].config_dir block got "[account:inherited]" on every
+// [profiles.<name>.claude].config_dir block got an inherited badge on every
 // session row while the New/Edit Session dialogs correctly hid their account
 // rows (#2152 gates those on ConfiguredAccountNames). The badge must use the
 // same gate: no configured slots means the inherited badge carries no
@@ -33,7 +33,6 @@ func TestInheritedBadgeHiddenWithoutConfiguredSlots(t *testing.T) {
 				var b strings.Builder
 				h.renderSessionItem(&b, session.Item{Type: session.ItemTypeSession, Session: inst, Level: 1, Path: "work", IsLastInGroup: true}, selected, h.getSessionRenderSnapshot(), 240)
 				row := b.String()
-				require.NotContains(t, row, "[account:", "no configured slots means no account badge")
 				require.NotContains(t, row, "inherited")
 				require.Contains(t, row, "no-slot-session", "suppressing the badge must not disturb the title")
 				require.Equal(t, 1, strings.Count(row, "\n"))
@@ -59,7 +58,7 @@ func TestExplicitSlotStillRendersWithoutConfiguredSlots(t *testing.T) {
 
 	var b strings.Builder
 	h.renderSessionItem(&b, session.Item{Type: session.ItemTypeSession, Session: inst, Level: 1, Path: "work", IsLastInGroup: true}, false, h.getSessionRenderSnapshot(), 240)
-	require.Contains(t, b.String(), `[account:"work"]`)
+	require.Contains(t, b.String(), "[work]")
 	require.Contains(t, h.renderSessionInfoCard(inst, 240, 40), "Account slot:")
 }
 
@@ -76,8 +75,8 @@ func TestBadgeReturnsWhenSlotsAreConfigured(t *testing.T) {
 	h.refreshSessionRenderSnapshot([]*session.Instance{inherited, pinned})
 
 	for inst, want := range map[*session.Instance]string{
-		inherited: "[account:inherited]",
-		pinned:    `[account:"personal"]`,
+		inherited: "[inherited]",
+		pinned:    "[personal]",
 	} {
 		var b strings.Builder
 		h.renderSessionItem(&b, session.Item{Type: session.ItemTypeSession, Session: inst, Level: 1, Path: "work", IsLastInGroup: true}, false, h.getSessionRenderSnapshot(), 240)
@@ -97,5 +96,5 @@ func TestAccountPresentationGate(t *testing.T) {
 
 	shown := newAccountPresentation("", true)
 	require.Equal(t, "inherited", shown.label)
-	require.Equal(t, " [account:inherited]", shown.badge)
+	require.Equal(t, " [inherited]", shown.badge)
 }

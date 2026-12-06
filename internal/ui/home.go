@@ -147,7 +147,7 @@ const (
 const leftGutterWidth = 2
 
 // minSessionTitleWidth is the floor the session title cell keeps in narrow
-// list columns. The account badge (" [account:...]") is the first thing
+// list columns. The account badge is the first thing
 // shortened, then dropped, when the row runs out of room — never the title,
 // which is the one piece of the row a user can't do without (#2201).
 const minSessionTitleWidth = 12
@@ -8739,6 +8739,11 @@ func (h *Home) renderSessionItem(
 	status := statusStyle.Render(statusIcon)
 
 	titleStyle := rowTitleStyle(instStatus)
+	// The row that asks for an action is highlighted as a whole, not only by
+	// its "!" glyph. An explicit Instance.Color below still wins (#391).
+	if requestsAction(instStatus, instSubstate) && !inst.IsArchived() {
+		titleStyle = SessionTitleAction
+	}
 
 	// Issue #391: per-session color tint. When the user has set
 	// Instance.Color (validated CLI-side in isValidSessionColor), override

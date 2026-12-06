@@ -601,10 +601,10 @@ func (i *Instance) buildCodexForkCommandForTarget(target *Instance, baseCommand 
 	// contain shell metacharacters (e.g. $(...) or backticks), and custom Codex-tool
 	// identities are config-defined — keep the generated fork command injection-safe.
 	envPrefix += target.agentDeckEnvAssignments(target.Tool)
-	yoloFlag := target.resolveCodexYoloFlag()
+	command := target.resolveCodexCommand(baseCommand)
+	yoloFlag := codexNoDaemonFlag(command) + target.resolveCodexYoloFlag()
 	modelFlag := target.resolveCodexModelFlag()
 	reasoningFlag := target.resolveCodexReasoningEffortFlag()
-	command := target.resolveCodexCommand(baseCommand)
 	if codexHome := target.codexHomeToExport(); codexHome != "" {
 		if err := os.MkdirAll(codexHome, 0o755); err != nil {
 			sessionLog.Warn("codex_home_mkdir_failed",

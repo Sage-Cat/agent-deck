@@ -939,9 +939,13 @@ func (h *Home) renderPreviewPane(width, height int) string {
 		statusIcon = "■"
 		statusColor = ColorTextDim
 	}
+	selectedSubstate := selected.CachedSubstate()
+	if requestsAction(selectedStatus, selectedSubstate) {
+		statusIcon, statusColor = "!", ColorRed
+	}
 
 	// Header with session name and status
-	statusBadge := lipgloss.NewStyle().Foreground(statusColor).Render(statusIcon + " " + processExitLabel(string(selectedStatus), selected.CachedSubstate(), selected.ExitCode()))
+	statusBadge := lipgloss.NewStyle().Foreground(statusColor).Render(statusIcon + " " + processExitLabel(string(selectedStatus), selectedSubstate, selected.ExitCode()))
 	nameStyle := lipgloss.NewStyle().Bold(true).Foreground(ColorAccent)
 	b.WriteString(nameStyle.Render(selected.Title))
 	b.WriteString("  ")
@@ -2470,6 +2474,9 @@ func (h *Home) renderGroupPreview(group *session.Group, width, height int) strin
 				statusIcon, statusColor = "✕", ColorRed
 			case session.StatusStopped:
 				statusIcon, statusColor = "■", ColorTextDim
+			}
+			if requestsAction(sess.Status, h.getSessionRenderState(sess).substate) {
+				statusIcon, statusColor = "!", ColorRed
 			}
 			status := lipgloss.NewStyle().Foreground(statusColor).Render(statusIcon)
 			name := lipgloss.NewStyle().Foreground(ColorText).Render(sess.Title)

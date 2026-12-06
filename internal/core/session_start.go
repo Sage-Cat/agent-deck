@@ -10,14 +10,18 @@ import (
 
 // SessionStartIn is the input of session.start.
 type SessionStartIn struct {
-	Profile string `json:"profile" doc:"Profile whose store holds the session"`
-	Session string `json:"session" doc:"Session id, id prefix, title or path"`
-	Message string `json:"message,omitempty" doc:"Initial message to send once the agent is ready"`
-	Yolo    bool   `json:"yolo,omitempty" doc:"Full auto-approve for Gemini, Codex or Hermes; Kimi: Ask When Needed (middle tier)"`
-	YoloSet bool   `json:"yolo_set,omitempty" doc:"Whether the user explicitly set --yolo, including false; implied by yolo:true"`
-	Auto    bool   `json:"auto,omitempty" doc:"Enable Never Ask mode for Kimi sessions"`
-	AutoSet bool   `json:"auto_set,omitempty" doc:"Whether the user explicitly set --auto, including false; implied by auto:true"`
-	NoWait  bool   `json:"no_wait,omitempty" doc:"Return once the process is spawned instead of waiting for the tool's session id"`
+	Profile            string  `json:"profile" doc:"Profile whose store holds the session"`
+	Session            string  `json:"session" doc:"Session id, id prefix, title or path"`
+	Message            string  `json:"message,omitempty" doc:"Initial message to send once the agent is ready"`
+	Yolo               bool    `json:"yolo,omitempty" doc:"Full auto-approve for Gemini, Codex or Hermes; Kimi: Ask When Needed (middle tier)"`
+	YoloSet            bool    `json:"yolo_set,omitempty" doc:"Whether the user explicitly set --yolo, including false; implied by yolo:true"`
+	Auto               bool    `json:"auto,omitempty" doc:"Enable Never Ask mode for Kimi sessions"`
+	AutoSet            bool    `json:"auto_set,omitempty" doc:"Whether the user explicitly set --auto, including false; implied by auto:true"`
+	NoWait             bool    `json:"no_wait,omitempty" doc:"Return once the process is spawned instead of waiting for the tool's session id"`
+	ExpectedNativeID   *string `json:"expected_native_id,omitempty" doc:"Resume only this stored Claude or Codex UUID using the full Agent Deck session ID"`
+	ExpectedNativeTool *string `json:"expected_native_tool,omitempty" doc:"Require this stored provider during exact resume; pair with expected_account"`
+	ExpectedAccount    *string `json:"expected_account,omitempty" doc:"Require this stored account during exact resume; pair with expected_native_tool"`
+	ExpectedGroup      *string `json:"expected_group,omitempty" doc:"Require this stored group during exact resume"`
 }
 
 // SessionStartOut is the output of session.start.
@@ -30,6 +34,7 @@ type SessionStartOut struct {
 	MaxConcurrent   int    `json:"max_concurrent,omitempty" doc:"Group cap that queued the session"`
 	Tmux            string `json:"tmux,omitempty" doc:"tmux session name"`
 	ClaudeSessionID string `json:"claude_session_id,omitempty"`
+	NativeID        string `json:"native_id,omitempty" doc:"Native UUID used by an exact resume"`
 	Message         string `json:"message,omitempty" doc:"Initial message that was sent"`
 	Warning         string `json:"warning,omitempty" doc:"Recovery was not sent or submission is uncertain"`
 	// Unarchived reports that the session was archived and this start
@@ -47,6 +52,9 @@ const (
 )
 
 func (deps Deps) sessionStart(ctx context.Context, in SessionStartIn) (SessionStartOut, error) {
+	if in.ExpectedNativeID != nil || in.ExpectedNativeTool != nil || in.ExpectedAccount != nil || in.ExpectedGroup != nil {
+		return startExactNativeSession(in)
+	}
 	d, err := loadSessionData(in.Profile)
 	if err != nil {
 		return SessionStartOut{}, err
@@ -136,4 +144,35 @@ func (deps Deps) sessionStart(ctx context.Context, in SessionStartIn) (SessionSt
 	out.ClaudeSessionID = inst.ClaudeSessionID
 	out.Message = in.Message
 	return out, nil
+}
+
+func startExactNativeSession(in SessionStartIn) (SessionStartOut, error) {
+	if in.ExpectedNativeID == nil || (in.ExpectedNativeTool == nil) != (in.ExpectedAccount == nil) {
+		return SessionStartOut{}, Errorf(CodeInvalidInput, "exact resume requires expected_native_id; expected_native_tool and expected_account must be supplied together")
+	}
+	if in.Message != "" || in.Yolo || in.NoWait {
+		return SessionStartOut{}, Errorf(CodeInvalidInput, "exact resume does not accept an initial message, YOLO mode, or no-wait")
+	}
+	storage, err := session.NewStorageWithProfile(in.Profile)
+	if err != nil {
+		return SessionStartOut{}, &Error{Code: CodeInvalid, Message: fmt.Sprintf("open session storage: %v", err), Cause: err}
+	}
+	defer storage.Close()
+	binding := session.ExactResumeBinding{NativeID: *in.ExpectedNativeID, Group: in.ExpectedGroup}
+	if in.ExpectedNativeTool != nil {
+		binding.Tool = *in.ExpectedNativeTool
+		binding.Account = *in.ExpectedAccount
+		if binding.Tool != "claude" && binding.Tool != "codex" {
+			return SessionStartOut{}, Errorf(CodeInvalidInput, "expected_native_tool must be claude or codex")
+		}
+	}
+	inst, err := storage.StartExactNativeSession(in.Session, binding, SpawnVerifyWait)
+	if err != nil {
+		return SessionStartOut{}, &Error{Code: CodeInvalid, Message: err.Error(), Cause: err}
+	}
+	return SessionStartOut{
+		ID: inst.ID, Title: inst.Title, Group: inst.GroupPath, Instance: inst,
+		Status: StartStatusStarted, Tmux: inst.GetTmuxSession().Name,
+		ClaudeSessionID: inst.ClaudeSessionID, NativeID: *in.ExpectedNativeID,
+	}, nil
 }

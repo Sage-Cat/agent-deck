@@ -1,6 +1,10 @@
 package ui
 
-import "strconv"
+import (
+	"regexp"
+	"strconv"
+	"strings"
+)
 
 // Empty metadata means no explicit slot, not a claim about the running login.
 func storedAccountLabel(account string) string {
@@ -10,7 +14,9 @@ func storedAccountLabel(account string) string {
 	return strconv.Quote(account)
 }
 
-const storedAccountPrefix = " [account:"
+const storedAccountPrefix = " ["
+
+var plainAccountSlot = regexp.MustCompile(`^[[:alnum:]_.-]+$`)
 
 // Immutable presentation travels with the raw slot in the render snapshot.
 // Width-independent quoting is shared across rows with the same stored slot.
@@ -32,11 +38,16 @@ func newAccountPresentation(account string, slotsConfigured bool) accountPresent
 		return accountPresentation{}
 	}
 	label := storedAccountLabel(account)
+	badgeLabel, quoted := label, account != ""
+	// Keep the inherited label distinct from an explicitly named slot.
+	if account != "inherited" && plainAccountSlot.MatchString(account) {
+		badgeLabel, quoted = account, false
+	}
 	return accountPresentation{
 		label:  label,
-		badge:  storedAccountPrefix + label + "]",
-		width:  len(storedAccountPrefix) + cellWidth(label) + 1,
-		quoted: account != "",
+		badge:  storedAccountPrefix + badgeLabel + "]",
+		width:  len(storedAccountPrefix) + cellWidth(badgeLabel) + 1,
+		quoted: quoted,
 	}
 }
 
@@ -50,7 +61,7 @@ func (p accountPresentation) fit(budget int) (string, int) {
 	if available < 1 {
 		return "", 0
 	}
-	label := p.label
+	label := strings.TrimSuffix(strings.TrimPrefix(p.badge, storedAccountPrefix), "]")
 	if p.quoted {
 		if available < 3 {
 			return "", 0

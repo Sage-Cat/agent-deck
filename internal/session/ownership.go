@@ -979,3 +979,30 @@ func (i *Instance) AbandonOwnership() error {
 	})
 	return nil
 }
+
+// reapOwnedSurvivorsBeforeRestart lets an explicit restart tear down what the
+// previous spawn left alive outside the pane, so the gate that follows can pass.
+//
+// #2921: a restart replaces the session's process anyway, and RestartFresh
+// already reaps the receipt before it starts. Without this, a process that
+// outlived its pane (Claude Code 2.1.27+ ignores SIGHUP; a Codex tree can
+// outlive Codex) left plain restart refusing forever, and the only way out was
+// a fresh conversation that discards the one being resumed.
+//
+// It acts only where the gate would refuse with a firm "owned" verdict: the
+// receipt and the pane both read cleanly and no leader runs in the pane. Unknown
+// verdicts, unreadable receipts, failed pane probes and a live leader are left
+// to the gate unchanged. The reap is identity-checked (pid + start identity),
+// and if it is incomplete the receipt stays and the gate refuses as before.
+func (i *Instance) reapOwnedSurvivorsBeforeRestart() {
+	status := i.ownershipStatus()
+	if status.LoadErr != nil || status.PaneCheckErr != nil || status.Receipt == nil ||
+		status.PaneAttached || len(status.Survivors) == 0 ||
+		status.Report.Verdict != procowner.VerdictOwned {
+		return
+	}
+	if _, unpersisted := ownershipUnpersisted.Load(i.ID); unpersisted {
+		return
+	}
+	i.clearOwnershipAfterTeardown(false)
+}

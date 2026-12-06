@@ -1868,6 +1868,18 @@ func (i *Instance) Start() (startErr error) {
 		}
 	}
 
+	return i.spawnStartCommand(command, nil, antigravityTmuxFork)
+}
+
+// spawnStartCommand spawns a built start command. exactStart replaces the
+// plain tmux start for an exact resume; antigravityTmuxFork says the command
+// opens an Antigravity session that is then forked inside the pane.
+func (i *Instance) spawnStartCommand(command string, exactStart func(string) error, antigravityTmuxFork bool) error {
+	exact := exactStart != nil
+	start := i.tmuxSession.Start
+	if exact {
+		start = exactStart
+	}
 	// The tool the pane's probe checks and the marker it leaves when the
 	// tool is missing, read off the bare command before any wrapper hides
 	// it: the fast-death watcher tells "tool not on PATH" from a generic
@@ -1876,7 +1888,7 @@ func (i *Instance) Start() (startErr error) {
 
 	var containerName string
 	var err error
-	command, containerName, err = i.prepareCommand(command)
+	command, containerName, err = i.prepareStartCommand(command, exact)
 	if err != nil {
 		// #1924: leave a reason behind. Without this the session sits on
 		// StatusError with no tmux session and nothing to diagnose from.
@@ -1918,14 +1930,16 @@ func (i *Instance) Start() (startErr error) {
 	}
 	noteFreshStart(i, time.Now()) // #2954: before the spawn, so the daemon judges its boot
 	i.armTmuxDiagnosticRedaction()
-	if err := i.tmuxSession.Start(command); err != nil {
+	if err := start(command); err != nil {
 		clearFreshStartToken(i.ID)
 		// #1580: persist the tmux-level failure so the preview / session show /
 		// lifecycle log can surface it instead of a bare "error".
 		i.recordTmuxStartFailure(diagnosticCommand, err)
 		return fmt.Errorf("failed to start tmux session: %w", i.spawnPromptError(err))
 	}
-	i.persistLaunchDecision() // the pane spawned: the launch decision is now a fact
+	if !exact {
+		i.persistLaunchDecision() // exact start records the decision under its registry lock
+	}
 
 	// gen AND the wake channel are both produced here, in the caller, so no
 	// bump can slip into the gap before the watcher subscribes (see
@@ -1992,7 +2006,9 @@ func (i *Instance) Start() (startErr error) {
 		_ = i.tmuxSession.SetEnvironment("CLAUDE_SESSION_ID", i.ClaudeSessionID)
 		// Kill any other agentdeck tmux session with the same Claude session ID
 		// to prevent duplicates running `claude --resume` with the same conversation (#596).
-		tmux.KillSessionsWithEnvValue("CLAUDE_SESSION_ID", i.ClaudeSessionID, i.tmuxSession.Name)
+		if !exact {
+			tmux.KillSessionsWithEnvValue("CLAUDE_SESSION_ID", i.ClaudeSessionID, i.tmuxSession.Name)
+		}
 	}
 	if i.GeminiSessionID != "" {
 		_ = i.tmuxSession.SetEnvironment("GEMINI_SESSION_ID", i.GeminiSessionID)
@@ -2049,7 +2065,11 @@ func (i *Instance) Start() (startErr error) {
 	// Start async session ID detection for Codex
 	// This runs in background and captures the session ID once Codex creates it
 	if IsCodexCompatible(i.Tool) {
-		i.startCodexDetection()
+		if exact {
+			_ = i.tmuxSession.SetEnvironment("CODEX_SESSION_ID", i.CodexSessionID)
+		} else {
+			i.startCodexDetection()
+		}
 	}
 
 	// Start async session ID detection for Copilot

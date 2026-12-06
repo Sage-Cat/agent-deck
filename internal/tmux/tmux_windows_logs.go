@@ -482,21 +482,33 @@ func ListAgentDeckSessionsOnSocket(socket string) ([]string, error) {
 // owner. So the global value is read once, and every row that merely echoes
 // it is resolved with the per-session read the old code used for all rows.
 func ListAgentDeckCodexSessionIDsOnSocket(socket string) (map[string]string, error) {
-	output, err := runBoundedOutput(socket, "list-sessions", "-F", "#{session_name}\t#{CODEX_SESSION_ID}")
+	return listAgentDeckNativeSessionIDsOnSocket(socket, "CODEX_SESSION_ID")
+}
+
+// ListAgentDeckClaudeSessionIDsOnSocket reads Claude bindings from active
+// managed sessions on the named server without modifying those panes.
+func ListAgentDeckClaudeSessionIDsOnSocket(socket string) (map[string]string, error) {
+	return listAgentDeckNativeSessionIDsOnSocket(socket, "CLAUDE_SESSION_ID")
+}
+
+func listAgentDeckNativeSessionIDsOnSocket(socket, key string) (map[string]string, error) {
+	output, err := runBoundedOutput(socket, "list-sessions", "-F", tmuxFmt("#{session_name}", "#{"+key+"}"))
 	if err != nil {
-		if strings.Contains(err.Error(), "no server running") || strings.Contains(err.Error(), "no sessions") {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && (tmuxSessionMissing(strings.TrimSpace(string(exitErr.Stderr))) ||
+			strings.Contains(string(exitErr.Stderr), "no sessions")) {
 			return map[string]string{}, nil
 		}
-		return nil, fmt.Errorf("failed to list Codex session bindings: %w", err)
+		return nil, fmt.Errorf("failed to list %s bindings: %w", key, err)
 	}
 	bindings := make(map[string]string)
 	for _, line := range strings.Split(strings.TrimSuffix(string(output), "\n"), "\n") {
 		if line == "" {
 			continue
 		}
-		name, id, ok := strings.Cut(line, "\t")
+		name, id, ok := strings.Cut(line, tmuxFieldSep)
 		if !ok {
-			return nil, fmt.Errorf("malformed Codex session binding row")
+			return nil, fmt.Errorf("malformed %s binding row", key)
 		}
 		if strings.HasPrefix(name, SessionPrefix) && id != "" {
 			bindings[name] = id
@@ -505,9 +517,9 @@ func ListAgentDeckCodexSessionIDsOnSocket(socket string) (map[string]string, err
 	if len(bindings) == 0 {
 		return bindings, nil
 	}
-	global, err := globalEnvironmentValue(socket, "CODEX_SESSION_ID")
+	global, err := globalEnvironmentValue(socket, key)
 	if err != nil {
-		return nil, fmt.Errorf("failed to read global Codex session binding: %w", err)
+		return nil, fmt.Errorf("failed to read global %s binding: %w", key, err)
 	}
 	if global == "" {
 		return bindings, nil
@@ -519,9 +531,9 @@ func ListAgentDeckCodexSessionIDsOnSocket(socket string) (map[string]string, err
 		// Ambiguous: the session's own environment may hold the same value
 		// (bound by the process that also started the server) or nothing.
 		peer := &Session{Name: name, SocketName: socket}
-		own, err := peer.ReadEnvironment("CODEX_SESSION_ID")
+		own, err := peer.ReadEnvironment(key)
 		if err != nil {
-			return nil, fmt.Errorf("failed to resolve Codex session binding for %s: %w", name, err)
+			return nil, fmt.Errorf("failed to resolve %s binding for %s: %w", key, name, err)
 		}
 		if own == "" {
 			delete(bindings, name)

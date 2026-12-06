@@ -1077,6 +1077,16 @@ func gatedTmuxKeyOptionArgs(name string, overrides map[string]string, terminalFe
 // When RunCommandAsInitialProcess is true, command is passed directly to tmux
 // new-session and becomes the pane's initial process.
 func (s *Session) Start(command string) error {
+	return s.start(command, false)
+}
+
+// StartExact creates the stored tmux target or fails if that name already
+// exists. An exact restore must not invent a second tmux target on collision.
+func (s *Session) StartExact(command string) error {
+	return s.start(command, true)
+}
+
+func (s *Session) start(command string, exact bool) error {
 	// Defense in depth against the 2026-04-17 three-cascade bug.
 	// See assertTestTmuxIsolation for the full rationale.
 	assertTestTmuxIsolation()
@@ -1131,7 +1141,15 @@ func (s *Session) Start(command string) error {
 	s.mu.Unlock()
 
 	// Check if session already exists (shouldn't happen with unique IDs, but handle gracefully)
-	if s.Exists() {
+	if exact {
+		alive, err := s.ProbeExists()
+		if err != nil {
+			return err
+		}
+		if alive {
+			return fmt.Errorf("tmux session %q already exists", s.Name)
+		}
+	} else if s.Exists() {
 		// Session with this exact name exists - regenerate with new unique suffix
 		sanitized := sanitizeName(s.DisplayName)
 		renamed := SessionPrefix + sanitized + "_" + generateShortID()
@@ -1159,7 +1177,7 @@ func (s *Session) Start(command string) error {
 	// newSessionSpawnCommand, which does the same.
 	cmd.Env = withSocketBinaryPATH(s.SocketName, cmd.Env)
 	output, err := commandCombinedOutput(cmd)
-	if err != nil {
+	if err != nil && !exact {
 		if isDirectTmuxLauncher(s.SocketName, launcher) {
 			if recovered, recoverErr := recoverFromStaleDefaultSocketIfNeeded(string(output)); recoverErr != nil {
 				statusLog.Warn("tmux_stale_socket_recovery_failed",

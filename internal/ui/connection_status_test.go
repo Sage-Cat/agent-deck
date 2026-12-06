@@ -70,6 +70,41 @@ func TestRowStatusGlyph(t *testing.T) {
 	}
 }
 
+// A session blocked on an open menu (a permission dialog, a question with
+// choices, a Codex approval) asks the operator for an action: "!" instead of
+// the waiting/idle circle. Like the error glyphs it is gated on the coarse
+// status, so a stale cached menu substate never marks a running, stopped,
+// errored or archived row.
+func TestRowStatusGlyph_RequestAction(t *testing.T) {
+	tests := []struct {
+		name     string
+		status   session.Status
+		substate session.Substate
+		archived bool
+		wantIcon string
+	}{
+		{"waiting + open menu", session.StatusWaiting, session.SubstateInteractiveMenu, false, "!"},
+		{"idle + open menu", session.StatusIdle, session.SubstateInteractiveMenu, false, "!"},
+		{"waiting at an empty prompt", session.StatusWaiting, session.SubstateIdleAtEmptyPrompt, false, "◐"},
+		{"running with a stale menu", session.StatusRunning, session.SubstateInteractiveMenu, false, "●"},
+		{"stopped with a stale menu", session.StatusStopped, session.SubstateInteractiveMenu, false, "■"},
+		{"error with a stale menu", session.StatusError, session.SubstateInteractiveMenu, false, "✕"},
+		{"archived overrides the request mark", session.StatusWaiting, session.SubstateInteractiveMenu, true, "■"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			icon, style := rowStatusGlyph(tt.status, tt.substate, tt.archived)
+			if icon != tt.wantIcon {
+				t.Errorf("rowStatusGlyph(%q, %q, %v) icon = %q, want %q",
+					tt.status, tt.substate, tt.archived, icon, tt.wantIcon)
+			}
+			if icon == "!" && style.Render("!") != SessionStatusAction.Render("!") {
+				t.Errorf("request mark must use SessionStatusAction, got %q", style.Render("!"))
+			}
+		})
+	}
+}
+
 // A stopped session can also need auth. An agent that exits on a 401 may exit
 // cleanly (exit 0), which the exit-code classifier reads as stopped (■) — the
 // silent-decay shape of the 2026-07-26 fleet death, where sessions quietly went

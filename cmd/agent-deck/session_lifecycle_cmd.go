@@ -30,6 +30,10 @@ func handleSessionStart(profile string, args []string) {
 	autoMode := fs.Bool("auto", false, "Enable Never Ask mode when starting Kimi sessions")
 	attach := fs.Bool("attach", false, "Attach to the session after starting (requires an interactive terminal)")
 	noWait := fs.Bool("no-wait", false, "Return as soon as the process is spawned instead of waiting up to 3s for the tool's session id (a caller that attaches right away; the id is still captured by hooks)")
+	_ = fs.String("expected-native-id", "", "Resume only the bound Claude or Codex UUID; requires the full Agent Deck ID")
+	_ = fs.String("expected-native-tool", "", "Require this provider with --expected-native-id and --expected-account")
+	_ = fs.String("expected-account", "", "Require this account with --expected-native-id and --expected-native-tool")
+	_ = fs.String("expected-group", "", "Require this stored group with --expected-native-id")
 
 	fs.Usage = func() {
 		fmt.Println("Usage: agent-deck session start <id|title> [options]")
@@ -45,10 +49,16 @@ func handleSessionStart(profile string, args []string) {
 		fmt.Println("  agent-deck session start my-project -m \"Explain this codebase\"")
 		fmt.Println("  agent-deck session start my-project --message-file task.md   # long prompt from file, no shell quoting")
 		fmt.Println("  git diff | agent-deck session start my-project --message-file -   # initial message from stdin")
+		fmt.Println("  agent-deck session start FULL_ID --expected-native-id UUID --json")
 	}
 
 	if err := parseCLIFlags(fs, normalizeArgs(fs, args)); err != nil {
 		exitCLI(1)
+	}
+
+	if cliFlagWasSet(fs, "expected-native-id") || cliFlagWasSet(fs, "expected-native-tool") || cliFlagWasSet(fs, "expected-account") || cliFlagWasSet(fs, "expected-group") {
+		cliSessionStart(profile, args)
+		return
 	}
 
 	identifier := fs.Arg(0)
@@ -296,6 +306,7 @@ func handleSessionStop(profile string, args []string) {
 	jsonOutput := fs.Bool("json", false, "Output as JSON")
 	quiet := fs.Bool("quiet", false, "Minimal output")
 	quietShort := fs.Bool("q", false, "Minimal output (short)")
+	deadOnly := fs.Bool("dead-only", false, deadOnlyFlagUsage)
 
 	fs.Usage = func() {
 		fmt.Println("Usage: agent-deck session stop <id|title> [options]")
@@ -313,6 +324,11 @@ func handleSessionStop(profile string, args []string) {
 	identifier := fs.Arg(0)
 	quietMode := *quiet || *quietShort
 	out := NewCLIOutput(*jsonOutput, quietMode)
+
+	if *deadOnly {
+		runSessionStopDeadOnly(profile, identifier, out)
+		return
+	}
 
 	// Load sessions
 	storage, instances, groups, err := loadSessionData(profile)
