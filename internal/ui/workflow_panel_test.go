@@ -336,24 +336,51 @@ func TestWorkflowPanel_FitsTheScreen(t *testing.T) {
 	for _, id := range []string{"wfa", "wfg", "wfl"} {
 		p.SetDetail(workflowDetail{ID: id, Checks: rd.Checks, Reviews: rd.Reviews})
 	}
-	for _, size := range [][2]int{{80, 24}, {120, 30}, {50, 16}} {
-		p.SetSize(size[0], size[1])
-		for i := range views {
-			p.cursor = i
-			p.syncSelection()
-			out := p.View()
-			if h := strings.Count(out, "\n") + 1; h > size[1] {
-				t.Fatalf("%dx%d cursor %d: view is %d rows", size[0], size[1], i, h)
-			}
-			for _, row := range strings.Split(out, "\n") {
-				if w := cellWidth(row); w > size[0] {
-					t.Fatalf("%dx%d: row is %d cells wide: %q", size[0], size[1], w, stripAnsi(row))
+	long := "report written: /home/user/.agent-deck/profiles/default/workflows/wfa1b2c3d4/report.md and /home/user/.agent-deck/profiles/default/workflows/wfa1b2c3d4/report.json (more words to wrap onto three rows and beyond, so the footer is at its tallest)"
+	for _, status := range []string{"", "paused", long} {
+		for _, size := range [][2]int{{80, 24}, {120, 30}, {50, 16}} {
+			p.SetSize(size[0], size[1])
+			p.setStatus(status, false)
+			for i := range views {
+				p.cursor = i
+				p.syncSelection()
+				out := p.View()
+				if h := strings.Count(out, "\n") + 1; h > size[1] {
+					t.Fatalf("%dx%d cursor %d status %.10q: view is %d rows", size[0], size[1], i, status, h)
+				}
+				for _, row := range strings.Split(out, "\n") {
+					if w := cellWidth(row); w > size[0] {
+						t.Fatalf("%dx%d: row is %d cells wide: %q", size[0], size[1], w, stripAnsi(row))
+					}
+				}
+				if !strings.Contains(stripAnsi(out), "wf steer") {
+					t.Fatalf("%dx%d cursor %d: highlighted workflow scrolled out of view", size[0], size[1], i)
+				}
+				if !strings.Contains(stripAnsi(out), "esc close") && size[0] >= 80 {
+					t.Fatalf("%dx%d: the key hints were cut off", size[0], size[1])
 				}
 			}
-			if !strings.Contains(stripAnsi(out), "wf steer") {
-				t.Fatalf("%dx%d cursor %d: highlighted workflow scrolled out of view", size[0], size[1], i)
+		}
+	}
+	// The diff fits the screen too.
+	for _, size := range [][2]int{{80, 24}, {50, 16}} {
+		p.SetSize(size[0], size[1])
+		p.mode = workflowModeDiff
+		p.diffTitle = "steering-fix"
+		p.diffLines = nil
+		for i := 0; i < 200; i++ {
+			p.diffLines = append(p.diffLines, "+a long added line that does not fit in a narrow terminal and must be cut by display width, not bytes: ünïcödé")
+		}
+		out := p.View()
+		if h := strings.Count(out, "\n") + 1; h > size[1] {
+			t.Fatalf("diff %dx%d is %d rows", size[0], size[1], h)
+		}
+		for _, row := range strings.Split(out, "\n") {
+			if w := cellWidth(row); w > size[0] {
+				t.Fatalf("diff %dx%d: row is %d cells wide", size[0], size[1], w)
 			}
 		}
+		p.mode = workflowModeList
 	}
 }
 
@@ -554,7 +581,7 @@ func TestWorkflowPanel_DiffScrollIsClamped(t *testing.T) {
 	for _, k := range []string{"G", "j", "j", "pgdown"} {
 		p.Update(key(k))
 	}
-	if max := len(p.diffLines) - max(p.height-8, 5); p.diffScroll != max {
+	if max := len(p.diffLines) - p.diffRows(); p.diffScroll != max {
 		t.Errorf("scroll = %d, want clamped to %d", p.diffScroll, max)
 	}
 	for _, k := range []string{"g", "k", "pgup"} {
@@ -587,11 +614,32 @@ func TestWorkflowPanel_EmptyLoadingAndUnreadable(t *testing.T) {
 	assertContains(t, stripAnsi(p.View()), "loading…")
 	p.SetViews(nil, nil)
 	assertContains(t, stripAnsi(p.View()), "No workflows yet")
-	p.SetViews(nil, errors.New("database is locked"))
-	assertContains(t, stripAnsi(p.View()), "cannot read workflows: database is locked")
 	p.SetDriver(true, nil)
 	p.SetViews(nil, nil)
 	assertContains(t, stripAnsi(p.View()), "another process runs the steps")
+
+	// Never read: the error is the body.
+	fresh := NewWorkflowPanel(&fakeWorkflowSource{}, nil)
+	fresh.SetSize(80, 24)
+	fresh.Show()
+	fresh.SetViews(nil, errors.New("database is locked"))
+	assertContains(t, stripAnsi(fresh.View()), "cannot read workflows: database is locked")
+}
+
+func TestWorkflowPanel_AFailedReadKeepsTheList(t *testing.T) {
+	run, rd := runningWorkflowView()
+	p, _ := panelWith(t, []workflow.View{run}, map[string]workflowDetail{"wfa1": rd})
+	p.SetViews(nil, errors.New("database is locked"))
+	got := stripAnsi(p.View())
+	assertContains(t, got, "! wf steering-fix", "cannot read workflows (showing the last read): database is locked")
+	// An action's own message wins over the read error, and a good read clears it.
+	p.setStatus("paused", false)
+	assertContains(t, stripAnsi(p.View()), "paused")
+	p.SetViews([]workflow.View{run}, nil)
+	p.setStatus("", false)
+	if strings.Contains(stripAnsi(p.View()), "cannot read") {
+		t.Error("the read error outlived a good read")
+	}
 }
 
 func TestWorkflowPanel_KeepsTheHighlightAcrossReads(t *testing.T) {

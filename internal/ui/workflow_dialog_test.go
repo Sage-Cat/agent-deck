@@ -343,7 +343,7 @@ func TestWorkflowDialog_LoadProfile(t *testing.T) {
 func TestWorkflowDialog_ViewFitsAndShowsTheForm(t *testing.T) {
 	d := wfFilledDialog(t)
 	for _, size := range [][2]int{{120, 40}, {80, 24}, {64, 18}} {
-		d.width, d.height = size[0], size[1]
+		d.setSize(size[0], size[1])
 		out := d.View()
 		plainOut := stripAnsi(out)
 		if size[1] >= 24 {
@@ -361,7 +361,7 @@ func TestWorkflowDialog_ViewFitsAndShowsTheForm(t *testing.T) {
 		}
 	}
 	d.err = "target nope does not resolve to a commit"
-	d.width, d.height = 120, 40
+	d.setSize(120, 40)
 	assertContains(t, stripAnsi(d.View()), "target nope does not resolve to a commit")
 }
 
@@ -463,4 +463,49 @@ func TestWorkflowPanel_NewWorkflowEscCancelsAndBranchFills(t *testing.T) {
 	}
 	// A late branch answer after the form closed is harmless.
 	_, _ = p.Handle(workflowBranchMsg{repo: "/repo/prplmesh", branch: "master"})
+}
+
+// A value longer than its field scrolls inside the field: no row may outgrow
+// the box and the form's height must not change as the user types.
+func TestWorkflowDialog_LongValuesStayInsideTheBox(t *testing.T) {
+	long := strings.Repeat("0123456789 ", 20)
+	for _, size := range [][2]int{{120, 40}, {80, 24}, {64, 20}} {
+		d := newWorkflowDialog(wfTestSettings(), "")
+		d.setSize(size[0], size[1])
+		empty := d.View()
+		rowsOf := func(s string) []string { return strings.Split(strings.TrimSuffix(s, "\n"), "\n") }
+
+		wfTypeInto(d, wfFieldProject, "/"+strings.ReplaceAll(long, " ", "/"))
+		wfTypeInto(d, wfFieldTarget, long)
+		wfTypeInto(d, wfFieldGoal, long+"\n"+long+"\n"+long+"\n"+long)
+		wfTypeInto(d, wfFieldDone, long)
+		wfTypeInto(d, wfFieldProfile, long)
+		wfTypeInto(d, wfFieldCheck, long)
+		wfTypeInto(d, wfFieldCode, long)
+		wfTypeInto(d, wfFieldReview, long)
+		for focus := range workflowDialogOrder {
+			d.setFocus(focus)
+			full := d.View()
+			if len(rowsOf(full)) != len(rowsOf(empty)) {
+				t.Errorf("%dx%d focus %d: the dialog is %d rows with long values, %d when empty", size[0], size[1], focus, len(rowsOf(full)), len(rowsOf(empty)))
+			}
+			for _, row := range rowsOf(full) {
+				if w := cellWidth(row); w > size[0] {
+					t.Fatalf("%dx%d focus %d: row is %d cells wide: %q", size[0], size[1], focus, w, stripAnsi(row))
+				}
+			}
+		}
+	}
+}
+
+func TestWorkflowDialog_EmptyFormFitsNarrowScreens(t *testing.T) {
+	for _, size := range [][2]int{{64, 18}, {60, 16}, {80, 24}} {
+		d := newWorkflowDialog(session.WorkflowSettings{}, "")
+		d.setSize(size[0], size[1])
+		for _, row := range strings.Split(strings.TrimSuffix(d.View(), "\n"), "\n") {
+			if w := cellWidth(row); w > size[0] {
+				t.Errorf("%dx%d: placeholder row is %d cells wide: %q", size[0], size[1], w, stripAnsi(row))
+			}
+		}
+	}
 }
