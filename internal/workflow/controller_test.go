@@ -78,10 +78,9 @@ type fakeSessions struct {
 	sessions map[string]*fakeSession
 	launches []LaunchSpec
 	// behaviours; nil means the session just sits there idle.
-	think        func(f *fakeSessions, s *fakeSession)
-	code         func(f *fakeSessions, s *fakeSession)
-	review       func(f *fakeSessions, s *fakeSession)
-	failCheckRun bool
+	think  func(f *fakeSessions, s *fakeSession)
+	code   func(f *fakeSessions, s *fakeSession)
+	review func(f *fakeSessions, s *fakeSession)
 }
 
 type fakeSession struct {
@@ -108,7 +107,7 @@ func (f *fakeSessions) Launch(ctx context.Context, spec LaunchSpec) (LaunchResul
 	f.launches = append(f.launches, spec)
 	f.mu.Unlock()
 	switch {
-	case spec.Command == "die":
+	case spec.Command == "die" || spec.Command == "hang":
 		// a verifier that dies before writing anything
 	case spec.Command != "":
 		specPath := strings.TrimPrefix(spec.Command, "run-checks ")

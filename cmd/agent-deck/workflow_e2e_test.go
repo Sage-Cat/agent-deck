@@ -79,7 +79,17 @@ os.rename(report + '.tmp', report)
 print('actor: wrote', report)
 `
 
-func TestWorkflowE2E_OneTaskToReadyWithExplicitAccounts(t *testing.T) {
+// workflowE2E is a throwaway profile with fake Claude agents and a git
+// repository on main with one commit.
+type workflowE2E struct {
+	*deliveryEnv
+	t              *testing.T
+	repo, logDir   string
+	personal, work string
+}
+
+func newWorkflowE2E(t *testing.T) *workflowE2E {
+	t.Helper()
 	for _, tool := range []string{"git", "tmux", "python3"} {
 		if _, err := exec.LookPath(tool); err != nil {
 			t.Skipf("requires %s", tool)
@@ -89,60 +99,78 @@ func TestWorkflowE2E_OneTaskToReadyWithExplicitAccounts(t *testing.T) {
 	bin := filepath.Join(e.root, "fakebin")
 	writeFile(t, filepath.Join(bin, "claude"), workflowFakeClaude, 0o700)
 	writeFile(t, filepath.Join(bin, "workflow_actor.py"), workflowActor, 0o600)
-	logDir := filepath.Join(e.root, "wflog")
-	personal, work := filepath.Join(e.root, "claude-personal"), filepath.Join(e.root, "claude-work")
-	for _, d := range []string{logDir, personal, work} {
+	w := &workflowE2E{deliveryEnv: e, t: t, logDir: filepath.Join(e.root, "wflog"),
+		personal: filepath.Join(e.root, "claude-personal"), work: filepath.Join(e.root, "claude-work"),
+		repo: filepath.Join(e.root, "proj", "repo")}
+	for _, d := range []string{w.logDir, w.personal, w.work, w.repo} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}
 	cfg := fmt.Sprintf("[claude]\ncommand = %q\n\n[profiles.personal.claude]\nconfig_dir = %q\n\n[profiles.work.claude]\nconfig_dir = %q\n",
-		filepath.Join(bin, "claude"), personal, work)
+		filepath.Join(bin, "claude"), w.personal, w.work)
 	writeFile(t, filepath.Join(e.root, "config", "agent-deck", "config.toml"), cfg, 0o600)
-	e.env = append(e.env, "WF_E2E_LOG="+logDir, "GIT_AUTHOR_NAME=Test", "GIT_AUTHOR_EMAIL=test@example.invalid",
+	e.env = append(e.env, "WF_E2E_LOG="+w.logDir, "GIT_AUTHOR_NAME=Test", "GIT_AUTHOR_EMAIL=test@example.invalid",
 		"GIT_COMMITTER_NAME=Test", "GIT_COMMITTER_EMAIL=test@example.invalid")
-
-	repo := filepath.Join(e.root, "proj", "repo")
-	gitE := func(args ...string) string {
-		cmd := exec.Command("git", args...)
-		cmd.Dir, cmd.Env = repo, e.env
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
-		}
-		return strings.TrimSpace(string(out))
-	}
-	if err := os.MkdirAll(repo, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	gitE("init", "-q", "-b", "main")
-	writeFile(t, filepath.Join(repo, "README"), "base\n", 0o600)
-	gitE("add", ".")
-	gitE("commit", "-q", "-m", "base")
+	w.git("init", "-q", "-b", "main")
+	writeFile(t, filepath.Join(w.repo, "README"), "base\n", 0o600)
+	w.git("add", ".")
+	w.git("commit", "-q", "-m", "base")
 	// The fake agent keeps its own files in its cwd; real agents do not.
-	writeFile(t, filepath.Join(repo, ".git", "info", "exclude"), ".fake\n.fake-*\n", 0o600)
-	mainBefore := gitE("rev-parse", "main")
+	writeFile(t, filepath.Join(w.repo, ".git", "info", "exclude"), ".fake\n.fake-*\n", 0o600)
+	return w
+}
 
-	out := e.mustRun("workflow", "create", "--repo", repo, "--goal", "Add feature.txt containing the word good",
-		"--check", "content=grep -qx good feature.txt", "--code", "claude:work", "--review", "claude:personal", "--json")
+func (w *workflowE2E) git(args ...string) string {
+	w.t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir, cmd.Env = w.repo, w.env
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		w.t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// create makes a workflow and returns its id.
+func (w *workflowE2E) create(args ...string) string {
+	w.t.Helper()
+	out := w.mustRun(append([]string{"workflow", "create", "--repo", w.repo, "--json"}, args...)...)
 	var created struct {
 		ID string `json:"id"`
 	}
 	if err := json.Unmarshal([]byte(out), &created); err != nil || created.ID == "" {
-		t.Fatalf("workflow create: %v\n%s", err, out)
+		w.t.Fatalf("workflow create: %v\n%s", err, out)
 	}
+	return created.ID
+}
+
+// controller starts `workflow run` with extra environment; it is killed at
+// cleanup. The returned builder holds its output.
+func (w *workflowE2E) controller(extraEnv ...string) *strings.Builder {
+	w.t.Helper()
+	run := exec.Command(w.bin, "-p", deliveryE2EProfile, "workflow", "run", "--interval", "1s")
+	run.Env = append(append([]string{}, w.env...), extraEnv...)
+	var log strings.Builder
+	run.Stdout, run.Stderr = &log, &log
+	if err := run.Start(); err != nil {
+		w.t.Fatal(err)
+	}
+	w.t.Cleanup(func() { _ = run.Process.Kill(); _ = run.Wait() })
+	return &log
+}
+
+func TestWorkflowE2E_OneTaskToReadyWithExplicitAccounts(t *testing.T) {
+	e := newWorkflowE2E(t)
+	logDir, personal, work := e.logDir, e.personal, e.work
+	gitE := e.git
+	mainBefore := gitE("rev-parse", "main")
+	id := e.create("--goal", "Add feature.txt containing the word good",
+		"--check", "content=grep -qx good feature.txt", "--code", "claude:work", "--review", "claude:personal")
 
 	// The controller runs as if inside a coordinator session on the other
 	// account: the roles must still get exactly the accounts assigned.
-	run := exec.Command(e.bin, "-p", deliveryE2EProfile, "workflow", "run", "--interval", "1s")
-	run.Env = append(append([]string{}, e.env...), "AGENTDECK_ACCOUNT=work", "CLAUDE_CONFIG_DIR="+work)
-	var runLog strings.Builder
-	run.Stdout, run.Stderr = &runLog, &runLog
-	if err := run.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = run.Process.Kill(); _ = run.Wait() })
-
+	runLog := e.controller("AGENTDECK_ACCOUNT=work", "CLAUDE_CONFIG_DIR="+work)
 	var st struct {
 		State        string `json:"state"`
 		Reason       string `json:"reason"`
@@ -156,7 +184,7 @@ func TestWorkflowE2E_OneTaskToReadyWithExplicitAccounts(t *testing.T) {
 	}
 	deadline := time.Now().Add(150 * time.Second)
 	for time.Now().Before(deadline) {
-		raw := e.mustRun("workflow", "status", created.ID, "--json")
+		raw := e.mustRun("workflow", "status", id, "--json")
 		if err := json.Unmarshal([]byte(raw), &st); err != nil {
 			t.Fatalf("status: %v\n%s", err, raw)
 		}
@@ -167,8 +195,8 @@ func TestWorkflowE2E_OneTaskToReadyWithExplicitAccounts(t *testing.T) {
 	}
 	actorLog, _ := os.ReadFile(filepath.Join(logDir, "actor.log"))
 	if st.State != "ready_for_user" || st.Verification != "passed" {
-		raw := e.mustRun("workflow", "status", created.ID)
-		t.Fatalf("workflow %s: state %s (%s)\n%s\ncontroller:\n%s\nactor:\n%s", created.ID, st.State, st.Reason, raw, runLog.String(), actorLog)
+		raw := e.mustRun("workflow", "status", id)
+		t.Fatalf("workflow %s: state %s (%s)\n%s\ncontroller:\n%s\nactor:\n%s", id, st.State, st.Reason, raw, runLog.String(), actorLog)
 	}
 	if got := gitE("rev-parse", "main"); got != mainBefore {
 		t.Fatalf("main moved from %s to %s", mainBefore, got)
@@ -212,4 +240,72 @@ func TestWorkflowE2E_OneTaskToReadyWithExplicitAccounts(t *testing.T) {
 		}
 	}
 	t.Logf("implementer env:\n%s\nreviewer env:\n%s", codeEnv, reviewEnv)
+}
+
+// procsWithCmdline returns the pids whose command line is exactly argv.
+func procsWithCmdline(argv ...string) []string {
+	want := strings.Join(argv, "\x00") + "\x00"
+	entries, _ := os.ReadDir("/proc")
+	var out []string
+	for _, e := range entries {
+		b, err := os.ReadFile(filepath.Join("/proc", e.Name(), "cmdline"))
+		if err != nil || string(b) != want {
+			continue
+		}
+		if st, err := os.ReadFile(filepath.Join("/proc", e.Name(), "stat")); err == nil {
+			s := string(st)
+			if f := strings.Fields(s[strings.LastIndexByte(s, ')')+1:]); len(f) > 0 && f[0] == "Z" {
+				continue
+			}
+		}
+		out = append(out, e.Name())
+	}
+	return out
+}
+
+// Cancel while the verifier runs a long check: the check's processes are
+// gone afterwards, and only then is the device lease released.
+func TestWorkflowE2E_CancelStopsARunningCheck(t *testing.T) {
+	if _, err := os.Stat("/proc/self/cmdline"); err != nil {
+		t.Skip("requires /proc")
+	}
+	e := newWorkflowE2E(t)
+	id := e.create("--goal", "Add feature.txt containing the word good", "--code", "claude", "--review", "claude:personal",
+		"--profile-file", writeProfile(t, e.root, `
+[[checks]]
+name = "long"
+argv = ["sleep", "307"]
+resources = ["dut:e2e"]
+`))
+	log := e.controller()
+	deadline := time.Now().Add(90 * time.Second)
+	for len(procsWithCmdline("sleep", "307")) == 0 {
+		if time.Now().After(deadline) {
+			raw := e.mustRun("workflow", "status", id)
+			t.Fatalf("the check never started\n%s\ncontroller:\n%s", raw, log.String())
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	out := e.mustRun("workflow", "cancel", id, "--json")
+	var res struct {
+		Stopped  []string `json:"stopped_sessions"`
+		Released []string `json:"released_leases"`
+		Kept     []string `json:"kept_leases"`
+	}
+	if err := json.Unmarshal([]byte(out), &res); err != nil {
+		t.Fatalf("cancel output: %v\n%s", err, out)
+	}
+	if left := procsWithCmdline("sleep", "307"); len(left) != 0 {
+		t.Fatalf("check processes %v outlived the cancel (%s)", left, out)
+	}
+	if len(res.Released) != 1 || res.Released[0] != "dut:e2e" || len(res.Kept) != 0 {
+		t.Fatalf("cancel %s: want the device released after the verifier settled", out)
+	}
+}
+
+func writeProfile(t *testing.T, dir, body string) string {
+	t.Helper()
+	p := filepath.Join(dir, "profile.toml")
+	writeFile(t, p, body, 0o600)
+	return p
 }

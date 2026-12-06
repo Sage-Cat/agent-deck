@@ -74,7 +74,7 @@ func TestThink_BlockedPlanBlocksWithoutImplementing(t *testing.T) {
 	h := newHarness(t)
 	h.f.think = planner(t, h.c, "blocked")
 	think := Assignment{Tool: "codex"}
-	w, err := h.c.Create(context.Background(), CreateOptions{Repo: h.repo, Goal: "contradictory goal",
+	w, err := h.c.Create(context.Background(), CreateOptions{Repo: h.repo, Goal: "contradictory goal", Profile: Profile{Checks: []Check{goodCheck}},
 		Roles: Roles{Think: &think, Code: Assignment{Tool: "claude"}, Review: Assignment{Tool: "claude"}}})
 	if err != nil {
 		t.Fatal(err)

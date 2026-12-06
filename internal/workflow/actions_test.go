@@ -138,7 +138,7 @@ func TestVerifierEndedWithoutSummaryKeepsLeases(t *testing.T) {
 		h.f.mu.Lock()
 		for _, s := range h.f.sessions {
 			if s.spec.Command == "die" {
-				s.info.Status = "error"
+				s.info.Status, s.info.Substate = "error", "process-exited"
 			}
 		}
 		h.f.mu.Unlock()
