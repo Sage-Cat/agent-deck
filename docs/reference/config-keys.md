@@ -596,6 +596,25 @@ What each key does, defaults and examples: the [config reference](../../skills/a
 | `web.quiet_recheck_s` | `int` | sets the initial forced-recheck interval in seconds for quiet sessions in `agent-deck web` (issue #3419). Values &lt;= 0 use the default 10 s, which backs off exponentially up to 60 s while unchanged. Values above 86400 (24 h) are clamped to 86400 with a warning at load. |
 | `web.stream_remotes` | `[]string` | names remotes whose own session.status frames `agent-deck web` republishes on this host's bus with data.host, so GET /events/state carries their status too (followed over ssh). Default empty (off). The --stream-remotes flag, when given, replaces it. |
 | `web.trusted_domains` | `[]string` | lists hosts whose links open from the web terminal without the "this link could potentially be dangerous" confirm (issue #1682). Entries are hosts, not URLs — a full URL is accepted and reduced to its host. A leading `*.` matches subdomains only (`*.corp.example` matches `git.corp.example`, not `cor… |
+| `workflow` | `WorkflowSettings` | configures `agent-deck workflow`: named role presets and defaults for new workflows. See WorkflowSettings. |
+| `workflow.default_preset` | `string` | names the preset `workflow create` (and the TUI dialog) uses when no --preset is given. Empty: no default; roles must be given. |
+| `workflow.fix_limit` | `*int` | is the number of fix iterations a new workflow allows after its first review or failed check, 0 to 10 (default: 2). |
+| `workflow.presets` | `map[string]WorkflowPreset` | are named sets of role assignments ([workflow.presets.&lt;name>] with code, review and optional think roles). |
+| `workflow.presets.<name>.code` | `WorkflowRole` | implements the change. |
+| `workflow.presets.<name>.code.account` | `string` | is the agent-deck account ([profiles.&lt;name>] slot) the role runs on. Empty: the tool's default account. |
+| `workflow.presets.<name>.code.effort` | `string` | is the reasoning effort. Empty: the tool's default. |
+| `workflow.presets.<name>.code.model` | `string` | is the model the role runs with. Empty: the tool's default. |
+| `workflow.presets.<name>.code.tool` | `string` | is the agent tool: claude, codex or another configured tool. |
+| `workflow.presets.<name>.review` | `WorkflowRole` | reviews the verified candidate in a fresh session. |
+| `workflow.presets.<name>.review.account` | `string` | is the agent-deck account ([profiles.&lt;name>] slot) the role runs on. Empty: the tool's default account. |
+| `workflow.presets.<name>.review.effort` | `string` | is the reasoning effort. Empty: the tool's default. |
+| `workflow.presets.<name>.review.model` | `string` | is the model the role runs with. Empty: the tool's default. |
+| `workflow.presets.<name>.review.tool` | `string` | is the agent tool: claude, codex or another configured tool. |
+| `workflow.presets.<name>.think` | `*WorkflowRole` | plans the change before the implementer starts (optional). |
+| `workflow.presets.<name>.think.account` | `string` | is the agent-deck account ([profiles.&lt;name>] slot) the role runs on. Empty: the tool's default account. |
+| `workflow.presets.<name>.think.effort` | `string` | is the reasoning effort. Empty: the tool's default. |
+| `workflow.presets.<name>.think.model` | `string` | is the model the role runs with. Empty: the tool's default. |
+| `workflow.presets.<name>.think.tool` | `string` | is the agent tool: claude, codex or another configured tool. |
 | `worktree` | `WorktreeSettings` | defines git worktree preferences |
 | `worktree.auto_cleanup` | `*bool` | AutoCleanup: remove worktree when session is deleted (default: true, nil = true) |
 | `worktree.branch_prefix` | `*string` | is the prefix for auto-generated branch names when creating worktree sessions. For example, "feature/" produces "feature/my-session". Set to "" to disable auto-prefixing (just the session name). Default: "feature/" when not set. |

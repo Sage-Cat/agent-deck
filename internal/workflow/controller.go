@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"sort"
@@ -13,6 +12,7 @@ import (
 	"time"
 
 	"github.com/asheshgoplani/agent-deck/internal/atomicfile"
+	"github.com/asheshgoplani/agent-deck/internal/logging"
 )
 
 // Controller drives workflows one step at a time. It is the only writer of
@@ -34,22 +34,19 @@ type Controller struct {
 	// TurnGrace is how long after dispatch a finished turn without a report
 	// is still taken as start-up rather than "stopped without a report".
 	TurnGrace time.Duration
-	Now       func() time.Time
-	Log       *slog.Logger
+	// CancelWait is how long Cancel waits for a stopped verifier's summary
+	// before it keeps the verifier's leases (default 15s).
+	CancelWait time.Duration
+	Now        func() time.Time
 }
+
+var wfLog = logging.ForComponent(logging.CompWorkflow)
 
 func (c *Controller) now() time.Time {
 	if c.Now != nil {
 		return c.Now()
 	}
 	return time.Now()
-}
-
-func (c *Controller) log() *slog.Logger {
-	if c.Log != nil {
-		return c.Log
-	}
-	return slog.Default()
 }
 
 func (c *Controller) group(w *Workflow) string {
@@ -76,7 +73,7 @@ func (c *Controller) Tick(ctx context.Context) error {
 			continue
 		}
 		for i := 0; i < maxStepsPerTick; i++ {
-			progressed, err := c.step(ctx, w.ID)
+			progressed, err := c.lockedStep(ctx, w.ID)
 			if err != nil {
 				errs = append(errs, fmt.Errorf("workflow %s: %w", w.ID, err))
 				break
@@ -129,12 +126,24 @@ func byID(atts []*Attempt, id string) *Attempt {
 	return nil
 }
 
+func (c *Controller) lockedStep(ctx context.Context, id string) (bool, error) {
+	unlock, err := c.exclusive()
+	if err != nil {
+		return false, err
+	}
+	defer unlock()
+	return c.step(ctx, id)
+}
+
 // step makes at most one transition of one workflow and reports whether it
 // changed anything.
 func (c *Controller) step(ctx context.Context, id string) (bool, error) {
 	w, t, atts, err := c.load(id)
 	if err != nil {
 		return false, err
+	}
+	if w.State == StateCancelled || w.State == StateFailed {
+		return false, nil
 	}
 	a := live(atts)
 	if a == nil {
@@ -143,6 +152,12 @@ func (c *Controller) step(ctx context.Context, id string) (bool, error) {
 	switch a.ExecState {
 	case ExecBlocked:
 		return false, nil // waits for retry, assign or cancel
+	case ExecWaitingInput:
+		if a.Role == RoleVerify {
+			// The verifier has finished and its evidence is recorded;
+			// only the user (retry or cancel) moves it on.
+			return false, nil
+		}
 	case ExecQueued:
 		if w.Paused {
 			return false, nil // pause stops new dispatches only
@@ -324,7 +339,7 @@ func (c *Controller) observeThink(ctx context.Context, w *Workflow, t *Task, att
 		return c.watchAgent(ctx, w, a)
 	}
 	if err != nil {
-		return true, c.blockAttempt(w, a, ExecWaitingInput, "invalid plan report: "+err.Error())
+		return c.setWaiting(w, a, "invalid plan report: "+err.Error())
 	}
 	if rep.Status == "blocked" {
 		return true, c.blockAttempt(w, a, ExecBlocked, "planner reports blocked: "+rep.Summary)
@@ -390,7 +405,7 @@ func (c *Controller) observeCode(ctx context.Context, w *Workflow, t *Task, atts
 		return c.finishCode(ctx, w, t, atts, a, rep)
 	}
 	if !errors.Is(err, ErrNoReport) {
-		return true, c.blockAttempt(w, a, ExecWaitingInput, "invalid implementer report: "+err.Error())
+		return c.setWaiting(w, a, "invalid implementer report: "+err.Error())
 	}
 	return c.watchAgent(ctx, w, a)
 }
@@ -408,6 +423,8 @@ func (c *Controller) watchAgent(ctx context.Context, w *Workflow, a *Attempt) (b
 			a.Assignment.Tool, info.Substate))
 	case sessionEnded(info):
 		return true, c.blockAttempt(w, a, ExecBlocked, "session ended without a report")
+	case sessionErrored(info):
+		return c.setWaiting(w, a, "the agent's session shows an error")
 	case info.Substate == "interactive-menu":
 		return c.setWaiting(w, a, "the agent asks for an action in its session")
 	case sessionTurnOver(info) && c.now().Sub(a.DispatchAt) > c.turnGrace():
@@ -496,6 +513,11 @@ func (c *Controller) finishCode(ctx context.Context, w *Workflow, t *Task, atts 
 	tree, err := TreeOf(ctx, a.Workspace, head)
 	if err != nil {
 		return false, err
+	}
+	if prev := byID(atts, t.CandidateAttemptID); prev != nil && a.PrevAttemptID != "" && prev.CandidateTree == tree {
+		// Verifying and reviewing the rejected tree again would drop its
+		// findings and spend a fix iteration on nothing.
+		return true, c.blockAttempt(w, a, ExecBlocked, "the fix attempt left the rejected candidate unchanged")
 	}
 	next := c.newAttempt(w, t, len(atts)+1, RoleVerify, PhaseVerify)
 	next.SubjectAttemptID = a.ID
@@ -619,6 +641,16 @@ func (c *Controller) observeVerify(ctx context.Context, w *Workflow, t *Task, at
 			return false, ierr
 		}
 		if sessionEnded(info) {
+			// The summary may have landed between the two reads.
+			sum, err = ReadVerificationSummary(filepath.Join(a.ArtifactsDir, SummaryFile), a)
+		}
+	}
+	if errors.Is(err, ErrNoReport) {
+		info, ierr := c.Sessions.Info(ctx, a.SessionID)
+		if ierr != nil {
+			return false, ierr
+		}
+		if sessionEnded(info) {
 			// Leases stay held: nothing proves the checks' processes and
 			// devices were released.
 			return true, c.blockAttempt(w, a, ExecBlocked, "the verifier ended without a summary; its resources stay leased until released by hand")
@@ -639,6 +671,20 @@ func (c *Controller) observeVerify(ctx context.Context, w *Workflow, t *Task, at
 					return err
 				}
 			}
+		}
+		if len(sum.Survivors) > 0 {
+			// Processes outlived their check: nothing proves the devices
+			// and slots are free, so the leases stay with this attempt.
+			a.ExecState, a.Verdict, a.Reason = ExecBlocked, AccInconclusive, sum.Reason
+			a.FinishedAt = c.now()
+			if err := tx.UpdateAttempt(a); err != nil {
+				return err
+			}
+			w.State, w.Reason = StateBlocked, sum.Reason+"; check the processes, then release-lease"
+			if err := tx.UpdateWorkflow(w); err != nil {
+				return err
+			}
+			return tx.AddEvent(w.ID, a.ID, "verification_survivors", sum.Survivors)
 		}
 		if err := releaseLeases(tx, a.ID); err != nil {
 			return err
@@ -734,7 +780,9 @@ func (c *Controller) afterVerifyPass(tx *Tx, w *Workflow, t *Task, atts []*Attem
 			return c.markReady(tx, w, t, integ, "the integrated tree is identical to the reviewed candidate")
 		}
 		next := c.newAttempt(w, t, len(atts)+1, RoleReview, PhaseFinalReview)
-		next.SubjectAttemptID, next.BaseCommit = a.SubjectAttemptID, w.BaseCommit
+		// The final review judges what the merge brings onto the target's
+		// tip, not the target's own new commits.
+		next.SubjectAttemptID, next.BaseCommit = a.SubjectAttemptID, a.BaseCommit
 		next.CandidateCommit, next.CandidateTree = a.CandidateCommit, a.CandidateTree
 		next.Workspace = c.attemptWorkspace(w, next)
 		t.Phase, w.Phase = PhaseFinalReview, PhaseFinalReview
@@ -778,7 +826,7 @@ func (c *Controller) acceptedReviewTree(atts []*Attempt) string {
 func (c *Controller) requestFix(tx *Tx, w *Workflow, t *Task, atts []*Attempt, trig *Attempt, cause string) error {
 	code := byID(atts, t.CandidateAttemptID)
 	if code == nil || trig.Phase == PhaseFinalVerify || trig.Phase == PhaseFinalReview {
-		w.State, w.Reason = StateBlocked, cause+" on the integrated result; retry or fix by hand"
+		w.State, w.Reason = StateBlocked, cause+" on the integrated result; retry starts a fix on the implementer's branch, or cancel"
 		t.ExecState, t.Reason = ExecBlocked, w.Reason
 		if err := tx.UpdateTask(t); err != nil {
 			return err
@@ -791,7 +839,8 @@ func (c *Controller) requestFix(tx *Tx, w *Workflow, t *Task, atts []*Attempt, t
 	t.Acceptance = AccNeedsChanges
 	if t.FixIterations >= w.FixLimit {
 		w.State = StateBlocked
-		w.Reason = fmt.Sprintf("%s after %d fix iteration(s), the limit; see %s", cause, t.FixIterations, trig.ArtifactsDir)
+		w.Reason = fmt.Sprintf("%s after %d fix iteration(s), the limit; see %s; retry allows one more fix, or cancel",
+			cause, t.FixIterations, trig.ArtifactsDir)
 		t.ExecState, t.Reason = ExecBlocked, w.Reason
 		if err := tx.UpdateTask(t); err != nil {
 			return err
@@ -801,21 +850,31 @@ func (c *Controller) requestFix(tx *Tx, w *Workflow, t *Task, atts []*Attempt, t
 		}
 		return tx.AddEvent(w.ID, trig.ID, "fix_limit", w.Reason)
 	}
+	_, err := c.insertFix(tx, w, t, atts, code, trig, cause, nil)
+	return err
+}
+
+// insertFix queues a fix attempt on the implementer's branch for the
+// findings or failures of trig.
+func (c *Controller) insertFix(tx *Tx, w *Workflow, t *Task, atts []*Attempt, code, trig *Attempt, cause string, as *Assignment) (*Attempt, error) {
 	t.FixIterations++
 	next := c.newAttempt(w, t, len(atts)+1, RoleCode, PhaseImplement)
+	if as != nil {
+		next.Assignment = *as
+	}
 	next.PrevAttemptID, next.SubjectAttemptID = code.ID, trig.ID
 	next.Workspace, next.Branch, next.BaseCommit = code.Workspace, code.Branch, w.BaseCommit
-	t.Phase, t.ExecState, w.Phase, w.State, w.Reason = PhaseImplement, ExecRunning, PhaseImplement, StateActive, ""
+	t.Phase, t.ExecState, t.Reason, w.Phase, w.State, w.Reason = PhaseImplement, ExecRunning, "", PhaseImplement, StateActive, ""
 	if err := tx.UpdateTask(t); err != nil {
-		return err
+		return nil, err
 	}
 	if err := tx.UpdateWorkflow(w); err != nil {
-		return err
+		return nil, err
 	}
 	if err := tx.InsertAttempt(next); err != nil {
-		return err
+		return nil, err
 	}
-	return tx.AddEvent(w.ID, next.ID, "fix_requested", map[string]any{"cause": cause, "by": trig.ID, "iteration": t.FixIterations})
+	return next, tx.AddEvent(w.ID, next.ID, "fix_requested", map[string]any{"cause": cause, "by": trig.ID, "iteration": t.FixIterations})
 }
 
 // --- review -----------------------------------------------------------------
@@ -986,7 +1045,7 @@ func (c *Controller) observeReview(ctx context.Context, w *Workflow, t *Task, at
 		return c.watchAgent(ctx, w, a)
 	}
 	if err != nil {
-		return true, c.blockAttempt(w, a, ExecWaitingInput, "invalid review report: "+err.Error())
+		return c.setWaiting(w, a, "invalid review report: "+err.Error())
 	}
 	return true, c.Store.Update(func(tx *Tx) error {
 		for _, f := range rep.Findings {
@@ -1011,8 +1070,7 @@ func (c *Controller) observeReview(ctx context.Context, w *Workflow, t *Task, at
 			next := c.newAttempt(w, t, len(atts)+1, RoleIntegrate, PhaseIntegrate)
 			next.SubjectAttemptID, next.BaseCommit = a.SubjectAttemptID, w.BaseCommit
 			next.CandidateCommit, next.CandidateTree = a.CandidateCommit, a.CandidateTree
-			next.Workspace = filepath.Join(c.Root, w.ID, "ws", "integration")
-			next.Branch = "wf/" + w.ID + "-integration"
+			next.Workspace, next.Branch = c.integrationPlace(w, atts, next)
 			t.Phase, w.Phase = PhaseIntegrate, PhaseIntegrate
 			if err := tx.UpdateTask(t); err != nil {
 				return err
@@ -1035,6 +1093,19 @@ func (c *Controller) observeReview(ctx context.Context, w *Workflow, t *Task, at
 
 // --- integrate --------------------------------------------------------------
 
+// integrationPlace is where an integration attempt merges: the first one on
+// wf/<id>-integration, later ones (after a fix or a retry) on their own
+// branch, each cut fresh from the target tip, so an old merge is never
+// reused or rewritten.
+func (c *Controller) integrationPlace(w *Workflow, atts []*Attempt, a *Attempt) (workspace, branch string) {
+	for _, p := range atts {
+		if p.Role == RoleIntegrate && p.ID != a.ID {
+			return filepath.Join(c.Root, w.ID, "ws", fmt.Sprintf("%02d-integrate", a.Seq)), fmt.Sprintf("wf/%s-integration-%02d", w.ID, a.Seq)
+		}
+	}
+	return filepath.Join(c.Root, w.ID, "ws", "integration"), "wf/" + w.ID + "-integration"
+}
+
 // integrate merges the accepted candidate into a fresh integration branch
 // cut from the target's current tip, in its own worktree. It never touches
 // the user's target branch.
@@ -1052,6 +1123,14 @@ func (c *Controller) integrate(ctx context.Context, w *Workflow, t *Task, atts [
 	}
 	if err != nil {
 		return true, c.blockAttempt(w, a, ExecBlocked, "integration failed: "+err.Error())
+	}
+	if ok, err := IsAncestor(ctx, a.Workspace, tip, head); err != nil {
+		return false, err
+	} else if !ok {
+		// An earlier run of this attempt merged onto an older tip and the
+		// target has moved since: that merge must not be passed off as one
+		// on the current tip.
+		return true, c.blockAttempt(w, a, ExecBlocked, "the target moved during integration; retry integrates again from the new tip")
 	}
 	tree, err := TreeOf(ctx, a.Workspace, head)
 	if err != nil {

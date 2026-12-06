@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/asheshgoplani/agent-deck/internal/childenv"
 )
 
 // gitCmd runs git in dir and returns trimmed stdout. The error carries
@@ -17,12 +19,23 @@ import (
 func gitCmd(ctx context.Context, dir string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
+	cmd.Env = gitEnv()
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
 		return "", fmt.Errorf("git %s in %s: %w: %s", strings.Join(args, " "), dir, err, strings.TrimSpace(stderr.String()))
 	}
 	return strings.TrimSpace(stdout.String()), nil
+}
+
+// gitEnv is the environment without the variables that point git at
+// another repository, index or object store than cmd.Dir: inherited from a
+// hook or an editor they would make a merge or a status read the wrong
+// checkout. The user's identity variables stay.
+func gitEnv() []string {
+	return childenv.ForSelfReexec("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
+		"GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_IMPLICIT_WORK_TREE", "GIT_NAMESPACE", "GIT_PREFIX",
+		"GIT_GRAFT_FILE", "GIT_REPLACE_REF_BASE", "GIT_NO_REPLACE_OBJECTS")
 }
 
 // RevParse resolves a revision to a full commit id.
@@ -166,7 +179,7 @@ func Submodules(ctx context.Context, dir, commit string) ([]Submodule, error) {
 // DiffPatch returns the patch from base to candidate.
 func DiffPatch(ctx context.Context, dir, base, candidate string) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", "diff", "--binary", base, candidate)
-	cmd.Dir = dir
+	cmd.Dir, cmd.Env = dir, gitEnv()
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
@@ -178,7 +191,7 @@ func DiffPatch(ctx context.Context, dir, base, candidate string) (string, error)
 // IsAncestor reports whether a is an ancestor of (or equal to) b.
 func IsAncestor(ctx context.Context, dir, a, b string) (bool, error) {
 	cmd := exec.CommandContext(ctx, "git", "merge-base", "--is-ancestor", a, b)
-	cmd.Dir = dir
+	cmd.Dir, cmd.Env = dir, gitEnv()
 	err := cmd.Run()
 	if err == nil {
 		return true, nil

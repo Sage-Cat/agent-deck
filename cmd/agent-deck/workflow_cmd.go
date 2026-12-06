@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -222,29 +221,9 @@ func workflowRun(profile string, args []string) error {
 		return err
 	}
 	defer done()
-	release, ok, err := workflow.TryControllerLock(c.Root)
-	if err != nil {
-		return err
-	}
-	if !ok {
-		return fmt.Errorf("another workflow controller (a TUI or workflow run) is running for this profile")
-	}
-	defer release()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	for {
-		if err := c.Tick(ctx); err != nil && !errors.Is(err, context.Canceled) {
-			fmt.Fprintf(os.Stderr, "workflow: %v\n", err)
-		}
-		if *once {
-			return nil
-		}
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-time.After(*interval):
-		}
-	}
+	return c.Run(ctx, *interval, *once)
 }
 
 func workflowList(profile string, args []string) error {

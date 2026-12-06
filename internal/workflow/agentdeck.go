@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -25,12 +26,19 @@ type AgentDeckSessions struct {
 // the controller's own identity leak into a role: the account slot, the
 // tool config dirs and the parent session. A role with no account gets the
 // tool's configured default, never the account the controller runs under.
+//
+// API credentials and provider switches are dropped too: should a launch
+// start the tmux server, they would otherwise reach every role and move it
+// to API billing or another provider without anyone choosing that.
 func ChildEnv() []string {
 	return childenv.ForSelfReexec("AGENTDECK_ACCOUNT", "CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR",
-		"CODEX_HOME", "AGENTDECK_INSTANCE_ID")
+		"CODEX_HOME", "AGENTDECK_INSTANCE_ID",
+		"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN",
+		"CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY", "OPENAI_API_KEY")
 }
 
 func (s *AgentDeckSessions) run(ctx context.Context, args ...string) ([]byte, []byte, error) {
+	// #nosec G204 -- Exe is this agent-deck binary and args are its own subcommands.
 	cmd := exec.CommandContext(ctx, s.Exe, append([]string{"-p", s.Profile}, args...)...)
 	cmd.Env = ChildEnv()
 	var stdout, stderr bytes.Buffer
@@ -141,8 +149,15 @@ func (s *AgentDeckSessions) Info(ctx context.Context, id string) (SessionInfo, e
 		}
 		return info, fmt.Errorf("session show %s: unreadable output: %w", id, jerr)
 	}
-	if res.Code == "NOT_FOUND" || (err != nil && res.ID == "") {
+	// Only a real miss means gone: `session show` exits 2 with NOT_FOUND
+	// for an unknown session but 1 when it could not load the sessions at
+	// all, and a transient failure must not look like an ended session.
+	var exit *exec.ExitError
+	if res.Code == "NOT_FOUND" && errors.As(err, &exit) && exit.ExitCode() == 2 {
 		return info, nil // gone
+	}
+	if err != nil || res.ID == "" {
+		return info, fmt.Errorf("session show %s: %v: %s", id, err, strings.TrimSpace(string(stderr)))
 	}
 	info.Exists, info.Status, info.Substate = true, res.Status, res.Substate
 	return info, nil

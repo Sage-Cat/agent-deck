@@ -274,7 +274,29 @@ For task-oriented examples see the [CLI guide](../../skills/agent-deck/reference
   - [`watcher stop`](#agent-deck-watcher-stop)
   - [`watcher test`](#agent-deck-watcher-test)
 - [`web`](#agent-deck-web)
+- [`wf`](#agent-deck-wf)
+  - [`wf assign`](#agent-deck-wf-assign)
+  - [`wf cancel`](#agent-deck-wf-cancel)
+  - [`wf create`](#agent-deck-wf-create)
+  - [`wf exec-check`](#agent-deck-wf-exec-check)
+  - [`wf list`](#agent-deck-wf-list)
+  - [`wf presets`](#agent-deck-wf-presets)
+  - [`wf report`](#agent-deck-wf-report)
+  - [`wf retry`](#agent-deck-wf-retry)
+  - [`wf run`](#agent-deck-wf-run)
+  - [`wf status`](#agent-deck-wf-status)
 - [`whats-new`](#agent-deck-whats-new)
+- [`workflow`](#agent-deck-workflow)
+  - [`workflow assign`](#agent-deck-workflow-assign)
+  - [`workflow cancel`](#agent-deck-workflow-cancel)
+  - [`workflow create`](#agent-deck-workflow-create)
+  - [`workflow exec-check`](#agent-deck-workflow-exec-check)
+  - [`workflow list`](#agent-deck-workflow-list)
+  - [`workflow presets`](#agent-deck-workflow-presets)
+  - [`workflow report`](#agent-deck-workflow-report)
+  - [`workflow retry`](#agent-deck-workflow-retry)
+  - [`workflow run`](#agent-deck-workflow-run)
+  - [`workflow status`](#agent-deck-workflow-status)
 - [`worktree`](#agent-deck-worktree)
   - [`worktree checkpoint`](#agent-deck-worktree-checkpoint)
     - [`worktree checkpoint preview`](#agent-deck-worktree-checkpoint-preview)
@@ -6330,6 +6352,185 @@ it from /proc. MCP administration over HTTP is only wired when a token is
 configured — an unauthenticated server keeps those routes unavailable.
 ```
 
+## agent-deck wf
+
+```text
+Usage: agent-deck workflow <command> [options]
+
+Run one task through an implementer, a program-run verification and an
+independent review to a local integration commit with evidence.
+
+Commands:
+  create       Create a workflow (it starts when the controller runs)
+  run          Run the controller: advance every workflow until interrupted (--once: one pass)
+  list         List workflows
+  status <id>  Show one workflow: phase, attempts, evidence, reason
+  pause <id>   Stop new steps (running ones continue)
+  resume <id>  Allow new steps again
+  cancel <id>  Stop this workflow's sessions; keep worktrees, commits and evidence
+  retry <id>   Start a new attempt of the blocked or waiting step
+               (--code/--review/--think <assignment> to run it with another assignment)
+  assign <id> --role code|review|think <assignment>
+               Change a role's assignment for steps that have not started
+  report <id>  Export report.json and report.md (--out <dir>)
+  release-lease <resource>
+               Free a resource a verifier kept after ending without a summary,
+               once you have checked that it is free
+  presets      List the role presets from [workflow.presets]
+  exec-check   Run a verification (started by the controller in its own session)
+
+Role assignments are tool[:account[:model[:effort]]], for example
+  --code codex::gpt-6.2-sol:xhigh   --review claude:personal
+```
+
+## agent-deck wf assign
+
+`--help` exits 1.
+
+```text
+Usage of workflow assign:
+  -role string
+    	code, review or think
+Error: flag: help requested
+```
+
+## agent-deck wf cancel
+
+`--help` exits 1.
+
+```text
+Usage of workflow cancel:
+  -json
+    	Output as JSON
+Error: flag: help requested
+```
+
+## agent-deck wf create
+
+`--help` exits 1.
+
+```text
+Usage of workflow create:
+  -check value
+    	Extra check NAME=SHELL-COMMAND, run by the verifier (repeatable)
+  -code string
+    	Implementer: tool[:account[:model[:effort]]] (overrides the preset)
+  -done-when string
+    	Acceptance criteria in words
+  -fix-limit int
+    	Fix iterations allowed after the first review (default: [workflow] fix_limit, else 2) (default -1)
+  -goal string
+    	What to achieve
+  -goal-file string
+    	Read the goal from a file
+  -json
+    	Output as JSON
+  -kind string
+    	feature, bugfix, refactor or docs (default "feature")
+  -preset string
+    	Role preset from [workflow.presets] (default: [workflow] default_preset)
+  -profile string
+    	Workflow profile name (<config>/workflow-profiles/<name>.toml)
+  -profile-file string
+    	Workflow profile file
+  -repo string
+    	Repository (any directory inside it) (default ".")
+  -review string
+    	Reviewer: tool[:account[:model[:effort]]] (overrides the preset)
+  -target string
+    	Branch the result is for (default: the repository's current branch)
+  -think string
+    	Planner: tool[:account[:model[:effort]]], or none (overrides the preset)
+  -title string
+    	Short title (default: first line of the goal)
+Error: flag: help requested
+```
+
+## agent-deck wf exec-check
+
+`--help` exits 1.
+
+```text
+Usage of workflow exec-check:
+  -spec string
+    	Check spec file written by the controller
+Error: flag: help requested
+```
+
+## agent-deck wf list
+
+`--help` exits 1.
+
+```text
+Usage of workflow list:
+  -json
+    	Output as JSON
+Error: flag: help requested
+```
+
+## agent-deck wf presets
+
+`--help` exits 1.
+
+```text
+Usage of workflow presets:
+  -json
+    	Output as JSON
+Error: flag: help requested
+```
+
+## agent-deck wf report
+
+`--help` exits 1.
+
+```text
+Usage of workflow report:
+  -json
+    	Print the report as JSON instead of writing files
+  -out string
+    	Directory for report.json and report.md (default: the workflow's directory)
+Error: flag: help requested
+```
+
+## agent-deck wf retry
+
+`--help` exits 1.
+
+```text
+Usage of workflow retry:
+  -code string
+    	Run the retried implementer step with this assignment
+  -review string
+    	Run the retried review step with this assignment
+  -think string
+    	Run the retried planning step with this assignment
+Error: flag: help requested
+```
+
+## agent-deck wf run
+
+`--help` exits 1.
+
+```text
+Usage of workflow run:
+  -interval duration
+    	Time between passes (default 5s)
+  -once
+    	Run one pass and exit
+Error: flag: help requested
+```
+
+## agent-deck wf status
+
+`--help` exits 1.
+
+```text
+Usage of workflow status:
+  -json
+    	Output as JSON
+Error: flag: help requested
+```
+
 ## agent-deck whats-new
 
 ```text
@@ -6344,6 +6545,185 @@ Flags:
   --json        JSON: from, to, fixed, versions, text, empty
   --since V     show changes after V instead of the last version seen
   --mark-seen   remember the current version as seen (what the TUI does on close)
+```
+
+## agent-deck workflow
+
+```text
+Usage: agent-deck workflow <command> [options]
+
+Run one task through an implementer, a program-run verification and an
+independent review to a local integration commit with evidence.
+
+Commands:
+  create       Create a workflow (it starts when the controller runs)
+  run          Run the controller: advance every workflow until interrupted (--once: one pass)
+  list         List workflows
+  status <id>  Show one workflow: phase, attempts, evidence, reason
+  pause <id>   Stop new steps (running ones continue)
+  resume <id>  Allow new steps again
+  cancel <id>  Stop this workflow's sessions; keep worktrees, commits and evidence
+  retry <id>   Start a new attempt of the blocked or waiting step
+               (--code/--review/--think <assignment> to run it with another assignment)
+  assign <id> --role code|review|think <assignment>
+               Change a role's assignment for steps that have not started
+  report <id>  Export report.json and report.md (--out <dir>)
+  release-lease <resource>
+               Free a resource a verifier kept after ending without a summary,
+               once you have checked that it is free
+  presets      List the role presets from [workflow.presets]
+  exec-check   Run a verification (started by the controller in its own session)
+
+Role assignments are tool[:account[:model[:effort]]], for example
+  --code codex::gpt-6.2-sol:xhigh   --review claude:personal
+```
+
+## agent-deck workflow assign
+
+`--help` exits 1.
+
+```text
+Usage of workflow assign:
+  -role string
+    	code, review or think
+Error: flag: help requested
+```
+
+## agent-deck workflow cancel
+
+`--help` exits 1.
+
+```text
+Usage of workflow cancel:
+  -json
+    	Output as JSON
+Error: flag: help requested
+```
+
+## agent-deck workflow create
+
+`--help` exits 1.
+
+```text
+Usage of workflow create:
+  -check value
+    	Extra check NAME=SHELL-COMMAND, run by the verifier (repeatable)
+  -code string
+    	Implementer: tool[:account[:model[:effort]]] (overrides the preset)
+  -done-when string
+    	Acceptance criteria in words
+  -fix-limit int
+    	Fix iterations allowed after the first review (default: [workflow] fix_limit, else 2) (default -1)
+  -goal string
+    	What to achieve
+  -goal-file string
+    	Read the goal from a file
+  -json
+    	Output as JSON
+  -kind string
+    	feature, bugfix, refactor or docs (default "feature")
+  -preset string
+    	Role preset from [workflow.presets] (default: [workflow] default_preset)
+  -profile string
+    	Workflow profile name (<config>/workflow-profiles/<name>.toml)
+  -profile-file string
+    	Workflow profile file
+  -repo string
+    	Repository (any directory inside it) (default ".")
+  -review string
+    	Reviewer: tool[:account[:model[:effort]]] (overrides the preset)
+  -target string
+    	Branch the result is for (default: the repository's current branch)
+  -think string
+    	Planner: tool[:account[:model[:effort]]], or none (overrides the preset)
+  -title string
+    	Short title (default: first line of the goal)
+Error: flag: help requested
+```
+
+## agent-deck workflow exec-check
+
+`--help` exits 1.
+
+```text
+Usage of workflow exec-check:
+  -spec string
+    	Check spec file written by the controller
+Error: flag: help requested
+```
+
+## agent-deck workflow list
+
+`--help` exits 1.
+
+```text
+Usage of workflow list:
+  -json
+    	Output as JSON
+Error: flag: help requested
+```
+
+## agent-deck workflow presets
+
+`--help` exits 1.
+
+```text
+Usage of workflow presets:
+  -json
+    	Output as JSON
+Error: flag: help requested
+```
+
+## agent-deck workflow report
+
+`--help` exits 1.
+
+```text
+Usage of workflow report:
+  -json
+    	Print the report as JSON instead of writing files
+  -out string
+    	Directory for report.json and report.md (default: the workflow's directory)
+Error: flag: help requested
+```
+
+## agent-deck workflow retry
+
+`--help` exits 1.
+
+```text
+Usage of workflow retry:
+  -code string
+    	Run the retried implementer step with this assignment
+  -review string
+    	Run the retried review step with this assignment
+  -think string
+    	Run the retried planning step with this assignment
+Error: flag: help requested
+```
+
+## agent-deck workflow run
+
+`--help` exits 1.
+
+```text
+Usage of workflow run:
+  -interval duration
+    	Time between passes (default 5s)
+  -once
+    	Run one pass and exit
+Error: flag: help requested
+```
+
+## agent-deck workflow status
+
+`--help` exits 1.
+
+```text
+Usage of workflow status:
+  -json
+    	Output as JSON
+Error: flag: help requested
 ```
 
 ## agent-deck worktree

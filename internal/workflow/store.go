@@ -48,6 +48,24 @@ func (s *Store) Update(fn func(*Tx) error) error {
 // ErrNotFound is returned for a missing row.
 var ErrNotFound = errors.New("not found")
 
+// ErrConflict means a row changed since it was read: another writer (the
+// tick or a user action) got there first. Reload and decide again.
+var ErrConflict = errors.New("changed by another writer")
+
+// checkRev turns an update that matched no row into ErrConflict and
+// advances the in-memory revision after a successful one.
+func checkRev(res sql.Result, rev *int, what string) error {
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("updating %s: %w", what, err)
+	}
+	if n == 0 {
+		return fmt.Errorf("updating %s: %w", what, ErrConflict)
+	}
+	*rev++
+	return nil
+}
+
 // LeaseHeldError is returned when a resource already has an owner.
 type LeaseHeldError struct {
 	Resource, WorkflowID, AttemptID string
@@ -80,7 +98,7 @@ func b2i(b bool) int {
 
 const workflowCols = `id, title, repo_path, repo_identity, target_ref, base_commit, goal, done_when,
 	profile_name, profile_json, profile_digest, roles_json, state, phase, verification, reason,
-	fix_limit, paused, result_commit, result_branch, created_at, updated_at`
+	fix_limit, paused, result_commit, result_branch, created_at, updated_at, rev`
 
 // InsertWorkflow adds a new workflow row.
 func (t *Tx) InsertWorkflow(w *Workflow) error {
@@ -89,10 +107,10 @@ func (t *Tx) InsertWorkflow(w *Workflow) error {
 		return fmt.Errorf("encoding workflow roles: %w", err)
 	}
 	w.CreatedAt, w.UpdatedAt = t.now, t.now
-	_, err = t.q.Exec(`INSERT INTO wf_workflows (`+workflowCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+	_, err = t.q.Exec(`INSERT INTO wf_workflows (`+workflowCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		w.ID, w.Title, w.RepoPath, w.RepoIdentity, w.TargetRef, w.BaseCommit, w.Goal, w.DoneWhen,
 		w.ProfileName, w.ProfileJSON, w.ProfileDigest, string(roles), w.State, w.Phase, w.Verification, w.Reason,
-		w.FixLimit, b2i(w.Paused), w.ResultCommit, w.ResultBranch, ms(w.CreatedAt), ms(w.UpdatedAt))
+		w.FixLimit, b2i(w.Paused), w.ResultCommit, w.ResultBranch, ms(w.CreatedAt), ms(w.UpdatedAt), w.Rev)
 	if err != nil {
 		return fmt.Errorf("inserting workflow %s: %w", w.ID, err)
 	}
@@ -106,14 +124,14 @@ func (t *Tx) UpdateWorkflow(w *Workflow) error {
 		return fmt.Errorf("encoding workflow roles: %w", err)
 	}
 	w.UpdatedAt = t.now
-	_, err = t.q.Exec(`UPDATE wf_workflows SET title=?, roles_json=?, state=?, phase=?, verification=?, reason=?,
-		fix_limit=?, paused=?, result_commit=?, result_branch=?, updated_at=? WHERE id=?`,
+	res, err := t.q.Exec(`UPDATE wf_workflows SET title=?, roles_json=?, state=?, phase=?, verification=?, reason=?,
+		fix_limit=?, paused=?, result_commit=?, result_branch=?, updated_at=?, rev=rev+1 WHERE id=? AND rev=?`,
 		w.Title, string(roles), w.State, w.Phase, w.Verification, w.Reason,
-		w.FixLimit, b2i(w.Paused), w.ResultCommit, w.ResultBranch, ms(w.UpdatedAt), w.ID)
+		w.FixLimit, b2i(w.Paused), w.ResultCommit, w.ResultBranch, ms(w.UpdatedAt), w.ID, w.Rev)
 	if err != nil {
 		return fmt.Errorf("updating workflow %s: %w", w.ID, err)
 	}
-	return nil
+	return checkRev(res, &w.Rev, "workflow "+w.ID)
 }
 
 func scanWorkflow(sc interface{ Scan(...any) error }) (*Workflow, error) {
@@ -123,7 +141,7 @@ func scanWorkflow(sc interface{ Scan(...any) error }) (*Workflow, error) {
 	var created, updated int64
 	if err := sc.Scan(&w.ID, &w.Title, &w.RepoPath, &w.RepoIdentity, &w.TargetRef, &w.BaseCommit, &w.Goal, &w.DoneWhen,
 		&w.ProfileName, &w.ProfileJSON, &w.ProfileDigest, &roles, &w.State, &w.Phase, &w.Verification, &w.Reason,
-		&w.FixLimit, &paused, &w.ResultCommit, &w.ResultBranch, &created, &updated); err != nil {
+		&w.FixLimit, &paused, &w.ResultCommit, &w.ResultBranch, &created, &updated, &w.Rev); err != nil {
 		return nil, err
 	}
 	if roles != "" {
@@ -164,14 +182,14 @@ func (t *Tx) Workflows() ([]*Workflow, error) {
 }
 
 const taskCols = `id, workflow_id, title, kind, spec_json, spec_digest, spec_version, depends_on, exec_state, phase,
-	acceptance, fix_iterations, candidate_attempt_id, reason, created_at, updated_at`
+	acceptance, fix_iterations, candidate_attempt_id, reason, created_at, updated_at, rev`
 
 // InsertTask adds a task row.
 func (t *Tx) InsertTask(k *Task) error {
 	k.CreatedAt, k.UpdatedAt = t.now, t.now
-	_, err := t.q.Exec(`INSERT INTO wf_tasks (`+taskCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+	_, err := t.q.Exec(`INSERT INTO wf_tasks (`+taskCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		k.ID, k.WorkflowID, k.Title, k.Kind, k.SpecJSON, k.SpecDigest, k.SpecVersion, k.DependsOn, k.ExecState, k.Phase,
-		k.Acceptance, k.FixIterations, k.CandidateAttemptID, k.Reason, ms(k.CreatedAt), ms(k.UpdatedAt))
+		k.Acceptance, k.FixIterations, k.CandidateAttemptID, k.Reason, ms(k.CreatedAt), ms(k.UpdatedAt), k.Rev)
 	if err != nil {
 		return fmt.Errorf("inserting task %s: %w", k.ID, err)
 	}
@@ -181,14 +199,14 @@ func (t *Tx) InsertTask(k *Task) error {
 // UpdateTask writes back the mutable fields of a task.
 func (t *Tx) UpdateTask(k *Task) error {
 	k.UpdatedAt = t.now
-	_, err := t.q.Exec(`UPDATE wf_tasks SET spec_json=?, spec_digest=?, spec_version=?, exec_state=?, phase=?, acceptance=?,
-		fix_iterations=?, candidate_attempt_id=?, reason=?, updated_at=? WHERE id=?`,
+	res, err := t.q.Exec(`UPDATE wf_tasks SET spec_json=?, spec_digest=?, spec_version=?, exec_state=?, phase=?, acceptance=?,
+		fix_iterations=?, candidate_attempt_id=?, reason=?, updated_at=?, rev=rev+1 WHERE id=? AND rev=?`,
 		k.SpecJSON, k.SpecDigest, k.SpecVersion, k.ExecState, k.Phase, k.Acceptance,
-		k.FixIterations, k.CandidateAttemptID, k.Reason, ms(k.UpdatedAt), k.ID)
+		k.FixIterations, k.CandidateAttemptID, k.Reason, ms(k.UpdatedAt), k.ID, k.Rev)
 	if err != nil {
 		return fmt.Errorf("updating task %s: %w", k.ID, err)
 	}
-	return nil
+	return checkRev(res, &k.Rev, "task "+k.ID)
 }
 
 // Tasks returns the tasks of a workflow in creation order.
@@ -203,7 +221,7 @@ func (t *Tx) Tasks(workflowID string) ([]*Task, error) {
 		var k Task
 		var created, updated int64
 		if err := rows.Scan(&k.ID, &k.WorkflowID, &k.Title, &k.Kind, &k.SpecJSON, &k.SpecDigest, &k.SpecVersion, &k.DependsOn,
-			&k.ExecState, &k.Phase, &k.Acceptance, &k.FixIterations, &k.CandidateAttemptID, &k.Reason, &created, &updated); err != nil {
+			&k.ExecState, &k.Phase, &k.Acceptance, &k.FixIterations, &k.CandidateAttemptID, &k.Reason, &created, &updated, &k.Rev); err != nil {
 			return nil, err
 		}
 		k.CreatedAt, k.UpdatedAt = fromMS(created), fromMS(updated)
@@ -215,19 +233,19 @@ func (t *Tx) Tasks(workflowID string) ([]*Task, error) {
 const attemptCols = `id, workflow_id, task_id, seq, role, phase, prev_attempt_id, subject_attempt_id, tool, account, model, effort,
 	exec_state, verdict, reason, workspace, branch, base_commit, candidate_commit, candidate_tree, snapshot_id,
 	dispatch_key, dispatch_state, dispatch_at, session_id, session_title, artifacts_dir, independence,
-	started_at, finished_at, created_at, updated_at`
+	started_at, finished_at, created_at, updated_at, rev`
 
 // InsertAttempt adds an attempt row. A second attempt with the same
 // non-empty dispatch key violates the unique index: that is the guard
 // against dispatching one step twice.
 func (t *Tx) InsertAttempt(a *Attempt) error {
 	a.CreatedAt, a.UpdatedAt = t.now, t.now
-	_, err := t.q.Exec(`INSERT INTO wf_attempts (`+attemptCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+	_, err := t.q.Exec(`INSERT INTO wf_attempts (`+attemptCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		a.ID, a.WorkflowID, a.TaskID, a.Seq, a.Role, a.Phase, a.PrevAttemptID, a.SubjectAttemptID,
 		a.Assignment.Tool, a.Assignment.Account, a.Assignment.Model, a.Assignment.Effort,
 		a.ExecState, a.Verdict, a.Reason, a.Workspace, a.Branch, a.BaseCommit, a.CandidateCommit, a.CandidateTree, a.SnapshotID,
 		a.DispatchKey, a.DispatchState, ms(a.DispatchAt), a.SessionID, a.SessionTitle, a.ArtifactsDir, a.Independence,
-		ms(a.StartedAt), ms(a.FinishedAt), ms(a.CreatedAt), ms(a.UpdatedAt))
+		ms(a.StartedAt), ms(a.FinishedAt), ms(a.CreatedAt), ms(a.UpdatedAt), a.Rev)
 	if err != nil {
 		return fmt.Errorf("inserting attempt %s: %w", a.ID, err)
 	}
@@ -237,16 +255,16 @@ func (t *Tx) InsertAttempt(a *Attempt) error {
 // UpdateAttempt writes back the mutable fields of an attempt.
 func (t *Tx) UpdateAttempt(a *Attempt) error {
 	a.UpdatedAt = t.now
-	_, err := t.q.Exec(`UPDATE wf_attempts SET exec_state=?, verdict=?, reason=?, workspace=?, branch=?, base_commit=?,
+	res, err := t.q.Exec(`UPDATE wf_attempts SET exec_state=?, verdict=?, reason=?, workspace=?, branch=?, base_commit=?,
 		candidate_commit=?, candidate_tree=?, snapshot_id=?, dispatch_state=?, dispatch_at=?, session_id=?, session_title=?,
-		artifacts_dir=?, independence=?, started_at=?, finished_at=?, updated_at=? WHERE id=?`,
+		artifacts_dir=?, independence=?, started_at=?, finished_at=?, updated_at=?, rev=rev+1 WHERE id=? AND rev=?`,
 		a.ExecState, a.Verdict, a.Reason, a.Workspace, a.Branch, a.BaseCommit,
 		a.CandidateCommit, a.CandidateTree, a.SnapshotID, a.DispatchState, ms(a.DispatchAt), a.SessionID, a.SessionTitle,
-		a.ArtifactsDir, a.Independence, ms(a.StartedAt), ms(a.FinishedAt), ms(a.UpdatedAt), a.ID)
+		a.ArtifactsDir, a.Independence, ms(a.StartedAt), ms(a.FinishedAt), ms(a.UpdatedAt), a.ID, a.Rev)
 	if err != nil {
 		return fmt.Errorf("updating attempt %s: %w", a.ID, err)
 	}
-	return nil
+	return checkRev(res, &a.Rev, "attempt "+a.ID)
 }
 
 func scanAttempt(sc interface{ Scan(...any) error }) (*Attempt, error) {
@@ -256,7 +274,7 @@ func scanAttempt(sc interface{ Scan(...any) error }) (*Attempt, error) {
 		&a.Assignment.Tool, &a.Assignment.Account, &a.Assignment.Model, &a.Assignment.Effort,
 		&a.ExecState, &a.Verdict, &a.Reason, &a.Workspace, &a.Branch, &a.BaseCommit, &a.CandidateCommit, &a.CandidateTree, &a.SnapshotID,
 		&a.DispatchKey, &a.DispatchState, &dispatchAt, &a.SessionID, &a.SessionTitle, &a.ArtifactsDir, &a.Independence,
-		&started, &finished, &created, &updated); err != nil {
+		&started, &finished, &created, &updated, &a.Rev); err != nil {
 		return nil, err
 	}
 	a.DispatchAt, a.StartedAt, a.FinishedAt = fromMS(dispatchAt), fromMS(started), fromMS(finished)
@@ -490,9 +508,11 @@ func (t *Tx) Leases() ([]Lease, error) {
 // not been dispatched yet.
 func (t *Tx) UpdateAttemptAssignment(a *Attempt) error {
 	a.UpdatedAt = t.now
-	if _, err := t.q.Exec(`UPDATE wf_attempts SET tool=?, account=?, model=?, effort=?, updated_at=? WHERE id=? AND session_id=''`,
-		a.Assignment.Tool, a.Assignment.Account, a.Assignment.Model, a.Assignment.Effort, ms(a.UpdatedAt), a.ID); err != nil {
+	res, err := t.q.Exec(`UPDATE wf_attempts SET tool=?, account=?, model=?, effort=?, updated_at=?, rev=rev+1
+		WHERE id=? AND rev=? AND session_id=''`,
+		a.Assignment.Tool, a.Assignment.Account, a.Assignment.Model, a.Assignment.Effort, ms(a.UpdatedAt), a.ID, a.Rev)
+	if err != nil {
 		return fmt.Errorf("updating assignment of attempt %s: %w", a.ID, err)
 	}
-	return nil
+	return checkRev(res, &a.Rev, "assignment of attempt "+a.ID)
 }

@@ -33,15 +33,21 @@ func OpenController(profile, exe string) (c *Controller, close func(), err error
 		db.Close()
 		return nil, nil, err
 	}
-	c = &Controller{
+	return NewController(db, filepath.Dir(dbPath), resolved, exe), func() { db.Close() }, nil
+}
+
+// NewController builds a controller on an already open and migrated state
+// database (the TUI's own), for the resolved profile whose directory is
+// profileDir, driving the agent-deck binary exe.
+func NewController(db *statedb.StateDB, profileDir, profile, exe string) *Controller {
+	return &Controller{
 		Store:    NewStore(db),
-		Sessions: &AgentDeckSessions{Exe: exe, Profile: resolved},
-		Root:     filepath.Join(filepath.Dir(dbPath), "workflows"),
+		Sessions: &AgentDeckSessions{Exe: exe, Profile: profile},
+		Root:     filepath.Join(profileDir, "workflows"),
 		RunnerCommand: func(spec string) string {
 			return ShellQuote(exe) + " workflow exec-check --spec " + ShellQuote(spec)
 		},
 	}
-	return c, func() { db.Close() }, nil
 }
 
 // ShellQuote quotes s for a POSIX shell when it needs it.

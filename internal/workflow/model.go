@@ -141,6 +141,9 @@ type Workflow struct {
 	ResultBranch  string
 	CreatedAt     time.Time
 	UpdatedAt     time.Time
+	// Rev is the row revision: an update of a stale copy fails with
+	// ErrConflict instead of overwriting another writer.
+	Rev int
 }
 
 // Task is one row of wf_tasks. The first version runs one task per workflow;
@@ -162,6 +165,9 @@ type Task struct {
 	Reason             string
 	CreatedAt          time.Time
 	UpdatedAt          time.Time
+	// Rev is the row revision: an update of a stale copy fails with
+	// ErrConflict instead of overwriting another writer.
+	Rev int
 }
 
 // Attempt is one row of wf_attempts: one try at one phase of a task by one
@@ -196,6 +202,9 @@ type Attempt struct {
 	FinishedAt       time.Time
 	CreatedAt        time.Time
 	UpdatedAt        time.Time
+	// Rev is the row revision: an update of a stale copy fails with
+	// ErrConflict instead of overwriting another writer.
+	Rev int
 }
 
 // Dispatch states. They follow the evidence vocabulary of internal/comms

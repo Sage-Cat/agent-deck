@@ -52,8 +52,16 @@ type Sessions interface {
 }
 
 // Session states the controller reacts to.
+//
+// A session has ended when it is gone, stopped, or its process exited. A
+// session in "error" with a live pane has not: the agent may show an error
+// and still be there, so it is a reason to look, not to move on.
 func sessionEnded(i SessionInfo) bool {
-	return !i.Exists || i.Status == "stopped" || i.Status == "error"
+	return !i.Exists || i.Status == "stopped" || i.Substate == "process-exited"
+}
+
+func sessionErrored(i SessionInfo) bool {
+	return i.Exists && i.Status == "error" && !sessionEnded(i)
 }
 
 func sessionTurnOver(i SessionInfo) bool {

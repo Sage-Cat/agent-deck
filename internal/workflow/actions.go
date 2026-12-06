@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
+	"strings"
+	"time"
 )
 
 // Pause stops new dispatches; running steps keep running and stay visible.
@@ -13,6 +16,11 @@ func (c *Controller) Pause(id string) error { return c.setPaused(id, true) }
 func (c *Controller) Resume(id string) error { return c.setPaused(id, false) }
 
 func (c *Controller) setPaused(id string, paused bool) error {
+	unlock, err := c.exclusive()
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	return c.Store.Update(func(tx *Tx) error {
 		w, err := tx.Workflow(id)
 		if err != nil {
@@ -44,30 +52,59 @@ type CancelResult struct {
 }
 
 // Cancel stops the sessions this workflow started, and only those (by the
-// ids it recorded), marks unfinished attempts cancelled and releases each
-// attempt's leases once its session is confirmed stopped. Worktrees,
-// branches, commits and artifacts are kept.
+// ids it recorded, or by an attempt's own title when a crash lost the id),
+// marks unfinished attempts cancelled and releases an attempt's leases only
+// when its processes are known to be gone: an agent session confirmed
+// stopped, or a verifier that wrote its summary with no survivors after the
+// stop. Worktrees, branches, commits and artifacts are kept.
 func (c *Controller) Cancel(ctx context.Context, id string) (CancelResult, error) {
 	var res CancelResult
+	unlock, err := c.exclusive()
+	if err != nil {
+		return res, err
+	}
+	defer unlock()
 	w, t, atts, err := c.load(id)
 	if err != nil {
 		return res, err
 	}
-	stopped := map[string]bool{}
+	if w.State == StateCancelled {
+		return res, nil
+	}
+	safe := map[string]bool{}
 	for _, a := range atts {
-		if a.SessionID == "" || a.ExecState.Terminal() {
+		if a.ExecState.Terminal() {
 			continue
 		}
-		if err := c.Sessions.Stop(ctx, a.SessionID); err != nil {
+		sid := a.SessionID
+		if sid == "" && a.SessionTitle != "" {
+			found, ok, err := c.Sessions.Find(ctx, a.SessionTitle)
+			if err != nil {
+				return res, fmt.Errorf("looking for session %s: %w", a.SessionTitle, err)
+			}
+			if ok {
+				sid = found
+			}
+		}
+		if sid == "" {
+			safe[a.ID] = true // never started: nothing runs for it
+			continue
+		}
+		if err := c.Sessions.Stop(ctx, sid); err != nil {
 			return res, fmt.Errorf("stopping %s: %w", a.SessionTitle, err)
 		}
-		info, err := c.Sessions.Info(ctx, a.SessionID)
+		info, err := c.Sessions.Info(ctx, sid)
 		if err != nil {
 			return res, err
 		}
-		if sessionEnded(info) {
-			stopped[a.ID] = true
-			res.Stopped = append(res.Stopped, a.SessionID)
+		if !sessionEnded(info) {
+			continue
+		}
+		res.Stopped = append(res.Stopped, sid)
+		if a.Role == RoleVerify {
+			safe[a.ID] = c.verifierSettled(ctx, a)
+		} else {
+			safe[a.ID] = true
 		}
 	}
 	err = c.Store.Update(func(tx *Tx) error {
@@ -79,12 +116,11 @@ func (c *Controller) Cancel(ctx context.Context, id string) (CancelResult, error
 			if a.ExecState.Terminal() {
 				continue
 			}
-			mine := a.SessionID == "" || stopped[a.ID]
 			for _, l := range leases {
 				if l.AttemptID != a.ID {
 					continue
 				}
-				if mine {
+				if safe[a.ID] {
 					if err := tx.ReleaseLease(l.Resource, a.ID); err != nil {
 						return err
 					}
@@ -104,7 +140,7 @@ func (c *Controller) Cancel(ctx context.Context, id string) (CancelResult, error
 		}
 		w.State, w.Reason = StateCancelled, "cancelled by the user"
 		if len(res.Kept) > 0 {
-			w.Reason += "; some sessions did not confirm the stop, their leases are kept"
+			w.Reason += "; leases kept until released by hand: " + strings.Join(res.Kept, ", ")
 		}
 		if err := tx.UpdateWorkflow(w); err != nil {
 			return err
@@ -112,6 +148,27 @@ func (c *Controller) Cancel(ctx context.Context, id string) (CancelResult, error
 		return tx.AddEvent(id, "", "cancelled", res)
 	})
 	return res, err
+}
+
+// verifierSettled waits for the summary of a stopped verifier: exec-check
+// writes it only after it has killed its checks' process groups, so a
+// summary without survivors proves the checks are gone.
+func (c *Controller) verifierSettled(ctx context.Context, a *Attempt) bool {
+	wait := c.CancelWait
+	if wait <= 0 {
+		wait = 15 * time.Second
+	}
+	deadline := time.Now().Add(wait)
+	for {
+		sum, err := ReadVerificationSummary(filepath.Join(a.ArtifactsDir, SummaryFile), a)
+		if err == nil {
+			return len(sum.Survivors) == 0
+		}
+		if !errors.Is(err, ErrNoReport) || time.Now().After(deadline) || ctx.Err() != nil {
+			return false
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
 }
 
 // RetryOptions change what a retried step runs with.
@@ -126,6 +183,11 @@ type RetryOptions struct {
 // first when it belongs to a writer, so two writers never share a
 // workspace.
 func (c *Controller) Retry(ctx context.Context, id string, o RetryOptions) (*Attempt, error) {
+	unlock, err := c.exclusive()
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	w, t, atts, err := c.load(id)
 	if err != nil {
 		return nil, err
@@ -134,6 +196,9 @@ func (c *Controller) Retry(ctx context.Context, id string, o RetryOptions) (*Att
 		return nil, fmt.Errorf("workflow %s is %s", id, w.State)
 	}
 	old := live(atts)
+	if old == nil && w.State == StateBlocked {
+		return c.retryFix(id, w, t, atts, o)
+	}
 	if old == nil || (old.ExecState != ExecBlocked && old.ExecState != ExecWaitingInput) {
 		return nil, fmt.Errorf("workflow %s has no blocked or waiting step to retry", id)
 	}
@@ -171,6 +236,9 @@ func (c *Controller) Retry(ctx context.Context, id string, o RetryOptions) (*Att
 	}
 	if old.Role == RoleCode {
 		next.PrevAttemptID = old.ID
+	}
+	if old.Role == RoleIntegrate {
+		next.Workspace, next.Branch = c.integrationPlace(w, atts, next)
 	}
 	err = c.Store.Update(func(tx *Tx) error {
 		old.ExecState, old.FinishedAt = ExecFailed, c.now()
@@ -220,12 +288,59 @@ func (c *Controller) Retry(ctx context.Context, id string, o RetryOptions) (*Att
 	return next, nil
 }
 
+// retryFix is the exit from a workflow blocked with no live step: the fix
+// limit was reached, or the integrated result failed its final check or
+// review. It queues one more fix on the implementer's branch for the newest
+// rejection, raising the fix limit by one when needed (recorded).
+func (c *Controller) retryFix(id string, w *Workflow, t *Task, atts []*Attempt, o RetryOptions) (*Attempt, error) {
+	code := byID(atts, t.CandidateAttemptID)
+	var trig *Attempt
+	for i := len(atts) - 1; i >= 0; i-- {
+		if atts[i].Verdict == AccNeedsChanges {
+			trig = atts[i]
+			break
+		}
+	}
+	if code == nil || trig == nil {
+		return nil, fmt.Errorf("workflow %s is blocked without a rejected candidate; nothing to retry", id)
+	}
+	if o.Assignment != nil && o.Assignment.Tool == "" {
+		return nil, errors.New("an assignment needs a tool")
+	}
+	var next *Attempt
+	err := c.Store.Update(func(tx *Tx) error {
+		extended := false
+		if t.FixIterations >= w.FixLimit {
+			w.FixLimit = t.FixIterations + 1
+			extended = true
+		}
+		if o.Assignment != nil {
+			w.Roles.Code = *o.Assignment
+		}
+		var err error
+		if next, err = c.insertFix(tx, w, t, atts, code, trig, "retry after "+string(trig.Role)+" "+trig.ID+" rejected the candidate", o.Assignment); err != nil {
+			return err
+		}
+		return tx.AddEvent(id, next.ID, "retry", map[string]any{"of": trig.ID, "fix_limit": w.FixLimit, "limit_extended": extended,
+			"assignment": next.Assignment})
+	})
+	if err != nil {
+		return nil, err
+	}
+	return next, nil
+}
+
 // Assign changes a role's assignment for attempts that have not started.
 // A started attempt keeps what it was launched with; use Retry to rerun it.
 func (c *Controller) Assign(id string, role Role, as Assignment) error {
 	if as.Tool == "" {
 		return errors.New("an assignment needs a tool")
 	}
+	unlock, err := c.exclusive()
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	return c.Store.Update(func(tx *Tx) error {
 		w, err := tx.Workflow(id)
 		if err != nil {
@@ -270,6 +385,11 @@ func (c *Controller) Assign(id string, role Role, as Assignment) error {
 // ReleaseLease frees a lease by hand, for a verifier that ended without a
 // summary once the user has confirmed the resource is free.
 func (c *Controller) ReleaseLease(resource string) error {
+	unlock, err := c.exclusive()
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	return c.Store.Update(func(tx *Tx) error {
 		leases, err := tx.Leases()
 		if err != nil {

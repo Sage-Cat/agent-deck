@@ -82,6 +82,17 @@ func (c *Controller) Create(ctx context.Context, o CreateOptions) (*Workflow, er
 	if err != nil {
 		return nil, err
 	}
+	for _, phase := range []string{"verify", "final_verify"} {
+		n := 0
+		for _, ch := range o.Profile.Checks {
+			if ch.RunsIn(phase) {
+				n++
+			}
+		}
+		if n == 0 {
+			return nil, fmt.Errorf("the workflow profile has no check for %s: give --check or a --profile with checks", phase)
+		}
+	}
 	profileJSON, profileDigest, err := o.Profile.JSON()
 	if err != nil {
 		return nil, err

@@ -34,7 +34,8 @@ var workflowSchemaStatements = []string{
 		result_commit  TEXT NOT NULL DEFAULT '',
 		result_branch  TEXT NOT NULL DEFAULT '',
 		created_at     INTEGER NOT NULL,
-		updated_at     INTEGER NOT NULL
+		updated_at     INTEGER NOT NULL,
+		rev            INTEGER NOT NULL DEFAULT 0
 	)`,
 	`CREATE TABLE IF NOT EXISTS wf_tasks (
 		id             TEXT PRIMARY KEY,
@@ -52,7 +53,8 @@ var workflowSchemaStatements = []string{
 		candidate_attempt_id TEXT NOT NULL DEFAULT '',
 		reason         TEXT NOT NULL DEFAULT '',
 		created_at     INTEGER NOT NULL,
-		updated_at     INTEGER NOT NULL
+		updated_at     INTEGER NOT NULL,
+		rev            INTEGER NOT NULL DEFAULT 0
 	)`,
 	`CREATE INDEX IF NOT EXISTS idx_wf_tasks_workflow ON wf_tasks(workflow_id)`,
 	`CREATE TABLE IF NOT EXISTS wf_attempts (
@@ -87,7 +89,8 @@ var workflowSchemaStatements = []string{
 		started_at       INTEGER NOT NULL DEFAULT 0,
 		finished_at      INTEGER NOT NULL DEFAULT 0,
 		created_at       INTEGER NOT NULL,
-		updated_at       INTEGER NOT NULL
+		updated_at       INTEGER NOT NULL,
+		rev            INTEGER NOT NULL DEFAULT 0
 	)`,
 	`CREATE INDEX IF NOT EXISTS idx_wf_attempts_task ON wf_attempts(task_id, seq)`,
 	`CREATE UNIQUE INDEX IF NOT EXISTS idx_wf_attempts_dispatch_key ON wf_attempts(dispatch_key) WHERE dispatch_key != ''`,
@@ -103,7 +106,7 @@ var workflowSchemaStatements = []string{
 		receipt_sha256 TEXT NOT NULL DEFAULT '',
 		created_at     INTEGER NOT NULL
 	)`,
-	`CREATE INDEX IF NOT EXISTS idx_wf_receipts_attempt ON wf_receipts(attempt_id)`,
+	`CREATE UNIQUE INDEX IF NOT EXISTS idx_wf_receipts_run ON wf_receipts(attempt_id, check_name, run_index)`,
 	`CREATE TABLE IF NOT EXISTS wf_findings (
 		id           INTEGER PRIMARY KEY AUTOINCREMENT,
 		attempt_id   TEXT NOT NULL,

@@ -57,6 +57,9 @@ type Receipt struct {
 	StderrPath    string    `json:"stderr_path"`
 	StderrSHA256  string    `json:"stderr_sha256"`
 	Untracked     []string  `json:"untracked_after,omitempty"`
+	// Survivors is set when processes of the check's group still lived
+	// after it ended and a SIGKILL: its resources cannot be taken as free.
+	Survivors bool `json:"survivors,omitempty"`
 }
 
 // RunRef points at one receipt from a summary.
@@ -77,6 +80,8 @@ type CheckOutcome struct {
 	Passed   int      `json:"passed"`
 	Runs     []RunRef `json:"runs"`
 	Reason   string   `json:"reason,omitempty"`
+
+	survivors bool // a run left processes behind
 }
 
 // VerificationSummary is the runner's machine-readable report.
@@ -92,8 +97,11 @@ type VerificationSummary struct {
 	Verdict       string         `json:"verdict"`
 	Reason        string         `json:"reason,omitempty"`
 	Checks        []CheckOutcome `json:"checks"`
-	StartedAt     time.Time      `json:"started_at"`
-	FinishedAt    time.Time      `json:"finished_at"`
+	// Survivors names checks whose processes outlived them: the leases of
+	// this verification must stay held until the user releases them.
+	Survivors  []string  `json:"survivors,omitempty"`
+	StartedAt  time.Time `json:"started_at"`
+	FinishedAt time.Time `json:"finished_at"`
 }
 
 // CheckRunSpec is everything the runner needs; the controller writes it
@@ -141,10 +149,16 @@ func RunChecks(ctx context.Context, spec CheckRunSpec) (VerificationSummary, err
 		known[n] = true
 	}
 	verdict := VerdictPass
+	ran := 0
 	for _, c := range spec.Profile.Checks {
 		if !c.RunsIn(spec.Phase) {
 			continue
 		}
+		if ctx.Err() != nil {
+			verdict, sum.Reason = VerdictInconclusive, "verification cancelled"
+			break
+		}
+		ran++
 		if reason := integrity(ctx, spec); reason != "" {
 			verdict, sum.Reason = VerdictInconclusive, reason
 			break
@@ -157,6 +171,15 @@ func RunChecks(ctx context.Context, spec CheckRunSpec) (VerificationSummary, err
 			out.Outcome = OutcomeKnownBase
 		}
 		sum.Checks = append(sum.Checks, out)
+		if out.survivors {
+			sum.Survivors = append(sum.Survivors, c.Name)
+			verdict, sum.Reason = VerdictInconclusive, fmt.Sprintf("processes of check %s outlived it; its resources stay leased", c.Name)
+			break
+		}
+		if ctx.Err() != nil {
+			verdict, sum.Reason = VerdictInconclusive, "verification cancelled"
+			break
+		}
 		if out.Outcome == OutcomePreflight {
 			verdict, sum.Reason = VerdictWaitInput, fmt.Sprintf("preflight of %s failed: %s", c.Name, out.Reason)
 			break
@@ -174,6 +197,10 @@ func RunChecks(ctx context.Context, spec CheckRunSpec) (VerificationSummary, err
 				sum.Reason = fmt.Sprintf("check %s did not produce a product verdict", c.Name)
 			}
 		}
+	}
+	if ran == 0 && verdict == VerdictPass {
+		// No evidence is not a pass.
+		verdict, sum.Reason = VerdictInconclusive, "no check runs in phase "+spec.Phase
 	}
 	sum.Verdict = verdict
 	sum.FinishedAt = time.Now().UTC()
@@ -223,6 +250,12 @@ func runSeries(ctx context.Context, spec CheckRunSpec, c Check) (CheckOutcome, e
 		if err != nil {
 			return out, err
 		}
+		if r.Survivors {
+			out.survivors = true
+			out.Outcome = OutcomeInfra
+			out.Runs = append(out.Runs, ref)
+			return out, nil
+		}
 		if r.Outcome != OutcomePass {
 			out.Outcome = OutcomePreflight
 			out.Runs = append(out.Runs, ref)
@@ -232,12 +265,17 @@ func runSeries(ctx context.Context, spec CheckRunSpec, c Check) (CheckOutcome, e
 		out.Runs = append(out.Runs, ref)
 	}
 	fails, infra := 0, 0
-	for i := 1; i <= c.Runs(); i++ {
+	for i := 1; i <= c.Runs() && ctx.Err() == nil; i++ {
 		r, ref, err := runOne(ctx, spec, c, dir, "check", i, c.Argv)
 		if err != nil {
 			return out, err
 		}
 		out.Runs = append(out.Runs, ref)
+		if r.Survivors {
+			out.survivors = true
+			out.Outcome = OutcomeInfra
+			return out, nil
+		}
 		switch r.Outcome {
 		case OutcomePass:
 			out.Passed++
@@ -296,12 +334,12 @@ func runOne(ctx context.Context, spec CheckRunSpec, c Check, dir, kind string, r
 		return r, RunRef{}, fmt.Errorf("creating stderr log: %w", err)
 	}
 	r.StartedAt = time.Now().UTC()
-	r.ExitCode, r.Signal, r.TimedOut, r.StartError = execGroup(ctx, r.Argv, r.Cwd, timeout, stdout, stderr)
+	r.ExitCode, r.Signal, r.TimedOut, r.StartError, r.Survivors = execGroup(ctx, r.Argv, r.Cwd, timeout, stdout, stderr)
 	r.FinishedAt = time.Now().UTC()
 	stdout.Close()
 	stderr.Close()
 	switch {
-	case r.StartError != "":
+	case r.StartError != "", r.Survivors:
 		r.Outcome = OutcomeInfra
 	case r.TimedOut:
 		r.Outcome = OutcomeTimeout
@@ -342,15 +380,20 @@ func runOne(ctx context.Context, spec CheckRunSpec, c Check, dir, kind string, r
 }
 
 // execGroup runs argv in its own process group, so a timeout or a cancel
-// stops everything the check started, not only its first process.
-func execGroup(ctx context.Context, argv []string, cwd string, timeout time.Duration, stdout, stderr *os.File) (code int, signal string, timedOut bool, startErr string) {
+// stops everything the check started, not only its first process. On every
+// exit path whatever is left of the group is killed; survivors reports
+// processes that still lived after that.
+func execGroup(ctx context.Context, argv []string, cwd string, timeout time.Duration, stdout, stderr *os.File) (code int, signal string, timedOut bool, startErr string, survivors bool) {
+	// #nosec G204 -- argv is a check from the workflow profile the user wrote; running it is the point.
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir = cwd
+	cmd.Env = gitEnv()
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := cmd.Start(); err != nil {
-		return -1, "", false, err.Error()
+		return -1, "", false, err.Error(), false
 	}
+	pgid := cmd.Process.Pid
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
 	timer := time.NewTimer(timeout)
@@ -360,13 +403,14 @@ func execGroup(ctx context.Context, argv []string, cwd string, timeout time.Dura
 	case err = <-done:
 	case <-timer.C:
 		timedOut = true
-		err = stopGroup(cmd.Process.Pid, done)
+		err = stopGroup(pgid, done)
 	case <-ctx.Done():
-		err = stopGroup(cmd.Process.Pid, done)
+		err = stopGroup(pgid, done)
 		signal = "cancelled"
 	}
+	survivors = reapGroup(pgid)
 	if err == nil {
-		return 0, signal, timedOut, ""
+		return 0, signal, timedOut, "", survivors
 	}
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
@@ -374,11 +418,30 @@ func execGroup(ctx context.Context, argv []string, cwd string, timeout time.Dura
 			if signal == "" {
 				signal = ws.Signal().String()
 			}
-			return -1, signal, timedOut, ""
+			return -1, signal, timedOut, "", survivors
 		}
-		return exit.ExitCode(), signal, timedOut, ""
+		return exit.ExitCode(), signal, timedOut, "", survivors
 	}
-	return -1, signal, timedOut, err.Error()
+	return -1, signal, timedOut, err.Error(), survivors
+}
+
+// reapWait is how long the rest of a check's group gets to die after the
+// SIGKILL that follows its leader's exit.
+var reapWait = 2 * time.Second
+
+// reapGroup kills what is left of a check's process group once its leader
+// has ended (background jobs, children that ignored SIGTERM) and reports
+// whether anything still lives after reapWait.
+func reapGroup(pgid int) bool {
+	_ = syscall.Kill(-pgid, syscall.SIGKILL)
+	deadline := time.Now().Add(reapWait)
+	for groupAlive(pgid) {
+		if time.Now().After(deadline) {
+			return true
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	return false
 }
 
 // stopGroup sends SIGTERM to the process group, then SIGKILL after
