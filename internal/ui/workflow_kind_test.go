@@ -10,7 +10,7 @@ import (
 )
 
 func wfKindAttempt(id string, seq int, role workflow.Role, state workflow.ExecState, title, model string) *workflow.Attempt {
-	return &workflow.Attempt{ID: id, Seq: seq, Role: role, ExecState: state, SessionTitle: title, Assignment: workflow.Assignment{Tool: "codex", Model: model}}
+	return &workflow.Attempt{ID: id, Seq: seq, Role: role, ExecState: state, SessionTitle: title, Assignment: workflow.Assignment{Tool: "codex", Model: model, Effort: "xhigh"}}
 }
 
 // kindWorkflowView is a review under way: the lead runs, one peer runs, the
@@ -53,23 +53,23 @@ func TestWorkflowKindBlock(t *testing.T) {
 	}{
 		{"blocked step is listed with its reason", blocked, "", []string{
 			"  a step needs you",
-			"   ● lead  running  Review: auth (wfk1)",
-			"   ● peer  running  wfk1-02-review-sol",
-			"   ! peer  blocked: session exited before writing its report  claude-sonnet-5-5",
+			"   ● lead  running  Opus 5.5 (xhigh) · Review: auth (wfk1)",
+			"   ● peer  running  Sol 6.2 (xhigh) · wfk1-02-review-sol",
+			"   ! peer  blocked: session exited before writing its report  Sonnet 5.5 (xhigh)",
 		}},
 		{"running steps only", running, "", []string{
-			"   ● lead  running  Review: auth (wfk1)",
-			"   ● peer  running  wfk1-02-review-sol",
+			"   ● lead  running  Opus 5.5 (xhigh) · Review: auth (wfk1)",
+			"   ● peer  running  Sol 6.2 (xhigh) · wfk1-02-review-sol",
 		}},
 		{"two stuck steps mark the one retry takes", twoStuck, "", []string{
 			"  a step needs you",
-			"   ● lead  running  Review: auth (wfk1)",
-			"   ! peer  waiting input: asks a question  wfk1-02-review-sol",
-			"  ›! peer  blocked: session exited before writing its report  claude-sonnet-5-5",
+			"   ● lead  running  Opus 5.5 (xhigh) · Review: auth (wfk1)",
+			"   ! peer  waiting input: asks a question  Sol 6.2 (xhigh) · wfk1-02-review-sol",
+			"  ›! peer  blocked: session exited before writing its report  Sonnet 5.5 (xhigh)",
 		}},
 		{"the chosen stuck step is the marked one", twoStuck, "wfk1-02", []string{
-			"  ›! peer  waiting input: asks a question  wfk1-02-review-sol",
-			"   ! peer  blocked: session exited before writing its report  claude-sonnet-5-5",
+			"  ›! peer  waiting input: asks a question  Sol 6.2 (xhigh) · wfk1-02-review-sol",
+			"   ! peer  blocked: session exited before writing its report  Sonnet 5.5 (xhigh)",
 		}},
 		{"ready shows the result path", ready, "", []string{
 			"  result: /w/wfk1/result.md",
