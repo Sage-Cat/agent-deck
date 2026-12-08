@@ -37,9 +37,15 @@ func workflowAttemptText(v workflow.View) string {
 // workflowStatusText is the state, as the header's right-hand side says it.
 func workflowStatusText(v workflow.View) string {
 	w := v.Workflow
-	attempt := workflowAttemptText(v)
+	attempt := ""
+	if v.Kind == "" {
+		attempt = workflowAttemptText(v)
+	}
 	with := func(label string) string {
 		if attempt == "" {
+			if v.Kind != "" && w.Phase != "" {
+				return label + " · " + string(w.Phase)
+			}
 			return label
 		}
 		return label + " · " + attempt
@@ -59,6 +65,9 @@ func workflowStatusText(v workflow.View) string {
 		return with("paused")
 	}
 	text := attempt
+	if v.Kind != "" {
+		text = "running"
+	}
 	if w.Phase != "" {
 		if text != "" {
 			text += " · "
@@ -95,9 +104,13 @@ func workflowHeaderLine(v workflow.View, selected bool, width int) string {
 	glyph, color := workflowGlyph(v, selected)
 	status := truncateDisplay(workflowStatusText(v), max(width/2, 12), "…")
 	statusW := lipgloss.Width(status)
-	titleRoom := width - 2 - 3 - statusW - 2 // glyph+space, "wf ", gap
+	prefix := "wf"
+	if v.Kind != "" {
+		prefix = workflowKindTitle(v.Kind)
+	}
+	titleRoom := width - 2 - lipgloss.Width(prefix) - 1 - statusW - 2 // glyph+space, prefix+space, gap
 	title := truncateDisplay(v.Workflow.Title, max(titleRoom, 8), "…")
-	left := "wf " + title
+	left := prefix + " " + title
 	gap := max(width-2-lipgloss.Width(left)-statusW, 2)
 	title = lipgloss.NewStyle().Foreground(ColorText).Render(left)
 	if selected {
@@ -304,16 +317,25 @@ func wrapRows(s string, width int) []string {
 // live steps and the evidence of the newest check run (mockup of a running
 // workflow), or the delivered result (mockup of a ready one).
 func workflowBlockLines(v workflow.View, d workflowDetail, width int) []string {
-	out := workflowBlockRows(v, d, width)
+	return workflowBlockLinesFor(v, d, "", width)
+}
+
+// workflowBlockLinesFor is workflowBlockLines with step, the attempt a
+// built-in workflow's retry would act on, marked.
+func workflowBlockLinesFor(v workflow.View, d workflowDetail, step string, width int) []string {
+	out := workflowBlockRows(v, d, step, width)
 	for i, row := range out {
 		out[i] = truncateDisplay(row, width, "…")
 	}
 	return out
 }
 
-func workflowBlockRows(v workflow.View, d workflowDetail, width int) []string {
+func workflowBlockRows(v workflow.View, d workflowDetail, step string, width int) []string {
 	if v.Workflow == nil {
 		return nil
+	}
+	if v.Kind != "" {
+		return workflowKindRows(v, step, width)
 	}
 	dim := lipgloss.NewStyle().Foreground(ColorTextDim)
 	var out []string

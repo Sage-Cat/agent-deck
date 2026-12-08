@@ -9,15 +9,16 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
-	"github.com/asheshgoplani/agent-deck/internal/session"
 	"github.com/asheshgoplani/agent-deck/internal/workflow"
 )
 
-// WorkflowPanel lists the profile's workflows and shows the selected one in
-// full: its steps, the newest check results, the findings of its reviews, and
-// the result when it is ready. It acts on the selected workflow: pause or
-// resume, cancel (after a confirm), retry, export, open the live session and
-// show the diff.
+// WorkflowPanel shows the catalog of built-in workflows above the profile's
+// workflows. Enter on a catalog row opens that workflow's form. The selected
+// workflow is shown in full: its unfinished steps (or, for the older
+// implementation workflows, its steps, the newest check results and the
+// findings of its reviews) and the result when it is ready. It acts on the
+// selected workflow: pause or resume, cancel (after a confirm), retry, export,
+// open the live session and, for implementation workflows, show the diff.
 //
 // The panel renders from what it holds and never reads the database or git in
 // View or Update. Reads and actions run as tea.Cmds and come back as the
@@ -39,6 +40,15 @@ type WorkflowPanel struct {
 	cursor  int
 	selID   string
 
+	// catalog is the list of built-in workflows; catCursor the highlighted
+	// one. inList says the keys act on the workflow list, not the catalog.
+	catalog   []workflow.Kind
+	catCursor int
+	inList    bool
+	// stepSel is the stuck step of the selected built-in workflow that a
+	// retry acts on; "" means the first.
+	stepSel string
+
 	// driver says who runs the workflows' steps: busy is another process,
 	// ctlErr a controller that stopped here.
 	busy   bool
@@ -56,13 +66,9 @@ type WorkflowPanel struct {
 	diffLines  []string
 	diffScroll int
 
-	// The new-workflow form. repoDefault is the project it starts with;
-	// settings and profilePath are swapped by tests.
+	// The workflow form. repoDefault is the project it starts with.
 	dialog      *workflowDialog
-	dialogCfg   session.WorkflowSettings
 	repoDefault string
-	settings    func() session.WorkflowSettings
-	profilePath func(name string) (string, error)
 }
 
 type workflowPanelMode int
@@ -125,16 +131,7 @@ func NewWorkflowPanel(src workflowSource, ctx func() context.Context) *WorkflowP
 	if ctx == nil {
 		ctx = context.Background
 	}
-	return &WorkflowPanel{src: src, ctx: ctx, details: map[string]workflowDetail{},
-		settings: workflowSettingsFromConfig, profilePath: workflowProfileFile}
-}
-
-// workflowSettingsFromConfig reads the [workflow] section of the user config.
-func workflowSettingsFromConfig() session.WorkflowSettings {
-	if cfg, err := session.LoadUserConfig(); err == nil && cfg != nil {
-		return cfg.Workflow
-	}
-	return session.WorkflowSettings{}
+	return &WorkflowPanel{src: src, ctx: ctx, details: map[string]workflowDetail{}, catalog: workflow.Catalog()}
 }
 
 // SetRepoDefault sets the project a new workflow starts with.
@@ -150,6 +147,7 @@ func (p *WorkflowPanel) Show() {
 	}
 	p.visible = true
 	p.mode = workflowModeList
+	p.inList = false
 	p.status, p.statusErr = "", false
 }
 
@@ -219,6 +217,9 @@ func (p *WorkflowPanel) SetViews(views []workflow.View, err error) tea.Cmd {
 	p.loaded = true
 	p.views = views
 	p.cursor = 0
+	if len(views) == 0 {
+		p.inList = false
+	}
 	for i, v := range views {
 		if v.Workflow.ID == p.selID {
 			p.cursor = i
@@ -245,6 +246,9 @@ func (p *WorkflowPanel) syncSelection() tea.Cmd {
 		p.selID = ""
 		return nil
 	}
+	if p.selID != v.Workflow.ID {
+		p.stepSel = ""
+	}
 	p.selID = v.Workflow.ID
 	if _, ok := p.details[p.selID]; ok || p.src == nil {
 		return nil
@@ -267,12 +271,53 @@ func (p *WorkflowPanel) SetDetail(d workflowDetail) {
 	}
 }
 
+// move moves the highlight by delta rows in the focused part. Past the last
+// catalog row it enters the list, and above the first list row it returns to
+// the catalog.
 func (p *WorkflowPanel) move(delta int) tea.Cmd {
+	if !p.inList {
+		next := p.catCursor + delta
+		if next >= len(p.catalog) && len(p.views) > 0 && delta > 0 {
+			p.inList = true
+			return p.syncSelection()
+		}
+		p.catCursor = max(0, min(len(p.catalog)-1, next))
+		return nil
+	}
 	if len(p.views) == 0 {
+		return nil
+	}
+	if p.cursor+delta < 0 && delta == -1 {
+		p.inList = false
 		return nil
 	}
 	p.cursor = max(0, min(len(p.views)-1, p.cursor+delta))
 	return p.syncSelection()
+}
+
+// toggleFocus switches between the catalog and the workflow list.
+func (p *WorkflowPanel) toggleFocus() tea.Cmd {
+	if p.inList || len(p.views) == 0 {
+		p.inList = false
+		return nil
+	}
+	p.inList = true
+	return p.syncSelection()
+}
+
+// moveStep picks the next stuck step of the selected built-in workflow.
+func (p *WorkflowPanel) moveStep(v workflow.View, delta int) {
+	stuck := workflowStuckSteps(v)
+	if len(stuck) < 2 {
+		return
+	}
+	cur := workflowSelectedStep(v, p.stepSel)
+	for i, a := range stuck {
+		if a == cur {
+			p.stepSel = stuck[(i+delta+len(stuck))%len(stuck)].ID
+			return
+		}
+	}
 }
 
 func (p *WorkflowPanel) setStatus(text string, isErr bool) {
@@ -311,12 +356,27 @@ func (p *WorkflowPanel) updateList(key tea.KeyMsg) tea.Cmd {
 		return p.move(1)
 	case "k", "up", "ctrl+p":
 		return p.move(-1)
+	case "tab", "shift+tab":
+		return p.toggleFocus()
 	case "g", "home":
-		return p.move(-len(p.views))
+		if !p.inList {
+			p.catCursor = 0
+			return nil
+		}
+		p.cursor = 0
+		return p.syncSelection()
 	case "G", "end":
+		if !p.inList {
+			p.catCursor = max(len(p.catalog)-1, 0)
+			return nil
+		}
 		return p.move(len(p.views))
-	case "n":
-		return p.openDialog()
+	}
+	if !p.inList {
+		if k == "enter" && p.catCursor < len(p.catalog) {
+			return p.openDialog(p.catalog[p.catCursor])
+		}
+		return nil
 	}
 	v := p.selected()
 	if v == nil {
@@ -337,10 +397,14 @@ func (p *WorkflowPanel) updateList(key tea.KeyMsg) tea.Cmd {
 		return p.retryCmd(*v)
 	case "e":
 		return p.exportCmd(*v)
-	case "o":
+	case "o", "enter":
 		return p.jumpCmd(*v)
 	case "d":
 		return p.diffCmd(*v)
+	case "left", "h":
+		p.moveStep(*v, -1)
+	case "right", "l":
+		p.moveStep(*v, 1)
 	}
 	return nil
 }
@@ -392,15 +456,27 @@ func (p *WorkflowPanel) pauseResumeCmd(v workflow.View) tea.Cmd {
 }
 
 func (p *WorkflowPanel) retryCmd(v workflow.View) tea.Cmd {
+	attempt := ""
+	if v.Kind != "" {
+		step := workflowSelectedStep(v, p.stepSel)
+		if step == nil {
+			p.setStatus("no step waits for you; nothing to retry", true)
+			return nil
+		}
+		attempt = step.ID
+	}
 	if !p.begin("retrying…") {
 		return nil
 	}
 	src, ctx, id := p.src, p.ctx(), v.Workflow.ID
 	return func() tea.Msg {
-		a, err := src.Retry(ctx, id)
+		a, err := src.Retry(ctx, id, attempt)
 		text := ""
 		if a != nil {
 			text = fmt.Sprintf("retry started: %s (%s)", a.ID, a.Role)
+			if a.SessionTitle != "" {
+				text = fmt.Sprintf("retry started: %s", a.SessionTitle)
+			}
 		}
 		return workflowActionMsg{verb: "retry", text: text, err: err}
 	}
@@ -418,6 +494,14 @@ func (p *WorkflowPanel) exportCmd(v workflow.View) tea.Cmd {
 }
 
 func (p *WorkflowPanel) jumpCmd(v workflow.View) tea.Cmd {
+	if v.Kind != "" {
+		if v.LeadSessionID == "" {
+			p.setStatus("the lead session has not started yet", true)
+			return nil
+		}
+		msg := workflowJumpMsg{sessionID: v.LeadSessionID, title: workflowLeadTitle(v)}
+		return func() tea.Msg { return msg }
+	}
 	hasSession := func(a *workflow.Attempt) bool { return a.SessionID != "" || a.SessionTitle != "" }
 	a := v.Live
 	if a == nil || !hasSession(a) {
@@ -440,6 +524,10 @@ func (p *WorkflowPanel) jumpCmd(v workflow.View) tea.Cmd {
 }
 
 func (p *WorkflowPanel) diffCmd(v workflow.View) tea.Cmd {
+	if v.Kind != "" {
+		p.setStatus("a review has no diff of its own; its result lists the findings", true)
+		return nil
+	}
 	if !p.begin("reading diff…") {
 		return nil
 	}
@@ -451,15 +539,14 @@ func (p *WorkflowPanel) diffCmd(v workflow.View) tea.Cmd {
 	}
 }
 
-// openDialog shows the new-workflow form. It reads the config (cached) for
-// the presets and starts the read of the project's current branch.
-func (p *WorkflowPanel) openDialog() tea.Cmd {
+// openDialog shows the form of kind and starts the read of the project's
+// current branch.
+func (p *WorkflowPanel) openDialog(kind workflow.Kind) tea.Cmd {
 	if p.src == nil {
 		p.setStatus(errWorkflowNoState.Error(), true)
 		return nil
 	}
-	p.dialogCfg = p.settings()
-	d := newWorkflowDialog(p.dialogCfg, p.repoDefault)
+	d := newWorkflowDialog(kind, p.repoDefault)
 	d.setSize(p.width, p.height)
 	p.dialog, p.mode = d, workflowModeCreate
 	return d.branchCmd()
@@ -473,27 +560,22 @@ func (p *WorkflowPanel) updateDialog(key tea.KeyMsg) tea.Cmd {
 		p.dialog, p.mode = nil, workflowModeList
 		return nil
 	case submit:
-		req, err := d.request(p.dialogCfg)
+		o, err := d.options()
 		if err != nil {
 			d.err = err.Error()
 			return nil
 		}
 		d.err, d.creating = "", true
-		return p.createCmd(req)
+		return p.createCmd(o)
 	}
 	return cmd
 }
 
-// createCmd loads the profile and creates the workflow off the Update
-// goroutine.
-func (p *WorkflowPanel) createCmd(req workflowCreateRequest) tea.Cmd {
-	src, ctx, path := p.src, p.ctx(), p.profilePath
+// createCmd creates the workflow off the Update goroutine.
+func (p *WorkflowPanel) createCmd(o workflow.CreateOptions) tea.Cmd {
+	src, ctx := p.src, p.ctx()
 	return func() tea.Msg {
-		prof, err := loadWorkflowProfile(req.ProfileName, req.Checks, path)
-		if err != nil {
-			return workflowCreatedMsg{err: err}
-		}
-		w, err := src.Create(ctx, req.options(prof))
+		w, err := src.Create(ctx, o)
 		if err != nil {
 			return workflowCreatedMsg{err: err}
 		}
@@ -592,7 +674,7 @@ func (p *WorkflowPanel) Handle(msg tea.Msg) (bool, tea.Cmd) {
 			p.dialog.err = m.err.Error()
 		default:
 			p.dialog, p.mode = nil, workflowModeList
-			p.selID = m.id
+			p.selID, p.inList = m.id, true
 			p.setStatus(fmt.Sprintf("created %s (%s); its first step starts within a few seconds", m.title, m.id), false)
 		}
 	default:
@@ -702,27 +784,35 @@ func (p *WorkflowPanel) statusRows(width int) []string {
 // hints is the key line. On a narrow panel the least used keys drop out
 // before the line is cut, so the ones that end or leave it stay.
 func (p *WorkflowPanel) hints(v *workflow.View, width int) string {
-	pause := "p pause"
-	if v != nil && v.Workflow.Paused {
-		pause = "p resume"
-	}
-	// In dropping order: first to go first.
 	type hint struct {
 		text string
-		item bool // needs a selected workflow
+		show bool
 	}
-	all := []hint{{"e export", true}, {"r retry", true}, {"d diff", true}, {"o open", true}, {"j/k move", false},
-		{pause, true}, {"x cancel", true}, {"n new", false}, {"esc close", false}}
+	var all []hint // in dropping order: first to go first
+	var order []int
+	switch {
+	case !p.inList:
+		all = []hint{{"g/G first/last", true}, {"tab workflows", len(p.views) > 0}, {"↑/↓ choose", true}, {"enter start", true}, {"esc close", true}}
+		order = []int{2, 3, 1, 0, 4}
+	default:
+		pause := "p pause"
+		if v != nil && v.Workflow.Paused {
+			pause = "p resume"
+		}
+		kind := v != nil && v.Kind != ""
+		steps := v != nil && len(workflowStuckSteps(*v)) > 1
+		have := v != nil
+		all = []hint{{"e export", have}, {"r retry", have}, {"d diff", have && !kind}, {"o open", have}, {"↑/↓ move", true},
+			{pause, have}, {"x cancel", have}, {"tab catalog", true}, {"←/→ step", have && kind && steps}, {"esc close", true}}
+		// Display order: movement and the per-workflow keys first, esc last.
+		order = []int{4, 8, 3, 2, 5, 6, 1, 0, 7, 9}
+	}
+	last := len(all) - 1
 	drop := 0
 	for {
 		var parts []string
-		// Display order: movement and the per-workflow keys first, esc last.
-		order := []int{4, 3, 2, 5, 6, 1, 0, 7, 8}
 		for _, i := range order {
-			if i < drop && i != 8 {
-				continue
-			}
-			if all[i].item && v == nil {
+			if (i < drop && i != last) || !all[i].show {
 				continue
 			}
 			parts = append(parts, all[i].text)
@@ -735,10 +825,33 @@ func (p *WorkflowPanel) hints(v *workflow.View, width int) string {
 	}
 }
 
+// catalogRows draws the catalog in the richest form that leaves the list
+// minListRows rows of the rows available: names, prices, agents and the
+// highlighted summary, then without the summary, then names only.
+func (p *WorkflowPanel) catalogRows(width, rows int) []string {
+	const minListRows = 3
+	note := lipgloss.NewStyle().Foreground(ColorTextDim)
+	full := workflowCatalogRows(p.catalog, p.catCursor, !p.inList, width, true)
+	for _, r := range wrapRows("Prices are rough estimates at list API prices; subscription use is not billed this way.", width-2) {
+		full = append(full, "  "+note.Render(r))
+	}
+	if len(full)+1+minListRows <= rows {
+		return full
+	}
+	if mid := workflowCatalogRows(p.catalog, p.catCursor, !p.inList, width, false); len(mid)+1+minListRows <= rows {
+		return mid
+	}
+	return workflowCatalogNames(p.catalog, p.catCursor, !p.inList, width)
+}
+
 func (p *WorkflowPanel) renderList(width int) []string {
 	status := p.statusRows(width)
 	rows := p.listRows(len(status))
 	out := []string{p.titleLine(width), strings.Repeat("─", width)}
+	cat := p.catalogRows(width, rows)
+	out = append(out, cat...)
+	out = append(out, strings.Repeat("─", width))
+	rows = max(rows-len(cat)-1, 1)
 	var body []string
 	selHeader := 0
 	switch {
@@ -747,16 +860,16 @@ func (p *WorkflowPanel) renderList(width int) []string {
 	case !p.loaded:
 		body = []string{lipgloss.NewStyle().Foreground(ColorTextDim).Render("loading…")}
 	case len(p.views) == 0:
-		body = []string{lipgloss.NewStyle().Foreground(ColorTextDim).Render("No workflows yet. Press n to start one.")}
+		body = []string{lipgloss.NewStyle().Foreground(ColorTextDim).Render("No workflows yet. Pick one above and press Enter.")}
 	default:
 		for i, v := range p.views {
-			selected := i == p.cursor
+			selected := i == p.cursor && p.inList
 			if selected {
 				selHeader = len(body)
 			}
 			body = append(body, workflowHeaderLine(v, selected, width))
 			if selected {
-				body = append(body, workflowBlockLines(v, p.details[v.Workflow.ID], width)...)
+				body = append(body, workflowBlockLinesFor(v, p.details[v.Workflow.ID], p.stepSel, width)...)
 			}
 		}
 	}

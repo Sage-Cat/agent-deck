@@ -23,7 +23,9 @@ type workflowSource interface {
 	Pause(id string) error
 	Resume(id string) error
 	Cancel(ctx context.Context, id string) (workflow.CancelResult, error)
-	Retry(ctx context.Context, id string) (*workflow.Attempt, error)
+	// Retry reruns the step attempt of a built-in workflow; "" takes the
+	// default step.
+	Retry(ctx context.Context, id, attempt string) (*workflow.Attempt, error)
 	// Export writes report.json and report.md into the workflow's directory.
 	Export(id string) (jsonPath, mdPath string, err error)
 	// Diff is the patch from the workflow's base to its candidate commit.
@@ -75,8 +77,8 @@ func (s controllerSource) Cancel(ctx context.Context, id string) (workflow.Cance
 	return s.c.Cancel(ctx, id)
 }
 
-func (s controllerSource) Retry(ctx context.Context, id string) (*workflow.Attempt, error) {
-	return s.c.Retry(ctx, id, workflow.RetryOptions{})
+func (s controllerSource) Retry(ctx context.Context, id, attempt string) (*workflow.Attempt, error) {
+	return s.c.Retry(ctx, id, workflow.RetryOptions{Attempt: attempt})
 }
 
 func (s controllerSource) Export(id string) (string, string, error) {
@@ -101,6 +103,9 @@ func (s controllerSource) Diff(ctx context.Context, v workflow.View) (string, er
 // indexed so far.
 func (s controllerSource) Detail(v workflow.View) workflowDetail {
 	d := workflowDetail{ID: v.Workflow.ID}
+	if v.Kind != "" { // built-in workflows have no checks to show
+		return d
+	}
 	tx := s.c.Store.View()
 	if a := newestAttempt(v.Attempts, workflow.RoleVerify); a != nil {
 		d.VerifyAttempt = a.ID
