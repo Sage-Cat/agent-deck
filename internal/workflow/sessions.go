@@ -18,6 +18,11 @@ type LaunchSpec struct {
 	Effort      string
 	Command     string // a program session (the verifier): full command line
 	MessageFile string // the initial prompt of an agent session
+	// Parent makes the session a sub-session of this session id, in the
+	// parent's group, whose turns are not reported to the parent: the
+	// parent is a workflow's lead and must not see a reviewer's work
+	// before the workflow hands it over.
+	Parent string
 }
 
 // LaunchResult is what a launch observed.
@@ -49,6 +54,9 @@ type Sessions interface {
 	// Stop stops one session by id. Stopping a stopped or missing session
 	// is not an error.
 	Stop(ctx context.Context, id string) error
+	// Send delivers the message in a file to a running session as its next
+	// prompt. An error leaves it unknown whether the message arrived.
+	Send(ctx context.Context, id, messageFile string) error
 }
 
 // Session states the controller reacts to.

@@ -145,6 +145,9 @@ func (c *Controller) step(ctx context.Context, id string) (bool, error) {
 	if w.State == StateCancelled || w.State == StateFailed {
 		return false, nil
 	}
+	if IsCatalogKind(t.Kind) {
+		return c.stepReview(ctx, w, t, atts)
+	}
 	a := live(atts)
 	if a == nil {
 		return false, nil
@@ -207,7 +210,9 @@ func (c *Controller) observe(ctx context.Context, w *Workflow, t *Task, atts []*
 // second one.
 func (c *Controller) dispatch(ctx context.Context, w *Workflow, a *Attempt, spec LaunchSpec) (bool, error) {
 	spec.Title = a.SessionTitle
-	spec.Group = c.group(w)
+	if spec.Group == "" && spec.Parent == "" {
+		spec.Group = c.group(w)
+	}
 	id, found, err := c.Sessions.Find(ctx, a.SessionTitle)
 	if err != nil {
 		return false, fmt.Errorf("looking for session %s: %w", a.SessionTitle, err)

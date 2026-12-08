@@ -14,12 +14,18 @@ import (
 
 // CreateOptions describe a new workflow.
 type CreateOptions struct {
-	Title       string
-	Repo        string // any directory inside the repository
-	TargetRef   string // branch the result is meant for; default: the checkout's current branch
-	Goal        string
-	DoneWhen    string
-	Kind        string // feature, bugfix, refactor, docs
+	Title     string
+	Repo      string // any directory inside the repository
+	TargetRef string // branch the result is meant for; default: the checkout's current branch
+	Goal      string
+	DoneWhen  string
+	// Kind is a built-in catalog kind (review, review-deep) or, for an
+	// implementation workflow, feature, bugfix, refactor or docs.
+	Kind string
+	// Against is the ref a review workflow reviews TargetRef against; the
+	// change is everything since their merge base. Default: origin/HEAD,
+	// else main or master.
+	Against     string
 	Profile     Profile
 	ProfileName string
 	Roles       Roles
@@ -34,6 +40,8 @@ type TaskSpec struct {
 	Goal     string `json:"goal"`
 	DoneWhen string `json:"done_when"`
 	Kind     string `json:"kind"`
+	Head     string `json:"head,omitempty"`    // a review: the commit reviewed
+	Against  string `json:"against,omitempty"` // a review: the ref it is reviewed against
 }
 
 func newID(prefix string) (string, error) {
@@ -55,6 +63,12 @@ func SessionTitle(a *Attempt) string { return fmt.Sprintf("%s-%s", a.ID, a.Role)
 // Create validates the options and stores a new workflow with its task and
 // first attempt, queued. It touches nothing in the user's checkout.
 func (c *Controller) Create(ctx context.Context, o CreateOptions) (*Workflow, error) {
+	if k, ok := LookupKind(o.Kind); ok {
+		return c.createReview(ctx, o, k)
+	}
+	if o.Against != "" {
+		return nil, fmt.Errorf("a base to review against is for review workflows, not %s", orDefaultKind(o.Kind))
+	}
 	if strings.TrimSpace(o.Goal) == "" {
 		return nil, fmt.Errorf("a workflow needs a goal")
 	}
@@ -168,6 +182,13 @@ func (c *Controller) newAttempt(w *Workflow, t *Task, seq int, role Role, phase 
 	a.DispatchKey = a.ID + "/" + string(role)
 	a.SessionTitle = SessionTitle(a)
 	return a
+}
+
+func orDefaultKind(k string) string {
+	if k == "" {
+		return "feature"
+	}
+	return k
 }
 
 func firstLine(s string, max int) string {

@@ -21,11 +21,16 @@ import (
 func printWorkflowHelp() {
 	fmt.Println(`Usage: agent-deck workflow <command> [options]
 
-Run one task through an implementer, a program-run verification and an
-independent review to a local integration commit with evidence.
+Run one task through a built-in workflow: a fixed set of agents under one
+lead agent, whose session is the parent of the others (see "kinds"), or
+through an implementer, a program-run verification and an independent review
+to a local integration commit with evidence.
 
 Commands:
-  create       Create a workflow (it starts when the controller runs)
+  kinds        List the built-in workflows with their agents and rough price
+  create       Create a workflow (it starts when the controller runs);
+               --kind review|review-deep --target <ref> --against <ref>
+               reviews the change since their merge base
   run          Run the controller: advance every workflow until interrupted (--once: one pass)
   list         List workflows
   status <id>  Show one workflow: phase, attempts, evidence, reason
@@ -33,7 +38,8 @@ Commands:
   resume <id>  Allow new steps again
   cancel <id>  Stop this workflow's sessions; keep worktrees, commits and evidence
   retry <id>   Start a new attempt of the blocked or waiting step
-               (--code/--review/--think <assignment> to run it with another assignment)
+               (--code/--review/--think <assignment> to run it with another assignment;
+               --step <attempt id> to pick one when several wait)
   assign <id> --role code|review|think <assignment>
                Change a role's assignment for steps that have not started
   report <id>  Export report.json and report.md (--out <dir>)
@@ -76,6 +82,8 @@ func handleWorkflow(profile string, args []string) {
 		err = workflowReleaseLease(profile, args[1:])
 	case "presets":
 		err = workflowPresets(args[1:])
+	case "kinds":
+		err = workflowKinds(args[1:])
 	case "exec-check":
 		err = workflowExecCheck(args[1:])
 	default:
@@ -117,7 +125,8 @@ func workflowCreate(profile string, args []string) error {
 	goal := fs.String("goal", "", "What to achieve")
 	goalFile := fs.String("goal-file", "", "Read the goal from a file")
 	doneWhen := fs.String("done-when", "", "Acceptance criteria in words")
-	kind := fs.String("kind", "feature", "feature, bugfix, refactor or docs")
+	kind := fs.String("kind", "feature", "A built-in workflow (review, review-deep; see `workflow kinds`), or feature, bugfix, refactor or docs for an implementation workflow")
+	against := fs.String("against", "", "Built-in review: the ref --target is reviewed against (default: origin/HEAD, else main or master)")
 	title := fs.String("title", "", "Short title (default: first line of the goal)")
 	profName := fs.String("profile", "", "Workflow profile name (<config>/workflow-profiles/<name>.toml)")
 	profFile := fs.String("profile-file", "", "Workflow profile file")
@@ -163,6 +172,9 @@ func workflowCreate(profile string, args []string) error {
 		}
 		prof.Checks = append(prof.Checks, workflow.Check{Name: name, Argv: []string{"sh", "-c", cmd}})
 	}
+	if k, ok := workflow.LookupKind(*kind); ok {
+		return workflowCreateKind(profile, k, *repo, *title, *target, *against, *goal, *doneWhen, *jsonOut)
+	}
 	cfg, err := session.LoadUserConfig()
 	if err != nil {
 		return fmt.Errorf("loading config: %w", err)
@@ -185,7 +197,7 @@ func workflowCreate(profile string, args []string) error {
 		return err
 	}
 	w, err := c.Create(context.Background(), workflow.CreateOptions{Title: *title, Repo: repoAbs, TargetRef: *target, Goal: *goal,
-		DoneWhen: *doneWhen, Kind: *kind, Profile: prof, ProfileName: prof.Name, Roles: roles, Preset: presetUsed, FixLimit: &limit})
+		DoneWhen: *doneWhen, Kind: *kind, Against: *against, Profile: prof, ProfileName: prof.Name, Roles: roles, Preset: presetUsed, FixLimit: &limit})
 	if err != nil {
 		return err
 	}
@@ -198,6 +210,54 @@ func workflowCreate(profile string, args []string) error {
 		fmt.Printf("  think:  %s\n", w.Roles.Think)
 	}
 	fmt.Printf("  code:   %s\n  review: %s\nRun `agent-deck workflow run` to start it.\n", w.Roles.Code, w.Roles.Review)
+	return nil
+}
+
+// workflowCreateKind creates a built-in workflow: its agents are fixed, so
+// it takes only the task and what to work on.
+func workflowCreateKind(profile string, k workflow.Kind, repo, title, target, against, goal, doneWhen string, jsonOut bool) error {
+	c, done, err := openWorkflowController(profile)
+	if err != nil {
+		return err
+	}
+	defer done()
+	repoAbs, err := filepath.Abs(repo)
+	if err != nil {
+		return err
+	}
+	w, err := c.Create(context.Background(), workflow.CreateOptions{Title: title, Repo: repoAbs, TargetRef: target,
+		Against: against, Goal: goal, DoneWhen: doneWhen, Kind: k.ID})
+	if err != nil {
+		return err
+	}
+	if jsonOut {
+		return printWorkflowJSON(map[string]any{"success": true, "id": w.ID, "kind": k.ID, "title": w.Title, "repo": w.RepoPath,
+			"target": w.TargetRef, "base_commit": w.BaseCommit, "state": w.State, "agents": k.Agents(), "result": c.ResultPath(w)})
+	}
+	fmt.Printf("Created %s workflow %s (%s): %s against %.12s\n", k.Title, w.ID, w.Title, w.TargetRef, w.BaseCommit)
+	fmt.Printf("  agents: %s\n  result: %s\nRun `agent-deck workflow run` to start it.\n", k.Agents(), c.ResultPath(w))
+	return nil
+}
+
+func workflowKinds(args []string) error {
+	fs := flag.NewFlagSet("workflow kinds", flag.ContinueOnError)
+	jsonOut := fs.Bool("json", false, "Output as JSON")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	kinds := workflow.Catalog()
+	if *jsonOut {
+		out := []map[string]any{}
+		for _, k := range kinds {
+			out = append(out, map[string]any{"id": k.ID, "title": k.Title, "summary": k.Summary, "price": k.Price,
+				"agents": k.Agents(), "lead": k.Lead.Assignment})
+		}
+		return printWorkflowJSON(out)
+	}
+	for _, k := range kinds {
+		fmt.Printf("%-12s %s  %s\n  %s\n  agents: %s\n\n", k.ID, k.Title, k.Price, k.Summary, k.Agents())
+	}
+	fmt.Println("Prices are rough estimates at list API prices; subscription use is not billed this way.")
 	return nil
 }
 
@@ -314,6 +374,9 @@ func workflowStatus(profile string, args []string) error {
 			})
 		}
 		out["attempts"] = list
+		if len(tasks) > 0 && workflow.IsCatalogKind(tasks[0].Kind) {
+			out["kind"], out["result"] = tasks[0].Kind, c.ResultPath(w)
+		}
 		if len(tasks) > 0 {
 			out["task"] = map[string]any{"id": tasks[0].ID, "phase": tasks[0].Phase, "exec_state": tasks[0].ExecState,
 				"acceptance": tasks[0].Acceptance, "fix_iterations": tasks[0].FixIterations}
@@ -332,6 +395,9 @@ func workflowStatus(profile string, args []string) error {
 	}
 	if w.ResultCommit != "" {
 		fmt.Printf("  result   %s on %s (%s)\n", shortCommit(w.ResultCommit), w.ResultBranch, w.Verification)
+	}
+	if len(tasks) > 0 && workflow.IsCatalogKind(tasks[0].Kind) {
+		fmt.Printf("  kind     %s\n  result   %s\n", tasks[0].Kind, c.ResultPath(w))
 	}
 	tw := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
 	fmt.Fprintln(tw, "\n  #\tROLE\tPHASE\tSTATE\tVERDICT\tWHO\tCOMMIT\tSESSION")
@@ -464,13 +530,14 @@ func workflowRetry(profile string, args []string) error {
 		"review": fs.String("review", "", "Run the retried review step with this assignment"),
 		"think":  fs.String("think", "", "Run the retried planning step with this assignment"),
 	}
+	step := fs.String("step", "", "The attempt id of the step to retry, when several are blocked or waiting")
 	if err := fs.Parse(reorderPositionalLast(args)); err != nil {
 		return err
 	}
 	if fs.NArg() != 1 {
 		return fmt.Errorf("usage: agent-deck workflow retry <id> [--code|--review|--think <assignment>]")
 	}
-	var opts workflow.RetryOptions
+	opts := workflow.RetryOptions{Attempt: *step}
 	for _, v := range specs {
 		if *v == "" {
 			continue

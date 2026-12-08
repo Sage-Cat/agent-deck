@@ -65,7 +65,8 @@ func (idleSessions) Find(context.Context, string) (string, bool, error) { return
 func (idleSessions) Info(context.Context, string) (workflow.SessionInfo, error) {
 	return workflow.SessionInfo{}, nil
 }
-func (idleSessions) Stop(context.Context, string) error { return nil }
+func (idleSessions) Stop(context.Context, string) error         { return nil }
+func (idleSessions) Send(context.Context, string, string) error { return nil }
 
 func wfGit(t *testing.T, dir string, args ...string) {
 	t.Helper()

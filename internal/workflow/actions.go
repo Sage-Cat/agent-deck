@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -107,6 +108,19 @@ func (c *Controller) Cancel(ctx context.Context, id string) (CancelResult, error
 			safe[a.ID] = true
 		}
 	}
+	if IsCatalogKind(t.Kind) {
+		// Sessions of finished steps stay open, the lead's between its
+		// steps too: a cancelled workflow leaves none of them running.
+		for _, a := range atts {
+			if a.SessionID == "" || slices.Contains(res.Stopped, a.SessionID) {
+				continue
+			}
+			if err := c.Sessions.Stop(ctx, a.SessionID); err != nil {
+				return res, fmt.Errorf("stopping %s: %w", a.SessionTitle, err)
+			}
+			res.Stopped = append(res.Stopped, a.SessionID)
+		}
+	}
 	err = c.Store.Update(func(tx *Tx) error {
 		leases, err := tx.Leases()
 		if err != nil {
@@ -176,6 +190,10 @@ type RetryOptions struct {
 	// Assignment replaces the role's assignment for the new attempt and
 	// for later attempts of the role (an explicit, recorded change).
 	Assignment *Assignment
+	// Attempt picks the step to retry in a built-in workflow, where several
+	// can wait at once. Default: the first blocked step, else the first
+	// one waiting for input.
+	Attempt string
 }
 
 // Retry starts a new attempt for the step that is blocked or waiting for
@@ -194,6 +212,9 @@ func (c *Controller) Retry(ctx context.Context, id string, o RetryOptions) (*Att
 	}
 	if w.State == StateCancelled || w.State == StateReady {
 		return nil, fmt.Errorf("workflow %s is %s", id, w.State)
+	}
+	if IsCatalogKind(t.Kind) {
+		return c.retryKind(ctx, w, t, atts, o)
 	}
 	old := live(atts)
 	if old == nil && w.State == StateBlocked {

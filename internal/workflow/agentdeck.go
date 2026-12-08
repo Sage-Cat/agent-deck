@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"time"
 
 	"github.com/asheshgoplani/agent-deck/internal/childenv"
 )
@@ -20,6 +21,8 @@ import (
 type AgentDeckSessions struct {
 	Exe     string
 	Profile string
+	// Env replaces ChildEnv() for the runs; nil in production.
+	Env []string
 }
 
 // ChildEnv is the controller's environment without what would let
@@ -40,7 +43,10 @@ func ChildEnv() []string {
 func (s *AgentDeckSessions) run(ctx context.Context, args ...string) ([]byte, []byte, error) {
 	// #nosec G204 -- Exe is this agent-deck binary and args are its own subcommands.
 	cmd := exec.CommandContext(ctx, s.Exe, append([]string{"-p", s.Profile}, args...)...)
-	cmd.Env = ChildEnv()
+	cmd.Env = s.Env
+	if cmd.Env == nil {
+		cmd.Env = ChildEnv()
+	}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()
@@ -48,7 +54,12 @@ func (s *AgentDeckSessions) run(ctx context.Context, args ...string) ([]byte, []
 }
 
 func (s *AgentDeckSessions) Launch(ctx context.Context, spec LaunchSpec) (LaunchResult, error) {
-	args := []string{"launch", spec.Path, "-t", spec.Title, "-g", spec.Group, "--no-parent", "--json"}
+	args := []string{"launch", spec.Path, "-t", spec.Title, "--json"}
+	if spec.Parent != "" {
+		args = append(args, "--parent", spec.Parent, "--inherit-group", "--no-transition-notify", "--no-tag")
+	} else {
+		args = append(args, "-g", spec.Group, "--no-parent")
+	}
 	if spec.Command != "" {
 		args = append(args, "-c", spec.Command)
 	} else {
@@ -173,6 +184,19 @@ func (s *AgentDeckSessions) Stop(ctx context.Context, id string) error {
 	}
 	if _, stderr, err := s.run(ctx, "session", "stop", id); err != nil {
 		return fmt.Errorf("session stop %s: %w: %s", id, err, strings.TrimSpace(string(stderr)))
+	}
+	return nil
+}
+
+// sendTimeout bounds how long a send waits for the target to be ready, so a
+// busy lead cannot hold the controller lock for long.
+const sendTimeout = 60 * time.Second
+
+func (s *AgentDeckSessions) Send(ctx context.Context, id, messageFile string) error {
+	_, stderr, err := s.run(ctx, "session", "send", id, "--message-file", messageFile, "--no-tag", "-q",
+		"--timeout", sendTimeout.String())
+	if err != nil {
+		return fmt.Errorf("session send %s: %w: %s", id, err, strings.TrimSpace(string(stderr)))
 	}
 	return nil
 }
