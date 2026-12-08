@@ -219,8 +219,7 @@ func (d *workflowDialog) options() (workflow.CreateOptions, error) {
 			return o, fmt.Errorf("a code workflow needs a check: the shell command that must pass")
 		}
 		// Built the way `agent-deck workflow create --check` builds it.
-		o.Profile = workflow.Profile{Name: "tui", Checks: []workflow.Check{{Name: "check", Argv: []string{"sh", "-c", cmd}}}}
-		o.ProfileName = "tui"
+		o.Profile = workflow.Profile{Checks: []workflow.Check{{Name: "check", Argv: []string{"sh", "-c", cmd}}}}
 	} else {
 		o.Against = strings.TrimSpace(d.against.Value())
 	}

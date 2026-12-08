@@ -109,10 +109,12 @@ func workflowKindRows(v workflow.View, sel string, width int) []string {
 		if chosen != nil && a.ID == chosen.ID && len(workflowStuckSteps(v)) > 1 {
 			mark = "›"
 		}
-		text := workflowStepLabel(a) + "  " + strings.ReplaceAll(string(a.ExecState), "_", " ")
+		// State and reason first: a long session title must not push them out.
+		text := strings.ReplaceAll(string(a.ExecState), "_", " ")
 		if a.Reason != "" {
 			text += ": " + a.Reason
 		}
+		text += "  " + workflowStepLabel(a)
 		style := lipgloss.NewStyle()
 		if workflowStuck(a) {
 			style = yellow

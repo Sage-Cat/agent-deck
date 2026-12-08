@@ -9,6 +9,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
+	"github.com/asheshgoplani/agent-deck/internal/session"
 	"github.com/asheshgoplani/agent-deck/internal/workflow"
 )
 
@@ -69,6 +70,9 @@ type WorkflowPanel struct {
 	// The workflow form. repoDefault is the project it starts with.
 	dialog      *workflowDialog
 	repoDefault string
+	// fixLimit reads the [workflow] fix_limit a code workflow starts with;
+	// tests swap it.
+	fixLimit func() int
 }
 
 type workflowPanelMode int
@@ -131,7 +135,7 @@ func NewWorkflowPanel(src workflowSource, ctx func() context.Context) *WorkflowP
 	if ctx == nil {
 		ctx = context.Background
 	}
-	return &WorkflowPanel{src: src, ctx: ctx, details: map[string]workflowDetail{}, catalog: workflow.Catalog()}
+	return &WorkflowPanel{src: src, ctx: ctx, details: map[string]workflowDetail{}, catalog: workflow.Catalog(), fixLimit: workflowFixLimitFromConfig}
 }
 
 // SetRepoDefault sets the project a new workflow starts with.
@@ -271,6 +275,15 @@ func (p *WorkflowPanel) SetDetail(d workflowDetail) {
 	}
 }
 
+// workflowFixLimitFromConfig is the fix limit `workflow create` would use.
+func workflowFixLimitFromConfig() int {
+	var cfg session.WorkflowSettings
+	if c, err := session.LoadUserConfig(); err == nil && c != nil {
+		cfg = c.Workflow
+	}
+	return workflow.DefaultFixLimit(cfg)
+}
+
 // move moves the highlight by delta rows in the focused part. Past the last
 // catalog row it enters the list, and above the first list row it returns to
 // the catalog.
@@ -278,17 +291,14 @@ func (p *WorkflowPanel) move(delta int) tea.Cmd {
 	if !p.inList {
 		next := p.catCursor + delta
 		if next >= len(p.catalog) && len(p.views) > 0 && delta > 0 {
-			p.inList = true
+			p.inList, p.cursor = true, 0
 			return p.syncSelection()
 		}
 		p.catCursor = max(0, min(len(p.catalog)-1, next))
 		return nil
 	}
-	if len(p.views) == 0 {
-		return nil
-	}
-	if p.cursor+delta < 0 && delta == -1 {
-		p.inList = false
+	if len(p.views) == 0 || (p.cursor == 0 && delta < 0) {
+		p.inList, p.catCursor = false, max(len(p.catalog)-1, 0)
 		return nil
 	}
 	p.cursor = max(0, min(len(p.views)-1, p.cursor+delta))
@@ -573,8 +583,12 @@ func (p *WorkflowPanel) updateDialog(key tea.KeyMsg) tea.Cmd {
 
 // createCmd creates the workflow off the Update goroutine.
 func (p *WorkflowPanel) createCmd(o workflow.CreateOptions) tea.Cmd {
-	src, ctx := p.src, p.ctx()
+	src, ctx, fixLimit := p.src, p.ctx(), p.fixLimit
 	return func() tea.Msg {
+		if k, ok := workflow.LookupKind(o.Kind); ok && k.Code && fixLimit != nil {
+			n := fixLimit() // reads the config file: off the Update goroutine
+			o.FixLimit = &n
+		}
 		w, err := src.Create(ctx, o)
 		if err != nil {
 			return workflowCreatedMsg{err: err}
@@ -788,12 +802,14 @@ func (p *WorkflowPanel) hints(v *workflow.View, width int) string {
 		text string
 		show bool
 	}
-	var all []hint // in dropping order: first to go first
+	var all []hint // in display order
 	var order []int
+	var dropOrder []int // indices into all, first to go first; esc never goes
 	switch {
 	case !p.inList:
 		all = []hint{{"g/G first/last", true}, {"tab workflows", len(p.views) > 0}, {"↑/↓ choose", true}, {"enter start", true}, {"esc close", true}}
 		order = []int{2, 3, 1, 0, 4}
+		dropOrder = []int{0, 1, 2, 3}
 	default:
 		pause := "p pause"
 		if v != nil && v.Workflow.Paused {
@@ -806,22 +822,26 @@ func (p *WorkflowPanel) hints(v *workflow.View, width int) string {
 			{pause, have}, {"x cancel", have}, {"tab catalog", true}, {"←/→ step", have && kind && steps}, {"esc close", true}}
 		// Display order: movement and the per-workflow keys first, esc last.
 		order = []int{4, 8, 3, 2, 5, 6, 1, 0, 7, 9}
+		// The step key goes before retry, and the focus key before every
+		// action on the workflow; retry and open stay longest.
+		dropOrder = []int{8, 7, 5, 0, 2, 6, 1, 4, 3}
 	}
-	last := len(all) - 1
-	drop := 0
-	for {
+	for drop := 0; ; drop++ {
+		dropped := map[int]bool{}
+		for _, i := range dropOrder[:min(drop, len(dropOrder))] {
+			dropped[i] = true
+		}
 		var parts []string
 		for _, i := range order {
-			if (i < drop && i != last) || !all[i].show {
+			if dropped[i] || !all[i].show {
 				continue
 			}
 			parts = append(parts, all[i].text)
 		}
 		line := strings.Join(parts, " · ")
-		if lipgloss.Width(line) <= width || drop >= len(all) {
+		if lipgloss.Width(line) <= width || drop >= len(dropOrder) {
 			return lipgloss.NewStyle().Foreground(ColorTextDim).Render(truncateDisplay(line, width, "…"))
 		}
-		drop++
 	}
 }
 
