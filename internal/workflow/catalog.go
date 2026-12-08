@@ -38,10 +38,10 @@ type Slot struct {
 // Model ids of the built-in kinds. An empty account means the tool's
 // default account slot from config.toml.
 var (
-	agentSol    = Assignment{Tool: "codex", Model: "gpt-6.2-sol", Effort: "high"}
-	agentAstra  = Assignment{Tool: "codex", Model: "gpt-6.2-astra", Effort: "high"}
-	agentSonnet = Assignment{Tool: "claude", Model: "claude-sonnet-5-5", Effort: "high"}
-	agentOpus   = Assignment{Tool: "claude", Model: "claude-opus-5-5", Effort: "high"}
+	agentSol    = Assignment{Tool: "codex", Model: "gpt-6.2-sol", Effort: "xhigh"}
+	agentAstra  = Assignment{Tool: "codex", Model: "gpt-6.2-astra", Effort: "xhigh"}
+	agentSonnet = Assignment{Tool: "claude", Model: "claude-sonnet-5-5", Effort: "xhigh"}
+	agentOpus   = Assignment{Tool: "claude", Model: "claude-opus-5-5", Effort: "xhigh"}
 )
 
 const (
@@ -63,7 +63,7 @@ func Catalog() []Kind {
 			ID:      KindReview,
 			Title:   "Review",
 			Summary: "Sol and Sonnet review independently; Opus maps the risks first, rules on every finding and writes the report",
-			Price:   "~$0.52, +$0.24 with targeted checks",
+			Price:   "~$0.80, +$0.36 with targeted checks",
 			Lead:    Slot{Label: "opus", Assignment: agentOpus},
 			Peers: []Slot{
 				{Label: "sol", Assignment: agentSol, Focus: focusLifecycle},
@@ -75,7 +75,7 @@ func Catalog() []Kind {
 			ID:      KindReviewDeep,
 			Title:   "Deep review",
 			Summary: "for state machines, timers, concurrency and recovery: Sol and Opus review independently; Astra maps the risks, rules and writes the report",
-			Price:   "~$0.88, +$0.12 with targeted checks",
+			Price:   "~$1.30, +$0.18 with targeted checks",
 			Lead:    Slot{Label: "astra", Assignment: agentAstra},
 			Peers: []Slot{
 				{Label: "sol", Assignment: agentSol, Focus: focusLifecycle},
@@ -87,7 +87,7 @@ func Catalog() []Kind {
 			ID:      KindCode,
 			Title:   "Code",
 			Summary: "Opus writes the change and fixes what the checks and Sol's review find; the result is a local commit on a workflow branch",
-			Price:   "~$0.90, +~$0.40 per fix round",
+			Price:   "~$1.35, +~$0.60 per fix round",
 			Lead:    Slot{Label: "opus", Assignment: agentOpus},
 			Peers:   []Slot{{Label: "sol", Assignment: agentSol, Focus: "the fit to the requirements, regressions and reachable faulty scenarios"}},
 			Code:    true,
@@ -142,10 +142,28 @@ func (k Kind) Agents() string {
 }
 
 func (s Slot) describe() string {
+	name := ModelName(s.Assignment.Model)
 	if s.Assignment.Effort == "" {
-		return s.Label
+		return name
 	}
-	return fmt.Sprintf("%s (%s)", s.Label, s.Assignment.Effort)
+	return fmt.Sprintf("%s (%s)", name, s.Assignment.Effort)
+}
+
+// modelNames are the display names, with version, of the catalog's models.
+var modelNames = map[string]string{
+	agentOpus.Model:   "Opus 5.5",
+	agentSonnet.Model: "Sonnet 5.5",
+	agentSol.Model:    "Sol 6.2",
+	agentAstra.Model:  "Astra 6.2",
+}
+
+// ModelName is a model's display name with its version, such as
+// "Opus 5.5"; an unknown model is shown by its id.
+func ModelName(model string) string {
+	if n, ok := modelNames[model]; ok {
+		return n
+	}
+	return model
 }
 
 // slotOf finds the slot of a kind an attempt runs, by role and assignment.
