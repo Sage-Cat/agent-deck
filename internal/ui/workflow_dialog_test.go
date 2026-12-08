@@ -20,7 +20,7 @@ func wfReviewKind(t *testing.T) workflow.Kind {
 }
 
 func wfTypeInto(d *workflowDialog, f workflowDialogField, text string) {
-	d.setFocus(wfIndexOfField(f))
+	d.setFocus(d.indexOf(f))
 	if f == wfFieldGoal {
 		d.goal.SetValue(text)
 		return
@@ -284,7 +284,7 @@ func TestWorkflowDialog_LongValuesStayInsideTheBox(t *testing.T) {
 		wfTypeInto(d, wfFieldAgainst, long)
 		wfTypeInto(d, wfFieldGoal, long+"\n"+long+"\n"+long+"\n"+long)
 		wfTypeInto(d, wfFieldDone, long)
-		for focus := range workflowDialogOrder {
+		for focus := range d.order {
 			d.setFocus(focus)
 			full := d.View()
 			if len(rowsOf(full)) != len(rowsOf(empty)) {

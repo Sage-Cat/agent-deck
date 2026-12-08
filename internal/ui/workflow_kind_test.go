@@ -144,13 +144,15 @@ func TestWorkflowPanel_CatalogNavigation(t *testing.T) {
 		selected string
 	}{
 		{"down", false, 1, ""},
-		{"down", true, 1, "wfa1"}, // past the last kind: into the list
-		{"up", false, 1, ""},      // above the first workflow: back to the catalog
+		{"down", false, 2, ""},
+		{"down", true, 2, "wfa1"}, // past the last kind: into the list
+		{"up", false, 2, ""},      // above the first workflow: back to the catalog
+		{"k", false, 1, ""},
 		{"k", false, 0, ""},
 		{"k", false, 0, ""}, // stays on the first
 		{"tab", true, 0, "wfa1"},
 		{"tab", false, 0, ""},
-		{"G", false, 1, ""},
+		{"G", false, 2, ""},
 		{"g", false, 0, ""},
 		{"tab", true, 0, "wfa1"},
 		{"g", true, 0, "wfa1"}, // g on the first workflow stays in the list
@@ -435,4 +437,137 @@ func TestControllerSource_CreatesBuiltInWorkflows(t *testing.T) {
 	got := stripAnsi(strings.Join(workflowBlockLinesFor(v, workflowDetail{}, "", 100), "\n"))
 	assertContains(t, got, "lead", "peer", "queued")
 	assertContains(t, stripAnsi(workflowHeaderLine(v, true, 80)), "Review Review the feature branch")
+}
+
+func wfCodeKind(t *testing.T) workflow.Kind {
+	t.Helper()
+	k, ok := workflow.LookupKind(workflow.KindCode)
+	if !ok || !k.Code {
+		t.Fatal("no code kind in the catalog")
+	}
+	return k
+}
+
+// codeWorkflowView is a code workflow: the lead's code step runs, the
+// verification is blocked.
+func codeWorkflowView() workflow.View {
+	code := wfKindAttempt("wfc1-01", 1, workflow.RoleCode, workflow.ExecFinished, "wfc1-01-code", "claude-opus-5-5")
+	code.SessionID = "sess-code"
+	verify := wfKindAttempt("wfc1-02", 2, workflow.RoleVerify, workflow.ExecBlocked, "", "")
+	verify.Reason = "check could not start"
+	return workflow.View{
+		Workflow: &workflow.Workflow{ID: "wfc1", Title: "add retries", State: workflow.StateBlocked, Phase: workflow.PhaseVerify,
+			FixLimit: 2, TargetRef: "main", Roles: workflow.Roles{Code: code.Assignment, Review: code.Assignment}},
+		Task: &workflow.Task{Kind: "code"}, Kind: "code", Attempts: []*workflow.Attempt{code, verify},
+		Live: verify, Running: []*workflow.Attempt{verify}, LeadSessionID: "sess-code",
+	}
+}
+
+func TestWorkflowDialog_CodeKindAsksForACheck(t *testing.T) {
+	k := wfCodeKind(t)
+	d := newWorkflowDialog(k, "/repo")
+	wfTypeInto(d, wfFieldGoal, "Add retries")
+	if _, err := d.options(); err == nil || !strings.Contains(err.Error(), "needs a check") {
+		t.Fatalf("err = %v, want a missing check", err)
+	}
+	wfTypeInto(d, wfFieldCheck, "  go test ./...  ")
+	o, err := d.options()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o.Kind != "code" || o.Against != "" || o.ProfileName != "tui" || len(o.Profile.Checks) != 1 {
+		t.Fatalf("options = %+v", o)
+	}
+	if c := o.Profile.Checks[0]; c.Name != "check" || strings.Join(c.Argv, "|") != "sh|-c|go test ./..." {
+		t.Errorf("check = %+v", c)
+	}
+	d.setSize(120, 40)
+	assertContains(t, stripAnsi(d.View()), "Code", k.Price, "Check", "go test ./...")
+	if strings.Contains(stripAnsi(d.View()), "Against") {
+		t.Error("a code workflow has no base to compare against")
+	}
+}
+
+func TestWorkflowPanel_CodeFormRefusesWithoutCheckThenCreates(t *testing.T) {
+	src := &fakeWorkflowSource{}
+	p := NewWorkflowPanel(src, nil)
+	p.SetSize(120, 40)
+	p.SetRepoDefault("/repo")
+	p.Show()
+	p.SetViews(nil, nil)
+	p.Update(wfKey("G"))
+	p.Update(wfKey("enter"))
+	if p.dialog == nil || !p.dialog.kind.Code {
+		t.Fatal("the last catalog row must open the code form")
+	}
+	wfTypeInto(p.dialog, wfFieldGoal, "Add retries")
+	wfTypeInto(p.dialog, wfFieldDone, "")
+	if _, cmd := p.Update(wfKey("enter")); cmd != nil || len(src.created) != 0 {
+		t.Fatal("a form without a check must not reach Create")
+	}
+	assertContains(t, stripAnsi(p.View()), "needs a check")
+	wfTypeInto(p.dialog, wfFieldCheck, "make test")
+	_, cmd := p.Update(wfKey("enter"))
+	_, _ = p.Handle(cmd())
+	if len(src.created) != 1 || src.created[0].Kind != "code" || len(src.created[0].Profile.Checks) != 1 {
+		t.Fatalf("created = %+v", src.created)
+	}
+}
+
+func TestWorkflowCatalog_CodeRow(t *testing.T) {
+	k := wfCodeKind(t)
+	got := stripAnsi(strings.Join(workflowCatalogRows(workflow.Catalog(), 2, true, 100, true), "\n"))
+	assertContains(t, got, "› "+k.Title, k.Price, k.Agents())
+}
+
+func TestWorkflowCodeView_StepsReadyAndActions(t *testing.T) {
+	v := codeWorkflowView()
+	assertContains(t, strings.Join(wfRows(workflowBlockLines(v, workflowDetail{}, 80)), "\n"), "! verify", "check could not start")
+	assertContains(t, stripAnsi(workflowHeaderLine(v, false, 80)), "Code add retries", "attempt 1 of 3")
+
+	ready := codeWorkflowView()
+	ready.Workflow.State, ready.Workflow.Phase = workflow.StateReady, workflow.PhaseDone
+	ready.Workflow.ResultCommit, ready.Workflow.ResultBranch = "9d4e21f0aabbccdd", "wf/add-retries-integration"
+	assertContains(t, strings.Join(wfRows(workflowBlockLines(ready, workflowDetail{}, 90)), "\n"),
+		"commit 9d4e21f on wf/add-retries-integration", "main untouched")
+
+	p, src := panelWith(t, []workflow.View{v}, nil)
+	// Retry leaves the step to the core; diff works as for implementation workflows.
+	_, cmd := p.Update(wfKey("r"))
+	_, _ = p.Handle(cmd())
+	if got := src.called(); got[len(got)-1] != "retry:wfc1" {
+		t.Errorf("calls = %v, want a retry without a chosen step", got)
+	}
+	v.Attempts[0].CandidateCommit = "abc"
+	p, src = panelWith(t, []workflow.View{v}, nil)
+	src.diff = "+x\n"
+	_, cmd = p.Update(wfKey("d"))
+	if cmd == nil {
+		t.Fatal("d must read the diff of a code workflow")
+	}
+	_, _ = p.Handle(cmd())
+	if p.mode != workflowModeDiff {
+		t.Errorf("mode = %v, want diff", p.mode)
+	}
+	p.mode = workflowModeList
+	assertContains(t, stripAnsi(p.View()), "d diff")
+	// o goes to the code session at the top level.
+	_, cmd = p.Update(wfKey("o"))
+	if got, ok := cmd().(workflowJumpMsg); !ok || got.sessionID != "sess-code" || got.title != "wfc1-01-code" {
+		t.Errorf("o produced %#v", got)
+	}
+}
+
+func TestWorkflowRowBadge_CodeLead(t *testing.T) {
+	h := newSeamATestHome()
+	views := []workflow.View{codeWorkflowView()}
+	h.workflows.leads = workflowLeads(views)
+	inst := session.NewInstanceWithTool("wfc1-01-code", "/tmp", "shell")
+	inst.ID = "sess-code"
+	if text, _ := h.workflowRowBadge(inst, false, -1); !strings.Contains(stripAnsi(text), "wf!") {
+		t.Errorf("badge = %q, want wf! on the blocked code workflow's lead", stripAnsi(text))
+	}
+	if att := workflowAttention(views); len(att) != 0 {
+		t.Errorf("attention = %v: a code workflow has no group", att)
+	}
 }
