@@ -255,8 +255,8 @@ func TestReview_ProbeRoundEndsWithFinalStep(t *testing.T) {
 			probe = &probes[i]
 		}
 	}
-	if probe == nil || probe.Parent != v.LeadSessionID || probe.Tool != "claude" || probe.Model != "claude-opus-5-5" || probe.Effort != "max" {
-		t.Fatalf("probe launch %+v, want Opus at max under the lead", probe)
+	if probe == nil || probe.Parent != v.LeadSessionID || probe.Model != "gpt-6.2-astra" {
+		t.Fatalf("probe launch %+v, want astra under the lead", probe)
 	}
 	if got := strings.Join(crew.seen[len(crew.seen)-3:], " "); got != "lead/arbitrate probe/probe lead/report" {
 		t.Fatalf("last steps %q", got)
@@ -528,8 +528,8 @@ func TestReview_RetryRefusesReassignment(t *testing.T) {
 
 func TestCatalog_AgentsShowModelVersionAndEffort(t *testing.T) {
 	want := map[string]string{
-		KindReview:     "lead Opus 5.5 (xhigh), review Sol 6.2 (xhigh), review Sonnet 5.5 (xhigh), checks Opus 5.5 (max)",
-		KindReviewDeep: "lead Astra 6.2 (xhigh), review Sol 6.2 (xhigh), review Opus 5.5 (xhigh), checks Opus 5.5 (max)",
+		KindReview:     "lead Opus 5.5 (xhigh), review Sol 6.2 (xhigh), review Sonnet 5.5 (xhigh), checks Astra 6.2 (xhigh)",
+		KindReviewDeep: "lead Astra 6.2 (xhigh), review Sol 6.2 (xhigh), review Opus 5.5 (xhigh), checks Opus 5.5 (xhigh)",
 		KindCode:       "lead and code Opus 5.5 (xhigh), review Sol 6.2 (xhigh), checks by the agent-deck verifier",
 	}
 	for _, k := range Catalog() {

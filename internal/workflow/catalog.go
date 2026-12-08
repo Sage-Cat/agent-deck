@@ -42,8 +42,6 @@ var (
 	agentAstra  = Assignment{Tool: "codex", Model: "gpt-6.2-astra", Effort: "xhigh"}
 	agentSonnet = Assignment{Tool: "claude", Model: "claude-sonnet-5-5", Effort: "xhigh"}
 	agentOpus   = Assignment{Tool: "claude", Model: "claude-opus-5-5", Effort: "xhigh"}
-	// agentProbe answers the lead's targeted questions: few, but the hardest.
-	agentProbe = Assignment{Tool: "claude", Model: "claude-opus-5-5", Effort: "max"}
 )
 
 const (
@@ -65,25 +63,25 @@ func Catalog() []Kind {
 			ID:      KindReview,
 			Title:   "Review",
 			Summary: "Sol and Sonnet review independently; Opus maps the risks first, rules on every finding and writes the report",
-			Price:   "~$0.80, +$0.25 with targeted checks",
+			Price:   "~$0.80, +$0.36 with targeted checks",
 			Lead:    Slot{Label: "opus", Assignment: agentOpus},
 			Peers: []Slot{
 				{Label: "sol", Assignment: agentSol, Focus: focusLifecycle},
 				{Label: "sonnet", Assignment: agentSonnet, Focus: focusContracts},
 			},
-			Probe: Slot{Label: "opus", Assignment: agentProbe},
+			Probe: Slot{Label: "astra", Assignment: agentAstra},
 		},
 		{
 			ID:      KindReviewDeep,
 			Title:   "Deep review",
 			Summary: "for state machines, timers, concurrency and recovery: Sol and Opus review independently; Astra maps the risks, rules and writes the report",
-			Price:   "~$1.30, +$0.25 with targeted checks",
+			Price:   "~$1.30, +$0.18 with targeted checks",
 			Lead:    Slot{Label: "astra", Assignment: agentAstra},
 			Peers: []Slot{
 				{Label: "sol", Assignment: agentSol, Focus: focusLifecycle},
 				{Label: "opus", Assignment: agentOpus, Focus: focusContracts},
 			},
-			Probe: Slot{Label: "opus", Assignment: agentProbe},
+			Probe: Slot{Label: "opus", Assignment: agentOpus},
 		},
 		{
 			ID:      KindCode,
