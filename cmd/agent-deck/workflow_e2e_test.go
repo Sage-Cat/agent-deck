@@ -345,7 +345,13 @@ func TestWorkflowE2E_LeadParentsSubSessionsAndGetsLaterSteps(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("two launches took %s", time.Since(t0))
+	// A code workflow's verifier is a command session, a sub-session too.
+	verifier, err := s.Launch(ctx, workflow.LaunchSpec{Title: "wf00000001-03-verify", Path: dir("verify"),
+		Command: "sleep 120", Parent: lead.SessionID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("three launches took %s", time.Since(t0))
 	show := func(id string) map[string]any {
 		var m map[string]any
 		if err := json.Unmarshal([]byte(e.mustRun("session", "show", id, "--json")), &m); err != nil {
@@ -357,8 +363,10 @@ func TestWorkflowE2E_LeadParentsSubSessionsAndGetsLaterSteps(t *testing.T) {
 	if l["parent_session_id"] != "" || l["group"] != "proj" {
 		t.Fatalf("lead: parent %v group %v, want top level in proj", l["parent_session_id"], l["group"])
 	}
-	if c["parent_session_id"] != lead.SessionID || c["group"] != "proj" || c["no_transition_notify"] != true {
-		t.Fatalf("child: parent %v group %v no_transition_notify %v", c["parent_session_id"], c["group"], c["no_transition_notify"])
+	for name, m := range map[string]map[string]any{"child": c, "verifier": show(verifier.SessionID)} {
+		if m["parent_session_id"] != lead.SessionID || m["group"] != "proj" || m["no_transition_notify"] != true {
+			t.Fatalf("%s: parent %v group %v no_transition_notify %v", name, m["parent_session_id"], m["group"], m["no_transition_notify"])
+		}
 	}
 	transcript := func() string {
 		p, err := os.ReadFile(filepath.Join(leadDir, ".fake", "transcript"))

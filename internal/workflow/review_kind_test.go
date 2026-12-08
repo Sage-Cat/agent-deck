@@ -508,6 +508,9 @@ func TestCatalog_KindsHaveOneLeadAndAPrice(t *testing.T) {
 		if k.Lead.Assignment.Tool == "" || len(k.Peers) == 0 || k.Price == "" || k.Title == "" {
 			t.Fatalf("kind %s is incomplete: %+v", k.ID, k)
 		}
+		if IsReviewKind(k.ID) == k.Code || (!k.Code && k.Probe.Assignment.Tool == "") {
+			t.Fatalf("kind %s: a review needs a probe, code is not a review", k.ID)
+		}
 		if !IsCatalogKind(k.ID) || IsCatalogKind("feature") {
 			t.Fatal("catalog lookup")
 		}

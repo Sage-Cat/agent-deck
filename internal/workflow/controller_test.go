@@ -86,6 +86,9 @@ type fakeSessions struct {
 	agent   func(f *fakeSessions, s *fakeSession)
 	sends   []fakeSend
 	sendErr error
+	// launchErr, when set, fails a launch after the session was created:
+	// agent-deck killed before it could report the session.
+	launchErr func(spec LaunchSpec) error
 }
 
 type fakeSend struct{ id, file string }
@@ -113,6 +116,12 @@ func (f *fakeSessions) Launch(ctx context.Context, spec LaunchSpec) (LaunchResul
 	f.sessions[s.id] = s
 	f.launches = append(f.launches, spec)
 	f.mu.Unlock()
+	if f.launchErr != nil {
+		if err := f.launchErr(spec); err != nil {
+			s.info.Status = "waiting"
+			return LaunchResult{}, err
+		}
+	}
 	switch {
 	case spec.Command == "die" || spec.Command == "hang":
 		// a verifier that dies before writing anything
