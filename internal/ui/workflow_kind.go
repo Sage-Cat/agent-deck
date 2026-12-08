@@ -75,7 +75,7 @@ func workflowStepLabel(a *workflow.Attempt) string {
 // workflowLeadTitle is the title of the lead's session, "" before it has one.
 func workflowLeadTitle(v workflow.View) string {
 	for _, a := range v.Attempts {
-		if a.Role == workflow.RoleLead && a.SessionTitle != "" {
+		if a.SessionTitle != "" && (a.Role == workflow.RoleLead || (v.LeadSessionID != "" && a.SessionID == v.LeadSessionID)) {
 			return a.SessionTitle
 		}
 	}

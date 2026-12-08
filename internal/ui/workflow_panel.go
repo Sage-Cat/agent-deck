@@ -456,8 +456,8 @@ func (p *WorkflowPanel) pauseResumeCmd(v workflow.View) tea.Cmd {
 }
 
 func (p *WorkflowPanel) retryCmd(v workflow.View) tea.Cmd {
-	attempt := ""
-	if v.Kind != "" {
+	attempt := "" // a code workflow lets the controller pick the step
+	if workflow.IsReviewKind(v.Kind) {
 		step := workflowSelectedStep(v, p.stepSel)
 		if step == nil {
 			p.setStatus("no step waits for you; nothing to retry", true)
@@ -524,7 +524,7 @@ func (p *WorkflowPanel) jumpCmd(v workflow.View) tea.Cmd {
 }
 
 func (p *WorkflowPanel) diffCmd(v workflow.View) tea.Cmd {
-	if v.Kind != "" {
+	if workflow.IsReviewKind(v.Kind) {
 		p.setStatus("a review has no diff of its own; its result lists the findings", true)
 		return nil
 	}
@@ -799,7 +799,7 @@ func (p *WorkflowPanel) hints(v *workflow.View, width int) string {
 		if v != nil && v.Workflow.Paused {
 			pause = "p resume"
 		}
-		kind := v != nil && v.Kind != ""
+		kind := v != nil && workflow.IsReviewKind(v.Kind)
 		steps := v != nil && len(workflowStuckSteps(*v)) > 1
 		have := v != nil
 		all = []hint{{"e export", have}, {"r retry", have}, {"d diff", have && !kind}, {"o open", have}, {"↑/↓ move", true},

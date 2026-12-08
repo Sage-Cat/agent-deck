@@ -16,16 +16,18 @@ import (
 )
 
 // workflowDialog is the form of one built-in workflow: where (repository,
-// target branch, the ref a review compares it against) and what (goal,
-// done-when). Who runs the steps is fixed by the kind. It builds
+// target branch, the ref a review compares it against, or the check a code
+// workflow is verified by) and what (goal, done-when). Who runs the steps is fixed by the kind. It builds
 // workflow.CreateOptions; it creates nothing itself.
 type workflowDialog struct {
 	width, height int
 
 	kind workflow.Kind
 
-	project, target, against, done textinput.Model
-	goal                           textarea.Model
+	project, target, against, check, done textinput.Model
+	// order is the fields in tab order; it depends on the kind.
+	order []workflowDialogField
+	goal  textarea.Model
 
 	focus int // index into workflowDialogOrder
 	// targetAuto is true while the target holds the repository's current
@@ -41,12 +43,24 @@ const (
 	wfFieldProject workflowDialogField = iota
 	wfFieldTarget
 	wfFieldAgainst
+	wfFieldCheck
 	wfFieldGoal
 	wfFieldDone
 )
 
+// workflowDialogOrder is the tab order of a review's form; a code workflow
+// asks for its check where a review asks for the base.
 var workflowDialogOrder = []workflowDialogField{
 	wfFieldProject, wfFieldTarget, wfFieldAgainst, wfFieldGoal, wfFieldDone,
+}
+
+var workflowCodeDialogOrder = []workflowDialogField{
+	wfFieldProject, wfFieldTarget, wfFieldCheck, wfFieldGoal, wfFieldDone,
+}
+
+// workflowDialogFields is every field a form may have.
+var workflowDialogFields = []workflowDialogField{
+	wfFieldProject, wfFieldTarget, wfFieldAgainst, wfFieldCheck, wfFieldGoal, wfFieldDone,
 }
 
 // workflowBranchMsg carries the current branch of a repository, read in a
@@ -78,8 +92,13 @@ func newWorkflowDialog(kind workflow.Kind, repo string) *workflowDialog {
 		project: newWorkflowInput("path inside the git repository", 512),
 		target:  newWorkflowInput("empty: the project's current branch", 200),
 		against: newWorkflowInput("empty: origin/HEAD, else main or master", 200),
+		check:   newWorkflowInput("shell command that must pass, e.g. go test ./...", 500),
 		done:    newWorkflowInput("how you will know it is done", 500),
 		goal:    textarea.New(),
+	}
+	d.order = workflowDialogOrder
+	if kind.Code {
+		d.order = workflowCodeDialogOrder
 	}
 	d.goal.ShowLineNumbers = false
 	d.goal.Prompt = ""
@@ -92,7 +111,17 @@ func newWorkflowDialog(kind workflow.Kind, repo string) *workflowDialog {
 	return d
 }
 
-func (d *workflowDialog) field() workflowDialogField { return workflowDialogOrder[d.focus] }
+func (d *workflowDialog) field() workflowDialogField { return d.order[d.focus] }
+
+// indexOf is the position of f in the tab order, -1 when the form lacks it.
+func (d *workflowDialog) indexOf(f workflowDialogField) int {
+	for i, o := range d.order {
+		if o == f {
+			return i
+		}
+	}
+	return -1
+}
 
 func (d *workflowDialog) input(f workflowDialogField) *textinput.Model {
 	switch f {
@@ -102,6 +131,8 @@ func (d *workflowDialog) input(f workflowDialogField) *textinput.Model {
 		return &d.target
 	case wfFieldAgainst:
 		return &d.against
+	case wfFieldCheck:
+		return &d.check
 	case wfFieldDone:
 		return &d.done
 	}
@@ -109,8 +140,8 @@ func (d *workflowDialog) input(f workflowDialogField) *textinput.Model {
 }
 
 func (d *workflowDialog) setFocus(i int) {
-	d.focus = (i + len(workflowDialogOrder)) % len(workflowDialogOrder)
-	for _, f := range workflowDialogOrder {
+	d.focus = (i + len(d.order)) % len(d.order)
+	for _, f := range workflowDialogFields {
 		if in := d.input(f); in != nil {
 			in.Blur()
 		}
@@ -182,7 +213,17 @@ func (d *workflowDialog) options() (workflow.CreateOptions, error) {
 		return o, fmt.Errorf("a workflow needs a project directory")
 	}
 	o.TargetRef = strings.TrimSpace(d.target.Value())
-	o.Against = strings.TrimSpace(d.against.Value())
+	if d.kind.Code {
+		cmd := strings.TrimSpace(d.check.Value())
+		if cmd == "" {
+			return o, fmt.Errorf("a code workflow needs a check: the shell command that must pass")
+		}
+		// Built the way `agent-deck workflow create --check` builds it.
+		o.Profile = workflow.Profile{Name: "tui", Checks: []workflow.Check{{Name: "check", Argv: []string{"sh", "-c", cmd}}}}
+		o.ProfileName = "tui"
+	} else {
+		o.Against = strings.TrimSpace(d.against.Value())
+	}
 	o.DoneWhen = strings.TrimSpace(d.done.Value())
 	return o, nil
 }
@@ -263,7 +304,7 @@ func (d *workflowDialog) fieldWidth() int {
 func (d *workflowDialog) setSize(width, height int) {
 	d.width, d.height = width, height
 	fieldW := d.fieldWidth()
-	for _, f := range workflowDialogOrder {
+	for _, f := range workflowDialogFields {
 		if in := d.input(f); in != nil {
 			in.Width = max(fieldW-2, 5) // the cursor takes a cell
 		}
@@ -302,7 +343,11 @@ func (d *workflowDialog) View() string {
 	}
 	add(wfFieldProject, row(wfFieldProject, "Project", in(wfFieldProject)))
 	add(wfFieldTarget, row(wfFieldTarget, "Target", in(wfFieldTarget)))
-	add(wfFieldAgainst, row(wfFieldAgainst, "Against", in(wfFieldAgainst)))
+	if d.kind.Code {
+		add(wfFieldCheck, row(wfFieldCheck, "Check", in(wfFieldCheck)))
+	} else {
+		add(wfFieldAgainst, row(wfFieldAgainst, "Against", in(wfFieldAgainst)))
+	}
 	goalRows := strings.Split(d.goal.View(), "\n")
 	goalRows[0] = row(wfFieldGoal, "Goal", goalRows[0])
 	for i := 1; i < len(goalRows); i++ {

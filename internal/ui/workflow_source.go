@@ -103,7 +103,7 @@ func (s controllerSource) Diff(ctx context.Context, v workflow.View) (string, er
 // indexed so far.
 func (s controllerSource) Detail(v workflow.View) workflowDetail {
 	d := workflowDetail{ID: v.Workflow.ID}
-	if v.Kind != "" { // built-in workflows have no checks to show
+	if workflow.IsReviewKind(v.Kind) { // reviews have no checks to show
 		return d
 	}
 	tx := s.c.Store.View()
