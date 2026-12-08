@@ -53,23 +53,23 @@ func TestWorkflowKindBlock(t *testing.T) {
 	}{
 		{"blocked step is listed with its reason", blocked, "", []string{
 			"  a step needs you",
-			"   ● lead  Review: auth (wfk1)  running",
-			"   ● peer  wfk1-02-review-sol  running",
-			"   ! peer  claude-sonnet-5-5  blocked: session exited before writing its report",
+			"   ● lead  running  Review: auth (wfk1)",
+			"   ● peer  running  wfk1-02-review-sol",
+			"   ! peer  blocked: session exited before writing its report  claude-sonnet-5-5",
 		}},
 		{"running steps only", running, "", []string{
-			"   ● lead  Review: auth (wfk1)  running",
-			"   ● peer  wfk1-02-review-sol  running",
+			"   ● lead  running  Review: auth (wfk1)",
+			"   ● peer  running  wfk1-02-review-sol",
 		}},
 		{"two stuck steps mark the one retry takes", twoStuck, "", []string{
 			"  a step needs you",
-			"   ● lead  Review: auth (wfk1)  running",
-			"   ! peer  wfk1-02-review-sol  waiting input: asks a question",
-			"  ›! peer  claude-sonnet-5-5  blocked: session exited before writing its report",
+			"   ● lead  running  Review: auth (wfk1)",
+			"   ! peer  waiting input: asks a question  wfk1-02-review-sol",
+			"  ›! peer  blocked: session exited before writing its report  claude-sonnet-5-5",
 		}},
 		{"the chosen stuck step is the marked one", twoStuck, "wfk1-02", []string{
-			"  ›! peer  wfk1-02-review-sol  waiting input: asks a question",
-			"   ! peer  claude-sonnet-5-5  blocked: session exited before writing its report",
+			"  ›! peer  waiting input: asks a question  wfk1-02-review-sol",
+			"   ! peer  blocked: session exited before writing its report  claude-sonnet-5-5",
 		}},
 		{"ready shows the result path", ready, "", []string{
 			"  result: /w/wfk1/result.md",
@@ -292,7 +292,7 @@ func TestWorkflowPanel_KindViewShowsStepsResultAndHints(t *testing.T) {
 	ready.Workflow.ID, ready.Workflow.State, ready.Running = "wfk2", workflow.StateReady, nil
 	p, _ := panelWith(t, []workflow.View{v, ready}, nil)
 	got := stripAnsi(p.View())
-	assertContains(t, got, "claude-sonnet-5-5  blocked: session exited", "r retry", "o open")
+	assertContains(t, got, "blocked: session exited", "r retry", "o open")
 	if strings.Contains(got, "d diff") {
 		t.Error("a built-in workflow has no diff key")
 	}
@@ -475,7 +475,7 @@ func TestWorkflowDialog_CodeKindAsksForACheck(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if o.Kind != "code" || o.Against != "" || o.ProfileName != "tui" || len(o.Profile.Checks) != 1 {
+	if o.Kind != "code" || o.Against != "" || o.ProfileName != "" || o.Profile.Name != "" || len(o.Profile.Checks) != 1 {
 		t.Fatalf("options = %+v", o)
 	}
 	if c := o.Profile.Checks[0]; c.Name != "check" || strings.Join(c.Argv, "|") != "sh|-c|go test ./..." {
@@ -569,5 +569,121 @@ func TestWorkflowRowBadge_CodeLead(t *testing.T) {
 	}
 	if att := workflowAttention(views); len(att) != 0 {
 		t.Errorf("attention = %v: a code workflow has no group", att)
+	}
+}
+
+// A code workflow takes the [workflow] fix_limit the way the CLI does, read
+// when it is created, not on the Update goroutine.
+func TestWorkflowPanel_CodeFormUsesTheConfiguredFixLimit(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		kind int
+		want *int
+	}{{"code", 2, ptrInt(5)}, {"review", 0, nil}} {
+		t.Run(tt.name, func(t *testing.T) {
+			src := &fakeWorkflowSource{}
+			p := NewWorkflowPanel(src, nil)
+			p.SetSize(120, 40)
+			p.SetRepoDefault("/repo")
+			reads := 0
+			p.fixLimit = func() int { reads++; return 5 }
+			p.Show()
+			p.SetViews(nil, nil)
+			for i := 0; i < tt.kind; i++ {
+				p.Update(wfKey("down"))
+			}
+			p.Update(wfKey("enter"))
+			wfTypeInto(p.dialog, wfFieldGoal, "g")
+			wfTypeInto(p.dialog, wfFieldCheck, "make test")
+			wfTypeInto(p.dialog, wfFieldDone, "")
+			_, cmd := p.Update(wfKey("enter"))
+			if reads != 0 {
+				t.Fatal("the config was read on the Update goroutine")
+			}
+			_ = cmd()
+			got := src.created[0].FixLimit
+			switch {
+			case tt.want == nil && got != nil, tt.want != nil && (got == nil || *got != *tt.want):
+				t.Errorf("FixLimit = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func ptrInt(n int) *int { return &n }
+
+func TestWorkflowPanel_NavigationLandsOnTheNeighbouringRow(t *testing.T) {
+	mk := func(id string) workflow.View {
+		v, _ := runningWorkflowView()
+		w := *v.Workflow
+		w.ID = id
+		v.Workflow = &w
+		return v
+	}
+	views := []workflow.View{mk("w1"), mk("w2"), mk("w3")}
+	p, _ := panelWith(t, views, nil)
+	p.inList, p.catCursor, p.cursor = false, 2, 2
+	p.Update(wfKey("down"))
+	if !p.inList || p.cursor != 0 {
+		t.Fatalf("down from the last catalog row: inList=%v cursor=%d, want the first workflow", p.inList, p.cursor)
+	}
+	p.Update(wfKey("down"))
+	p.Update(wfKey("up"))
+	if !p.inList || p.cursor != 0 {
+		t.Fatalf("up inside the list: inList=%v cursor=%d", p.inList, p.cursor)
+	}
+	p.catCursor = 0
+	p.Update(wfKey("up"))
+	if p.inList || p.catCursor != len(p.catalog)-1 {
+		t.Fatalf("up from the first workflow: inList=%v catalog=%d, want the last catalog row", p.inList, p.catCursor)
+	}
+	// From the middle of the list up goes to the row above, not the catalog.
+	p.inList, p.cursor = true, 2
+	p.Update(wfKey("k"))
+	if !p.inList || p.cursor != 1 {
+		t.Fatalf("k from the third workflow: inList=%v cursor=%d", p.inList, p.cursor)
+	}
+	// An empty list gives the focus back, whichever key asks.
+	p.views, p.inList, p.catCursor = nil, true, 0
+	p.Update(wfKey("k"))
+	if p.inList || p.catCursor != len(p.catalog)-1 {
+		t.Errorf("k in an empty list: inList=%v catalog=%d", p.inList, p.catCursor)
+	}
+}
+
+func TestWorkflowPanel_HintsDropInOrderOnNarrowScreens(t *testing.T) {
+	v := kindWorkflowView()
+	v.Running[1].ExecState = workflow.ExecWaitingInput
+	p, _ := panelWith(t, []workflow.View{v}, nil)
+	tests := []struct {
+		width   int
+		want    []string
+		missing []string
+	}{
+		{200, []string{"←/→ step", "tab catalog", "r retry", "o open", "e export"}, nil},
+		{76, []string{"r retry", "o open", "esc close"}, []string{"←/→ step", "tab catalog"}},
+		{50, []string{"r retry", "o open", "esc close"}, []string{"←/→ step", "tab catalog"}},
+	}
+	for _, tt := range tests {
+		got := stripAnsi(p.hints(p.selected(), tt.width))
+		assertContains(t, got, tt.want...)
+		for _, m := range tt.missing {
+			if strings.Contains(got, m) {
+				t.Errorf("width %d: %q should have been dropped: %s", tt.width, m, got)
+			}
+		}
+	}
+}
+
+func TestWorkflowKindRows_StateAndReasonSurviveALongTitle(t *testing.T) {
+	v := kindWorkflowView()
+	v.Running[0].SessionTitle = "Review: " + strings.Repeat("a very long workflow title ", 5) + "(wfk1)"
+	v.Running[2].SessionTitle = v.Running[0].SessionTitle
+	got := strings.Join(wfRows(workflowBlockLines(v, workflowDetail{}, 60)), "\n")
+	assertContains(t, got, "blocked: session exited")
+	for _, row := range workflowBlockLines(v, workflowDetail{}, 60) {
+		if w := cellWidth(row); w > 60 {
+			t.Errorf("row is %d cells wide: %q", w, stripAnsi(row))
+		}
 	}
 }
