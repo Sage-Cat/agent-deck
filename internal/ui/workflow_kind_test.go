@@ -1,0 +1,438 @@
+package ui
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/asheshgoplani/agent-deck/internal/session"
+	"github.com/asheshgoplani/agent-deck/internal/workflow"
+)
+
+func wfKindAttempt(id string, seq int, role workflow.Role, state workflow.ExecState, title, model string) *workflow.Attempt {
+	return &workflow.Attempt{ID: id, Seq: seq, Role: role, ExecState: state, SessionTitle: title, Assignment: workflow.Assignment{Tool: "codex", Model: model}}
+}
+
+// kindWorkflowView is a review under way: the lead runs, one peer runs, the
+// other is blocked, a finished peer is no longer listed.
+func kindWorkflowView() workflow.View {
+	lead := wfKindAttempt("wfk1-01", 1, workflow.RoleLead, workflow.ExecRunning, "Review: auth (wfk1)", "claude-opus-5-5")
+	lead.SessionID = "sess-lead"
+	sol := wfKindAttempt("wfk1-02", 2, workflow.RolePeer, workflow.ExecRunning, "wfk1-02-review-sol", "gpt-6.2-sol")
+	sonnet := wfKindAttempt("wfk1-03", 3, workflow.RolePeer, workflow.ExecBlocked, "", "claude-sonnet-5-5")
+	sonnet.Reason = "session exited before writing its report"
+	done := wfKindAttempt("wfk1-04", 4, workflow.RolePeer, workflow.ExecFinished, "x", "m")
+	return workflow.View{
+		Workflow: &workflow.Workflow{ID: "wfk1", Title: "auth rewrite", State: workflow.StateBlocked, Phase: workflow.PhaseReview,
+			Reason: "a step needs you"},
+		Task:          &workflow.Task{Kind: "review"},
+		Kind:          "review",
+		Attempts:      []*workflow.Attempt{lead, sol, sonnet, done},
+		Running:       []*workflow.Attempt{lead, sol, sonnet},
+		LeadSessionID: "sess-lead",
+		ResultPath:    "/w/wfk1/result.md",
+	}
+}
+
+func TestWorkflowKindBlock(t *testing.T) {
+	blocked := kindWorkflowView()
+	ready := kindWorkflowView()
+	ready.Workflow.State, ready.Workflow.Phase, ready.Workflow.Reason = workflow.StateReady, workflow.PhaseDone, ""
+	ready.Running = nil
+	twoStuck := kindWorkflowView()
+	twoStuck.Running[1].ExecState, twoStuck.Running[1].Reason = workflow.ExecWaitingInput, "asks a question"
+	running := kindWorkflowView()
+	running.Workflow.State, running.Workflow.Reason = workflow.StateActive, ""
+	running.Running = running.Running[:2]
+
+	tests := []struct {
+		name string
+		v    workflow.View
+		sel  string
+		want []string
+	}{
+		{"blocked step is listed with its reason", blocked, "", []string{
+			"  a step needs you",
+			"   ● lead  Review: auth (wfk1)  running",
+			"   ● peer  wfk1-02-review-sol  running",
+			"   ! peer  claude-sonnet-5-5  blocked: session exited before writing its report",
+		}},
+		{"running steps only", running, "", []string{
+			"   ● lead  Review: auth (wfk1)  running",
+			"   ● peer  wfk1-02-review-sol  running",
+		}},
+		{"two stuck steps mark the one retry takes", twoStuck, "", []string{
+			"  a step needs you",
+			"   ● lead  Review: auth (wfk1)  running",
+			"   ! peer  wfk1-02-review-sol  waiting input: asks a question",
+			"  ›! peer  claude-sonnet-5-5  blocked: session exited before writing its report",
+		}},
+		{"the chosen stuck step is the marked one", twoStuck, "wfk1-02", []string{
+			"  ›! peer  wfk1-02-review-sol  waiting input: asks a question",
+			"   ! peer  claude-sonnet-5-5  blocked: session exited before writing its report",
+		}},
+		{"ready shows the result path", ready, "", []string{
+			"  result: /w/wfk1/result.md",
+			"  o opens the lead session",
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := strings.Join(wfRows(workflowBlockLinesFor(tt.v, workflowDetail{}, tt.sel, 90)), "\n")
+			assertContains(t, got, tt.want...)
+		})
+	}
+}
+
+func TestWorkflowKindHeader(t *testing.T) {
+	mk := func(edit func(w *workflow.Workflow)) workflow.View {
+		v := kindWorkflowView()
+		edit(v.Workflow)
+		return v
+	}
+	tests := []struct {
+		name string
+		v    workflow.View
+		want []string
+	}{
+		{"blocked needs the user", kindWorkflowView(), []string{"! Review auth rewrite", "blocked · review"}},
+		{"running shows the phase", mk(func(w *workflow.Workflow) { w.State, w.Phase = workflow.StateActive, workflow.PhaseReview }), []string{"Review auth rewrite", "running · review"}},
+		{"ready", mk(func(w *workflow.Workflow) { w.State = workflow.StateReady }), []string{"✔ Review auth rewrite", "ready for you"}},
+		{"paused", mk(func(w *workflow.Workflow) { w.State, w.Paused = workflow.StateActive, true }), []string{"‖ Review auth rewrite", "paused · review"}},
+		{"deep kind", func() workflow.View { v := kindWorkflowView(); v.Kind = "review-deep"; return v }(), []string{"Deep review auth rewrite"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := stripAnsi(workflowHeaderLine(tt.v, false, 70))
+			assertContains(t, got, tt.want...)
+			if strings.Contains(got, "attempt ") {
+				t.Errorf("a built-in workflow has no fix attempts: %q", got)
+			}
+		})
+	}
+}
+
+func TestWorkflowCatalogRows(t *testing.T) {
+	cat := workflow.Catalog()
+	got := stripAnsi(strings.Join(workflowCatalogRows(cat, 1, true, 100, true), "\n"))
+	for _, k := range cat {
+		assertContains(t, got, k.Title, k.Price, k.Agents())
+	}
+	assertContains(t, got, "› Deep review", "for state machines, timers, concurrency and recovery")
+	if strings.Contains(got, "Sol and Sonnet review independently") {
+		t.Error("only the highlighted kind shows its summary")
+	}
+	for _, width := range []int{30, 50, 80} {
+		for _, rows := range [][]string{workflowCatalogRows(cat, 0, true, width, true), workflowCatalogNames(cat, 0, false, width)} {
+			for _, r := range rows {
+				if w := cellWidth(r); w > width {
+					t.Errorf("width %d: row is %d cells wide: %q", width, w, stripAnsi(r))
+				}
+			}
+		}
+	}
+}
+
+func TestWorkflowPanel_CatalogNavigation(t *testing.T) {
+	run, rd := runningWorkflowView()
+	p, _ := panelWith(t, []workflow.View{run}, map[string]workflowDetail{"wfa1": rd})
+	p.inList = false // opened on the catalog
+	steps := []struct {
+		key      string
+		inList   bool
+		catCurs  int
+		selected string
+	}{
+		{"down", false, 1, ""},
+		{"down", true, 1, "wfa1"}, // past the last kind: into the list
+		{"up", false, 1, ""},      // above the first workflow: back to the catalog
+		{"k", false, 0, ""},
+		{"k", false, 0, ""}, // stays on the first
+		{"tab", true, 0, "wfa1"},
+		{"tab", false, 0, ""},
+		{"G", false, 1, ""},
+		{"g", false, 0, ""},
+		{"tab", true, 0, "wfa1"},
+		{"g", true, 0, "wfa1"}, // g on the first workflow stays in the list
+		{"G", true, 0, "wfa1"},
+		{"tab", false, 0, ""},
+	}
+	for i, s := range steps {
+		cmd := p.Update
+		_, c := cmd(wfKey(s.key))
+		if c != nil {
+			_, _ = p.Handle(c())
+		}
+		if p.inList != s.inList || p.catCursor != s.catCurs {
+			t.Fatalf("step %d (%s): inList=%v catalog=%d, want %v %d", i, s.key, p.inList, p.catCursor, s.inList, s.catCurs)
+		}
+		if s.inList && p.SelectedID() != s.selected {
+			t.Fatalf("step %d (%s): selected %q, want %q", i, s.key, p.SelectedID(), s.selected)
+		}
+	}
+	// Workflow actions do nothing while the catalog has the focus.
+	_, cmd := p.Update(wfKey("x"))
+	if cmd != nil || p.mode != workflowModeList {
+		t.Error("x acted on a workflow while the catalog had the focus")
+	}
+	// Without workflows the list cannot take the focus.
+	empty, _ := panelWith(t, nil, nil)
+	empty.Update(wfKey("tab"))
+	empty.Update(wfKey("down"))
+	empty.Update(wfKey("down"))
+	if empty.inList {
+		t.Error("the focus entered an empty list")
+	}
+	// A list that empties out while it has the focus hands it back.
+	run2, _ := runningWorkflowView()
+	p2, _ := panelWith(t, []workflow.View{run2}, nil)
+	p2.SetViews(nil, nil)
+	if p2.inList {
+		t.Error("the focus stayed in a list that emptied")
+	}
+}
+
+func TestWorkflowPanel_EnterOpensTheFormOfTheHighlightedKind(t *testing.T) {
+	p, _ := panelWith(t, nil, nil)
+	p.SetRepoDefault("/repo")
+	p.Update(wfKey("down"))
+	_, cmd := p.Update(wfKey("enter"))
+	if p.mode != workflowModeCreate || p.dialog == nil || p.dialog.kind.ID != workflow.KindReviewDeep {
+		t.Fatalf("mode=%v dialog=%v", p.mode, p.dialog)
+	}
+	if cmd == nil {
+		t.Error("the form must start the read of the current branch")
+	}
+	assertContains(t, stripAnsi(p.View()), "Deep review", workflow.Catalog()[1].Price)
+}
+
+func TestWorkflowPanel_NoOldFormKey(t *testing.T) {
+	p, _ := panelWith(t, nil, nil)
+	if _, cmd := p.Update(wfKey("n")); cmd != nil || p.mode != workflowModeList {
+		t.Error("n must no longer open a form")
+	}
+}
+
+func TestWorkflowPanel_KindWorkflowActions(t *testing.T) {
+	v := kindWorkflowView()
+	v.Running[1].ExecState, v.Running[1].Reason = workflow.ExecWaitingInput, "asks a question"
+	p, src := panelWith(t, []workflow.View{v}, nil)
+
+	// Retry acts on the first stuck step (the blocked one) until another is chosen.
+	_, cmd := p.Update(wfKey("r"))
+	_, _ = p.Handle(cmd())
+	if got := src.called(); got[len(got)-1] != "retry:wfk1wfk1-03" {
+		t.Fatalf("calls = %v", got)
+	}
+	p.Update(wfKey("right"))
+	if p.stepSel != "wfk1-02" {
+		t.Fatalf("stepSel = %q after right", p.stepSel)
+	}
+	_, cmd = p.Update(wfKey("r"))
+	_, _ = p.Handle(cmd())
+	if got := src.called(); got[len(got)-1] != "retry:wfk1wfk1-02" {
+		t.Fatalf("calls = %v", got)
+	}
+	p.Update(wfKey("left"))
+	if p.stepSel != "wfk1-03" {
+		t.Errorf("stepSel = %q after left", p.stepSel)
+	}
+
+	// Nothing stuck: nothing to retry, and the source is not called.
+	run := kindWorkflowView()
+	run.Workflow.State = workflow.StateActive
+	run.Running = run.Running[:2]
+	p, src = panelWith(t, []workflow.View{run}, nil)
+	n := len(src.called())
+	if _, cmd = p.Update(wfKey("r")); cmd != nil || !p.statusErr || len(src.called()) != n {
+		t.Errorf("retry with no stuck step: cmd=%v status=%q", cmd != nil, p.status)
+	}
+
+	// A review has no diff.
+	if _, cmd = p.Update(wfKey("d")); cmd != nil || !p.statusErr {
+		t.Error("d on a built-in workflow must refuse")
+	}
+
+	// o and enter go to the lead's session.
+	for _, k := range []string{"o", "enter"} {
+		_, cmd = p.Update(wfKey(k))
+		got, ok := cmd().(workflowJumpMsg)
+		if !ok || got.sessionID != "sess-lead" || got.title != "Review: auth (wfk1)" {
+			t.Fatalf("%s produced %#v", k, got)
+		}
+	}
+	run.LeadSessionID = ""
+	p, _ = panelWith(t, []workflow.View{run}, nil)
+	if _, cmd = p.Update(wfKey("o")); cmd != nil || !p.statusErr {
+		t.Error("o before the lead has a session must say so")
+	}
+}
+
+func TestWorkflowPanel_KindWorkflowSharesPauseExportCancel(t *testing.T) {
+	v := kindWorkflowView()
+	p, src := panelWith(t, []workflow.View{v}, nil)
+	for key, call := range map[string]string{"p": "pause:wfk1", "e": "export:wfk1"} {
+		_, cmd := p.Update(wfKey(key))
+		_, _ = p.Handle(cmd())
+		if got := src.called(); got[len(got)-1] != call {
+			t.Errorf("%s: calls = %v", key, got)
+		}
+	}
+	p.Update(wfKey("x"))
+	if p.mode != workflowModeConfirmCancel {
+		t.Error("x must ask before cancelling")
+	}
+}
+
+func TestWorkflowPanel_KindViewShowsStepsResultAndHints(t *testing.T) {
+	v := kindWorkflowView()
+	ready := kindWorkflowView()
+	ready.Workflow.ID, ready.Workflow.State, ready.Running = "wfk2", workflow.StateReady, nil
+	p, _ := panelWith(t, []workflow.View{v, ready}, nil)
+	got := stripAnsi(p.View())
+	assertContains(t, got, "claude-sonnet-5-5  blocked: session exited", "r retry", "o open")
+	if strings.Contains(got, "d diff") {
+		t.Error("a built-in workflow has no diff key")
+	}
+	p.move(1)
+	assertContains(t, stripAnsi(p.View()), "result: /w/wfk1/result.md")
+	p.inList = false
+	got = stripAnsi(p.View())
+	assertContains(t, got, "enter start", "tab workflows")
+	if strings.Contains(got, "result:") {
+		t.Error("the list block stays folded while the catalog has the focus")
+	}
+}
+
+func TestWorkflowPanel_FitsSmallScreensWithTheCatalog(t *testing.T) {
+	v := kindWorkflowView()
+	for _, size := range [][2]int{{80, 24}, {50, 16}, {120, 40}, {64, 20}} {
+		for _, inList := range []bool{false, true} {
+			p, _ := panelWith(t, []workflow.View{v}, nil)
+			p.SetSize(size[0], size[1])
+			p.setStatus("a status line", false)
+			p.inList = inList
+			out := p.View()
+			if h := strings.Count(out, "\n") + 1; h > size[1] {
+				t.Errorf("%dx%d inList=%v: %d rows", size[0], size[1], inList, h)
+			}
+			for _, row := range strings.Split(out, "\n") {
+				if w := cellWidth(row); w > size[0] {
+					t.Errorf("%dx%d: row is %d cells wide: %q", size[0], size[1], w, stripAnsi(row))
+				}
+			}
+			assertContains(t, stripAnsi(out), "Review", "Deep review", "auth rewrite")
+		}
+	}
+}
+
+func TestWorkflowRowBadge_LeadSession(t *testing.T) {
+	forceTrueColorProfile()
+	h := newSeamATestHome()
+	h.width, h.height = 100, 30
+	w := h.sessionsPaneWidth()
+	h.workflows.leads = map[string]bool{"lead-1": false, "lead-2": true}
+
+	row := func(id, group string) string {
+		inst := session.NewInstanceWithTool("title-"+id, "/tmp/ws", "shell")
+		inst.ID, inst.GroupPath, inst.Status = id, group, session.StatusRunning
+		state := sessionRenderState{status: session.StatusRunning, tool: "shell", title: inst.Title}
+		var sb strings.Builder
+		h.renderSessionItem(&sb, session.Item{Type: session.ItemTypeSession, Session: inst, Level: 1, Path: group, IsLastInGroup: true}, false, map[string]sessionRenderState{inst.ID: state}, w)
+		return strings.TrimSuffix(stripAnsi(sb.String()), "\n")
+	}
+	if got := row("lead-1", "projects/api"); !strings.Contains(got, " wf") || strings.Contains(got, "wf!") {
+		t.Errorf("lead row = %q, want wf", got)
+	}
+	if got := row("lead-2", "projects/api"); !strings.Contains(got, " wf!") {
+		t.Errorf("lead row of a waiting workflow = %q, want wf!", got)
+	}
+	// Its sub-sessions, in the same group, get no badge.
+	if got := row("peer-1", "projects/api"); strings.Contains(got, "wf") {
+		t.Errorf("sub-session row = %q, want no badge", got)
+	}
+	// The group match still marks an implementation workflow's session.
+	h.workflows.attention = map[string]bool{"wfa1": true}
+	if got := row("code-1", "workflows/wfa1"); !strings.Contains(got, " wf!") {
+		t.Errorf("implementation workflow row = %q, want wf!", got)
+	}
+}
+
+func TestWorkflowLeadsAndAttention(t *testing.T) {
+	kind := func(id, lead string, st workflow.WorkflowState) workflow.View {
+		v := kindWorkflowView()
+		v.Workflow.ID, v.Workflow.State, v.LeadSessionID = id, st, lead
+		return v
+	}
+	legacy := workflow.View{Workflow: &workflow.Workflow{ID: "old", State: workflow.StateWaitingInput}}
+	views := []workflow.View{
+		kind("a", "s-a", workflow.StateActive), kind("b", "s-b", workflow.StateWaitingInput),
+		kind("c", "", workflow.StateBlocked), legacy,
+	}
+	leads := workflowLeads(views)
+	if len(leads) != 2 || leads["s-a"] || !leads["s-b"] {
+		t.Errorf("leads = %v, want s-a calm and s-b waiting; no entry for a lead without a session", leads)
+	}
+	att := workflowAttention(views)
+	if len(att) != 1 || !att["old"] {
+		t.Errorf("attention = %v: built-in workflows have no group to mark", att)
+	}
+	if workflowLeads(nil) != nil {
+		t.Error("no workflows must give no map")
+	}
+}
+
+func TestHome_PollMarksLeadSessions(t *testing.T) {
+	h, src := workflowTestHome(t)
+	src.views = []workflow.View{kindWorkflowView()}
+	h.handleWorkflowMsg(h.workflowPollCmd()())
+	if needs, ok := h.workflows.leads["sess-lead"]; !ok || !needs {
+		t.Fatalf("leads = %v, want the blocked workflow's lead marked", h.workflows.leads)
+	}
+}
+
+// A built-in workflow on a real store: created from the form's options, listed
+// with its kind, lead, result path and running steps; an empty change is
+// refused with the controller's own words.
+func TestControllerSource_CreatesBuiltInWorkflows(t *testing.T) {
+	dir := t.TempDir()
+	c := workflow.NewController(openTempWorkflowDB(t, dir), dir, "p", "agent-deck")
+	c.Sessions = idleSessions{}
+	src := controllerSource{c: c}
+	ctx := context.Background()
+
+	repo := t.TempDir()
+	wfGit(t, repo, "init", "-q", "-b", "main")
+	wfGit(t, repo, "commit", "-q", "--allow-empty", "-m", "init")
+	wfGit(t, repo, "checkout", "-q", "-b", "feature")
+
+	d := newWorkflowDialog(wfReviewKind(t), repo)
+	wfTypeInto(d, wfFieldGoal, "Review the feature branch")
+	o, err := d.options()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := src.Create(ctx, o); err == nil || !strings.Contains(err.Error(), "nothing to review") {
+		t.Fatalf("an unchanged branch: err = %v, want nothing to review", err)
+	}
+
+	wfGit(t, repo, "commit", "-q", "--allow-empty", "-m", "change")
+	w, err := src.Create(ctx, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	views, err := src.List()
+	if err != nil || len(views) != 1 || views[0].Workflow.ID != w.ID {
+		t.Fatalf("List = %d views, err %v", len(views), err)
+	}
+	v := views[0]
+	if v.Kind != workflow.KindReview || v.ResultPath == "" || len(v.Running) != 3 {
+		t.Fatalf("view: kind=%q result=%q running=%d, want a review with the lead and two peers", v.Kind, v.ResultPath, len(v.Running))
+	}
+	if d := src.Detail(v); d.ID != w.ID || len(d.Checks) != 0 || d.Err != "" {
+		t.Errorf("detail = %+v", d)
+	}
+	got := stripAnsi(strings.Join(workflowBlockLinesFor(v, workflowDetail{}, "", 100), "\n"))
+	assertContains(t, got, "lead", "peer", "queued")
+	assertContains(t, stripAnsi(workflowHeaderLine(v, true, 80)), "Review Review the feature branch")
+}

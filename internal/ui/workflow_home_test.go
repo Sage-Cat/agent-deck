@@ -68,6 +68,7 @@ func TestHome_OpensTheWorkflowPanelFromItsHotkey(t *testing.T) {
 	}
 	// Run the read the open scheduled.
 	deliver(h, h.workflowPollCmd())
+	h.Update(tea.KeyMsg{Type: tea.KeyTab}) // from the catalog to the list
 	assertContains(t, stripAnsi(h.View()), "WORKFLOWS", "! wf steering-fix", "DEMO: ag2 is dirty")
 
 	// Keys go to the panel while it is open; esc closes it.

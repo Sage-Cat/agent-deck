@@ -89,19 +89,17 @@ func TestControllerSource_CreateListDetailExportCancel(t *testing.T) {
 	wfGit(t, repo, "init", "-q", "-b", "master")
 	wfGit(t, repo, "commit", "-q", "--allow-empty", "-m", "init")
 
-	req := workflowCreateRequest{
-		Repo: repo, Goal: "Fix band steering after agent reconnect\nand keep the rest", FixLimit: 1,
-		Checks: []workflow.Check{{Name: "unit", Argv: []string{"sh", "-c", "true"}}},
+	// An implementation workflow, which only the CLI creates now, still
+	// lists, pauses, exports and cancels through the panel's source.
+	fix := 1
+	w, err := src.Create(ctx, workflow.CreateOptions{
+		Repo: repo, Goal: "Fix band steering after agent reconnect\nand keep the rest", Kind: "feature", FixLimit: &fix,
+		Profile: workflow.Profile{Checks: []workflow.Check{{Name: "unit", Argv: []string{"sh", "-c", "true"}}}},
 		Roles: workflow.Roles{
 			Code:   workflow.Assignment{Tool: "codex"},
 			Review: workflow.Assignment{Tool: "claude", Account: "personal"},
 		},
-	}
-	prof, err := loadWorkflowProfile("", req.Checks, workflowProfileFile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	w, err := src.Create(ctx, req.options(prof))
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
