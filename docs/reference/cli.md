@@ -6362,13 +6362,15 @@ Usage: agent-deck workflow <command> [options]
 Run one task through a built-in workflow: a fixed set of agents under one
 lead agent, whose session is the parent of the others (see "kinds"), or
 through an implementer, a program-run verification and an independent review
-to a local integration commit with evidence.
+with chosen roles. Code workflows end in a local integration commit with
+evidence.
 
 Commands:
   kinds        List the built-in workflows with their agents and rough price
   create       Create a workflow (it starts when the controller runs);
                --kind review|review-deep --target <ref> --against <ref>
-               reviews the change since their merge base
+               reviews the change since their merge base;
+               --kind code --goal <text> --check NAME=CMD implements it
   run          Run the controller: advance every workflow until interrupted (--once: one pass)
   list         List workflows
   status <id>  Show one workflow: phase, attempts, evidence, reason
@@ -6436,7 +6438,7 @@ Usage of workflow create:
   -json
     	Output as JSON
   -kind workflow kinds
-    	A built-in workflow (review, review-deep; see workflow kinds), or feature, bugfix, refactor or docs for an implementation workflow (default "feature")
+    	A built-in workflow (code, review, review-deep; see workflow kinds), or feature, bugfix, refactor or docs for an implementation workflow with chosen roles (default "feature")
   -preset string
     	Role preset from [workflow.presets] (default: [workflow] default_preset)
   -profile string
@@ -6578,13 +6580,15 @@ Usage: agent-deck workflow <command> [options]
 Run one task through a built-in workflow: a fixed set of agents under one
 lead agent, whose session is the parent of the others (see "kinds"), or
 through an implementer, a program-run verification and an independent review
-to a local integration commit with evidence.
+with chosen roles. Code workflows end in a local integration commit with
+evidence.
 
 Commands:
   kinds        List the built-in workflows with their agents and rough price
   create       Create a workflow (it starts when the controller runs);
                --kind review|review-deep --target <ref> --against <ref>
-               reviews the change since their merge base
+               reviews the change since their merge base;
+               --kind code --goal <text> --check NAME=CMD implements it
   run          Run the controller: advance every workflow until interrupted (--once: one pass)
   list         List workflows
   status <id>  Show one workflow: phase, attempts, evidence, reason
@@ -6652,7 +6656,7 @@ Usage of workflow create:
   -json
     	Output as JSON
   -kind workflow kinds
-    	A built-in workflow (review, review-deep; see workflow kinds), or feature, bugfix, refactor or docs for an implementation workflow (default "feature")
+    	A built-in workflow (code, review, review-deep; see workflow kinds), or feature, bugfix, refactor or docs for an implementation workflow with chosen roles (default "feature")
   -preset string
     	Role preset from [workflow.presets] (default: [workflow] default_preset)
   -profile string
