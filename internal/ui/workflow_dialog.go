@@ -16,15 +16,15 @@ import (
 )
 
 // workflowDialog is the form of one built-in workflow: where (repository,
-// target branch, the ref a review compares it against, or the check a code
-// workflow is verified by) and what (goal, done-when). Who runs the steps is fixed by the kind. It builds
+// what to review or the branch a code workflow's result is for, and the
+// check a code workflow is verified by) and what (goal, done-when). Who runs the steps is fixed by the kind. It builds
 // workflow.CreateOptions; it creates nothing itself.
 type workflowDialog struct {
 	width, height int
 
 	kind workflow.Kind
 
-	project, target, against, check, done textinput.Model
+	project, target, check, done textinput.Model
 	// order is the fields in tab order; it depends on the kind.
 	order []workflowDialogField
 	goal  textarea.Model
@@ -42,16 +42,15 @@ type workflowDialogField int
 const (
 	wfFieldProject workflowDialogField = iota
 	wfFieldTarget
-	wfFieldAgainst
 	wfFieldCheck
 	wfFieldGoal
 	wfFieldDone
 )
 
 // workflowDialogOrder is the tab order of a review's form; a code workflow
-// asks for its check where a review asks for the base.
+// also asks for its check.
 var workflowDialogOrder = []workflowDialogField{
-	wfFieldProject, wfFieldTarget, wfFieldAgainst, wfFieldGoal, wfFieldDone,
+	wfFieldProject, wfFieldTarget, wfFieldGoal, wfFieldDone,
 }
 
 var workflowCodeDialogOrder = []workflowDialogField{
@@ -60,7 +59,7 @@ var workflowCodeDialogOrder = []workflowDialogField{
 
 // workflowDialogFields is every field a form may have.
 var workflowDialogFields = []workflowDialogField{
-	wfFieldProject, wfFieldTarget, wfFieldAgainst, wfFieldCheck, wfFieldGoal, wfFieldDone,
+	wfFieldProject, wfFieldTarget, wfFieldCheck, wfFieldGoal, wfFieldDone,
 }
 
 // workflowBranchMsg carries the current branch of a repository, read in a
@@ -91,7 +90,6 @@ func newWorkflowDialog(kind workflow.Kind, repo string) *workflowDialog {
 		kind:    kind,
 		project: newWorkflowInput("path inside the git repository", 512),
 		target:  newWorkflowInput("empty: the project's current branch", 200),
-		against: newWorkflowInput("empty: origin/HEAD, else main or master", 200),
 		check:   newWorkflowInput("shell command that must pass, e.g. go test ./...", 500),
 		done:    newWorkflowInput("how you will know it is done", 500),
 		goal:    textarea.New(),
@@ -99,6 +97,10 @@ func newWorkflowDialog(kind workflow.Kind, repo string) *workflowDialog {
 	d.order = workflowDialogOrder
 	if kind.Code {
 		d.order = workflowCodeDialogOrder
+	} else {
+		// A review looks at anything, not only a branch; a branch is
+		// compared with its base.
+		d.target = newWorkflowInput("what to review: branch, files, logs, artifacts, pipeline… (empty: whole project)", 500)
 	}
 	d.goal.ShowLineNumbers = false
 	d.goal.Prompt = ""
@@ -129,8 +131,6 @@ func (d *workflowDialog) input(f workflowDialogField) *textinput.Model {
 		return &d.project
 	case wfFieldTarget:
 		return &d.target
-	case wfFieldAgainst:
-		return &d.against
 	case wfFieldCheck:
 		return &d.check
 	case wfFieldDone:
@@ -166,10 +166,11 @@ func (d *workflowDialog) move(delta int) tea.Cmd {
 }
 
 // branchCmd reads the project's current branch when the target is empty or
-// still the one filled in earlier.
+// still the one filled in earlier. Only a code workflow's target is a
+// branch; a review's is left as the user wrote it.
 func (d *workflowDialog) branchCmd() tea.Cmd {
 	repo := strings.TrimSpace(d.project.Value())
-	if repo == "" || (strings.TrimSpace(d.target.Value()) != "" && !d.targetAuto) {
+	if !d.kind.Code || repo == "" || (strings.TrimSpace(d.target.Value()) != "" && !d.targetAuto) {
 		return nil
 	}
 	return workflowBranchCmd(repo)
@@ -189,7 +190,7 @@ func workflowBranchCmd(repo string) tea.Cmd {
 // SetBranch fills the target with the repository's current branch when the
 // answer is still for the project shown and the user has not typed a target.
 func (d *workflowDialog) SetBranch(m workflowBranchMsg) {
-	if m.branch == "" || strings.TrimSpace(d.project.Value()) != m.repo {
+	if !d.kind.Code || m.branch == "" || strings.TrimSpace(d.project.Value()) != m.repo {
 		return
 	}
 	if cur := strings.TrimSpace(d.target.Value()); cur != "" && !d.targetAuto {
@@ -199,9 +200,9 @@ func (d *workflowDialog) SetBranch(m workflowBranchMsg) {
 	d.targetAuto = true
 }
 
-// options checks the form and returns what to create. Empty target and
-// against are left empty: the controller then takes the project's current
-// branch and the default base.
+// options checks the form and returns what to create. An empty target is
+// left empty: for code the controller takes the project's current branch,
+// for a review it is the whole project.
 func (d *workflowDialog) options() (workflow.CreateOptions, error) {
 	o := workflow.CreateOptions{Kind: d.kind.ID}
 	o.Goal = strings.TrimSpace(d.goal.Value())
@@ -220,8 +221,6 @@ func (d *workflowDialog) options() (workflow.CreateOptions, error) {
 		}
 		// Built the way `agent-deck workflow create --check` builds it.
 		o.Profile = workflow.Profile{Checks: []workflow.Check{{Name: "check", Argv: []string{"sh", "-c", cmd}}}}
-	} else {
-		o.Against = strings.TrimSpace(d.against.Value())
 	}
 	o.DoneWhen = strings.TrimSpace(d.done.Value())
 	return o, nil
@@ -344,8 +343,6 @@ func (d *workflowDialog) View() string {
 	add(wfFieldTarget, row(wfFieldTarget, "Target", in(wfFieldTarget)))
 	if d.kind.Code {
 		add(wfFieldCheck, row(wfFieldCheck, "Check", in(wfFieldCheck)))
-	} else {
-		add(wfFieldAgainst, row(wfFieldAgainst, "Against", in(wfFieldAgainst)))
 	}
 	goalRows := strings.Split(d.goal.View(), "\n")
 	goalRows[0] = row(wfFieldGoal, "Goal", goalRows[0])

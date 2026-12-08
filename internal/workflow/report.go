@@ -106,7 +106,11 @@ func (c *Controller) BuildReport(id string) (Report, error) {
 func (r Report) Markdown() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Workflow %s — %s\n\n", r.WorkflowID, r.Title)
-	fmt.Fprintf(&b, "- Repository: `%s`, target `%s`, base `%s`\n", r.Repo, r.Target, short(r.BaseCommit))
+	if r.BaseCommit == "" && IsReviewKind(r.Kind) {
+		fmt.Fprintf(&b, "- Repository: `%s`, subject: %s (reviewed as it is, no diff)\n", r.Repo, ReviewSubject(r.Target))
+	} else {
+		fmt.Fprintf(&b, "- Repository: `%s`, target `%s`, base `%s`\n", r.Repo, r.Target, short(r.BaseCommit))
+	}
 	fmt.Fprintf(&b, "- State: **%s** (phase %s)", r.State, r.Phase)
 	if r.Verification != "" {
 		fmt.Fprintf(&b, ", verification **%s**", r.Verification)
