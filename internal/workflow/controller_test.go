@@ -109,6 +109,11 @@ func (f *fakeSessions) Launch(ctx context.Context, spec LaunchSpec) (LaunchResul
 		f.mu.Unlock()
 		return LaunchResult{}, ErrSessionExists
 	}
+	if p, ok := f.sessions[spec.Parent]; spec.Parent != "" && (!ok || !p.info.Exists) {
+		// agent-deck refuses a sub-session of a session it does not have.
+		f.mu.Unlock()
+		return LaunchResult{}, fmt.Errorf("launch --parent %s: NOT_FOUND", spec.Parent)
+	}
 	f.next++
 	s := &fakeSession{id: fmt.Sprintf("sess-%d", f.next), title: spec.Title, spec: spec}
 	s.info = SessionInfo{ID: s.id, Exists: true, Status: "running"}

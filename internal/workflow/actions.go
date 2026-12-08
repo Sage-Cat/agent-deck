@@ -237,6 +237,15 @@ func (c *Controller) Retry(ctx context.Context, id string, o RetryOptions) (*Att
 	if o.Attempt != "" && o.Attempt != old.ID {
 		return nil, fmt.Errorf("step %s of workflow %s is not the blocked or waiting one (%s)", o.Attempt, id, old.ID)
 	}
+	if lead != "" && old.Role != RoleCode {
+		info, err := c.Sessions.Info(ctx, lead)
+		if err != nil {
+			return nil, err
+		}
+		if !info.Exists {
+			return nil, errCodeLeadDeleted
+		}
+	}
 	if old.Role == RoleCode && lead != "" {
 		// A lead step is sent again to the lead, which must still be there.
 		// It may have been blocked before it was bound to the session. A

@@ -212,7 +212,9 @@ func (c *Controller) dispatch(ctx context.Context, w *Workflow, a *Attempt, spec
 	spec.Title = a.SessionTitle
 	if spec.Group == "" && spec.Parent == "" {
 		var err error
-		if spec.Parent, spec.Group, err = c.placement(w, a); err != nil {
+		if spec.Parent, spec.Group, err = c.placement(ctx, w, a); errors.Is(err, errCodeLeadDeleted) {
+			return true, c.blockAttempt(w, a, ExecBlocked, err.Error())
+		} else if err != nil {
 			return false, err
 		}
 	}

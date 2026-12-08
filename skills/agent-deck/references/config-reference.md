@@ -1637,7 +1637,7 @@ agent_reports = false   # true lets agent sessions post with --from-agent
 
 ## [workflow] Section
 
-Role presets and defaults for `agent-deck workflow`, which carries one task from an implementer through a program-run verification and a fresh reviewer to a local integration commit. A preset names who does each role; the verifier is a program and has no entry.
+Role presets and defaults for `agent-deck workflow`, which carries one task from an implementer through a program-run verification and a fresh reviewer to a local integration commit. A preset names who does each role; the verifier is a program and has no entry. Presets apply to the kinds with chosen roles (`--kind feature`, `bugfix`, `refactor`, `docs`); the built-in workflows listed by `workflow kinds` (`code`, `review`, `review-deep`) have fixed agents and refuse them.
 
 ```toml
 [workflow]
@@ -1657,7 +1657,7 @@ review = { tool = "claude", account = "personal" }
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | `default_preset` | string | `""` | Preset `workflow create` uses without `--preset`. Empty: roles must come from `--preset` or `--code` and `--review`. Must name a defined preset. |
-| `fix_limit` | int | `2` | Fix iterations a new workflow allows, 0 to 10. At the limit the workflow is `blocked`; `workflow retry` allows one more. `--fix-limit` overrides it. |
+| `fix_limit` | int | `2` | Fix iterations a new code workflow allows (built-in `code` included), 0 to 10. At the limit the workflow is `blocked`; `workflow retry` allows one more. `--fix-limit` overrides it. |
 | `presets.<name>.think` | table | none | Optional planner: runs first on a read-only checkout of the base and writes a plan the implementer follows. |
 | `presets.<name>.code` | table | required | The implementer. |
 | `presets.<name>.review` | table | required | The reviewer, a fresh session that never sees the implementer's notes. A reviewer on the same tool as the implementer is recorded as partially independent. |

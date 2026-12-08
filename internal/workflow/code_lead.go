@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/asheshgoplani/agent-deck/internal/session"
@@ -24,8 +25,8 @@ func codeLeadTitle(w *Workflow) string {
 
 // codeLead is the id of the lead's session: the session of the newest
 // implementer attempt that got one, "" before it is launched. A lead the
-// user deleted is replaced by the next implementer step, which then names
-// the new one.
+// user deleted is replaced when the next step is the implementer's; a
+// check or a review under it blocks instead.
 func codeLead(atts []*Attempt) string {
 	for i := len(atts) - 1; i >= 0; i-- {
 		if a := atts[i]; a.Role == RoleCode && a.SessionID != "" {
@@ -73,11 +74,15 @@ func (c *Controller) markLaunch(a *Attempt) error {
 	})
 }
 
+// errCodeLeadDeleted: the checks and the reviewer run under the lead, and
+// agent-deck refuses a sub-session of a deleted session.
+var errCodeLeadDeleted = errors.New("the lead's session was deleted and this step runs under it: cancel the workflow and create it again")
+
 // placement is where dispatch puts a session that does not say: in a lead
 // workflow the lead is top-level in the repository's group and every other
 // session is its sub-session; otherwise every session goes to the
 // workflow's own group.
-func (c *Controller) placement(w *Workflow, a *Attempt) (parent, group string, err error) {
+func (c *Controller) placement(ctx context.Context, w *Workflow, a *Attempt) (parent, group string, err error) {
 	_, t, atts, err := c.load(w.ID)
 	if err != nil {
 		return "", "", err
@@ -91,6 +96,13 @@ func (c *Controller) placement(w *Workflow, a *Attempt) (parent, group string, e
 	lead := codeLead(atts)
 	if lead == "" {
 		return "", "", fmt.Errorf("the lead of workflow %s has no session yet", w.ID)
+	}
+	info, err := c.Sessions.Info(ctx, lead)
+	if err != nil {
+		return "", "", err
+	}
+	if !info.Exists {
+		return "", "", errCodeLeadDeleted
 	}
 	return lead, "", nil
 }

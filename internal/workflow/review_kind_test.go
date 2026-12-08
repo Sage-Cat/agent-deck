@@ -459,6 +459,29 @@ func TestReview_DeletedLeadSaysTheReviewMustStartAgain(t *testing.T) {
 	}
 }
 
+func TestReview_DeletedLeadBlocksTheProbeUnderIt(t *testing.T) {
+	h, crew := newReviewHarness(t)
+	crew.probes = []Probe{{ID: "P1", Question: "is the timer armed twice after retry?", FindingIDs: []string{"F1"}}}
+	act := h.f.agent
+	h.f.agent = func(f *fakeSessions, s *fakeSession) {
+		act(f, s)
+		if crew.seen[len(crew.seen)-1] == "lead/arbitrate" {
+			f.mu.Lock()
+			delete(f.byTitle, s.title)
+			s.info = SessionInfo{ID: s.id}
+			f.mu.Unlock()
+		}
+	}
+	w := h.createReview(KindReview)
+	got := h.run(w.ID, 30)
+	if got.State != StateBlocked || !strings.Contains(got.Reason, "deleted") {
+		t.Fatalf("state %s (%s), want the probe blocked on the deleted lead", got.State, got.Reason)
+	}
+	if _, err := h.c.Retry(context.Background(), w.ID, RetryOptions{}); err == nil || !strings.Contains(err.Error(), "deleted") {
+		t.Fatalf("retry with the lead deleted: %v", err)
+	}
+}
+
 func TestReview_ArbitrationMustRuleOnEveryFinding(t *testing.T) {
 	h, _ := newReviewHarness(t)
 	h.f.agent = func(f *fakeSessions, s *fakeSession) {
