@@ -386,3 +386,29 @@ func TestCodeKind_StepsCannotBeMovedToAnotherAgent(t *testing.T) {
 		t.Fatal("create accepted an unknown kind")
 	}
 }
+
+func TestCodeKind_DeletedLeadBlocksAStepThatRunsUnderIt(t *testing.T) {
+	h := newHarness(t)
+	h.f.agent = leadImplementer(t, h.c, "good\n")
+	pass := reviewer(t, h.c, 0)
+	deleted := ""
+	h.f.review = func(f *fakeSessions, s *fakeSession) {
+		pass(f, s)
+		// The user deletes the lead while the reviewer works; the review
+		// passes, so the next step is a check under the lead.
+		deleted = s.spec.Parent
+		delete(f.byTitle, f.sessions[deleted].title)
+		f.sessions[deleted].info = SessionInfo{ID: deleted}
+	}
+	w := h.createCode()
+	w = h.run(w.ID, 30)
+	if w.State != StateBlocked || !strings.Contains(w.Reason, "deleted") {
+		t.Fatalf("state %s reason %q, want blocked on the deleted lead", w.State, w.Reason)
+	}
+	if _, err := h.c.Retry(context.Background(), w.ID, RetryOptions{}); err == nil || !strings.Contains(err.Error(), "deleted") {
+		t.Fatalf("retry with the lead deleted: %v", err)
+	}
+	if _, err := h.c.Cancel(context.Background(), w.ID); err != nil {
+		t.Fatalf("cancel with the lead deleted: %v", err)
+	}
+}

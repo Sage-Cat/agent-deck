@@ -397,4 +397,23 @@ func TestWorkflowE2E_LeadParentsSubSessionsAndGetsLaterSteps(t *testing.T) {
 	if strings.Contains(transcript(), "WFE2E-CHILD") {
 		t.Fatal("the child's prompt reached the lead")
 	}
+
+	// The user deletes the lead: the controller must see it gone, cancel
+	// must still work, and agent-deck refuses a sub-session under it.
+	e.mustRun("remove", lead.SessionID, "--force")
+	if info, err := s.Info(ctx, lead.SessionID); err != nil || info.Exists {
+		t.Fatalf("info of the deleted lead: %+v, %v", info, err)
+	}
+	if _, found, err := s.Find(ctx, "Review: timer (wf00000001)"); err != nil || found {
+		t.Fatalf("find of the deleted lead: found %v, %v", found, err)
+	}
+	if err := s.Stop(ctx, lead.SessionID); err != nil {
+		t.Fatalf("stop of the deleted lead: %v", err)
+	}
+	if _, err := s.Launch(ctx, workflow.LaunchSpec{Title: "wf00000001-04-verify", Path: dir("verify2"),
+		Command: "sleep 120", Parent: lead.SessionID}); err == nil {
+		t.Fatal("agent-deck launched a sub-session under a deleted lead")
+	} else {
+		t.Logf("launch under the deleted lead: %v", err)
+	}
 }
