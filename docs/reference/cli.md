@@ -279,6 +279,7 @@ For task-oriented examples see the [CLI guide](../../skills/agent-deck/reference
   - [`wf cancel`](#agent-deck-wf-cancel)
   - [`wf create`](#agent-deck-wf-create)
   - [`wf exec-check`](#agent-deck-wf-exec-check)
+  - [`wf kinds`](#agent-deck-wf-kinds)
   - [`wf list`](#agent-deck-wf-list)
   - [`wf presets`](#agent-deck-wf-presets)
   - [`wf report`](#agent-deck-wf-report)
@@ -291,6 +292,7 @@ For task-oriented examples see the [CLI guide](../../skills/agent-deck/reference
   - [`workflow cancel`](#agent-deck-workflow-cancel)
   - [`workflow create`](#agent-deck-workflow-create)
   - [`workflow exec-check`](#agent-deck-workflow-exec-check)
+  - [`workflow kinds`](#agent-deck-workflow-kinds)
   - [`workflow list`](#agent-deck-workflow-list)
   - [`workflow presets`](#agent-deck-workflow-presets)
   - [`workflow report`](#agent-deck-workflow-report)
@@ -6357,11 +6359,16 @@ configured — an unauthenticated server keeps those routes unavailable.
 ```text
 Usage: agent-deck workflow <command> [options]
 
-Run one task through an implementer, a program-run verification and an
-independent review to a local integration commit with evidence.
+Run one task through a built-in workflow: a fixed set of agents under one
+lead agent, whose session is the parent of the others (see "kinds"), or
+through an implementer, a program-run verification and an independent review
+to a local integration commit with evidence.
 
 Commands:
-  create       Create a workflow (it starts when the controller runs)
+  kinds        List the built-in workflows with their agents and rough price
+  create       Create a workflow (it starts when the controller runs);
+               --kind review|review-deep --target <ref> --against <ref>
+               reviews the change since their merge base
   run          Run the controller: advance every workflow until interrupted (--once: one pass)
   list         List workflows
   status <id>  Show one workflow: phase, attempts, evidence, reason
@@ -6369,7 +6376,8 @@ Commands:
   resume <id>  Allow new steps again
   cancel <id>  Stop this workflow's sessions; keep worktrees, commits and evidence
   retry <id>   Start a new attempt of the blocked or waiting step
-               (--code/--review/--think <assignment> to run it with another assignment)
+               (--code/--review/--think <assignment> to run it with another assignment;
+               --step <attempt id> to pick one when several wait)
   assign <id> --role code|review|think <assignment>
                Change a role's assignment for steps that have not started
   report <id>  Export report.json and report.md (--out <dir>)
@@ -6411,6 +6419,8 @@ Error: flag: help requested
 
 ```text
 Usage of workflow create:
+  -against string
+    	Built-in review: the ref --target is reviewed against (default: origin/HEAD, else main or master)
   -check value
     	Extra check NAME=SHELL-COMMAND, run by the verifier (repeatable)
   -code string
@@ -6425,8 +6435,8 @@ Usage of workflow create:
     	Read the goal from a file
   -json
     	Output as JSON
-  -kind string
-    	feature, bugfix, refactor or docs (default "feature")
+  -kind workflow kinds
+    	A built-in workflow (review, review-deep; see workflow kinds), or feature, bugfix, refactor or docs for an implementation workflow (default "feature")
   -preset string
     	Role preset from [workflow.presets] (default: [workflow] default_preset)
   -profile string
@@ -6454,6 +6464,17 @@ Error: flag: help requested
 Usage of workflow exec-check:
   -spec string
     	Check spec file written by the controller
+Error: flag: help requested
+```
+
+## agent-deck wf kinds
+
+`--help` exits 1.
+
+```text
+Usage of workflow kinds:
+  -json
+    	Output as JSON
 Error: flag: help requested
 ```
 
@@ -6502,6 +6523,8 @@ Usage of workflow retry:
     	Run the retried implementer step with this assignment
   -review string
     	Run the retried review step with this assignment
+  -step string
+    	The attempt id of the step to retry, when several are blocked or waiting
   -think string
     	Run the retried planning step with this assignment
 Error: flag: help requested
@@ -6552,11 +6575,16 @@ Flags:
 ```text
 Usage: agent-deck workflow <command> [options]
 
-Run one task through an implementer, a program-run verification and an
-independent review to a local integration commit with evidence.
+Run one task through a built-in workflow: a fixed set of agents under one
+lead agent, whose session is the parent of the others (see "kinds"), or
+through an implementer, a program-run verification and an independent review
+to a local integration commit with evidence.
 
 Commands:
-  create       Create a workflow (it starts when the controller runs)
+  kinds        List the built-in workflows with their agents and rough price
+  create       Create a workflow (it starts when the controller runs);
+               --kind review|review-deep --target <ref> --against <ref>
+               reviews the change since their merge base
   run          Run the controller: advance every workflow until interrupted (--once: one pass)
   list         List workflows
   status <id>  Show one workflow: phase, attempts, evidence, reason
@@ -6564,7 +6592,8 @@ Commands:
   resume <id>  Allow new steps again
   cancel <id>  Stop this workflow's sessions; keep worktrees, commits and evidence
   retry <id>   Start a new attempt of the blocked or waiting step
-               (--code/--review/--think <assignment> to run it with another assignment)
+               (--code/--review/--think <assignment> to run it with another assignment;
+               --step <attempt id> to pick one when several wait)
   assign <id> --role code|review|think <assignment>
                Change a role's assignment for steps that have not started
   report <id>  Export report.json and report.md (--out <dir>)
@@ -6606,6 +6635,8 @@ Error: flag: help requested
 
 ```text
 Usage of workflow create:
+  -against string
+    	Built-in review: the ref --target is reviewed against (default: origin/HEAD, else main or master)
   -check value
     	Extra check NAME=SHELL-COMMAND, run by the verifier (repeatable)
   -code string
@@ -6620,8 +6651,8 @@ Usage of workflow create:
     	Read the goal from a file
   -json
     	Output as JSON
-  -kind string
-    	feature, bugfix, refactor or docs (default "feature")
+  -kind workflow kinds
+    	A built-in workflow (review, review-deep; see workflow kinds), or feature, bugfix, refactor or docs for an implementation workflow (default "feature")
   -preset string
     	Role preset from [workflow.presets] (default: [workflow] default_preset)
   -profile string
@@ -6649,6 +6680,17 @@ Error: flag: help requested
 Usage of workflow exec-check:
   -spec string
     	Check spec file written by the controller
+Error: flag: help requested
+```
+
+## agent-deck workflow kinds
+
+`--help` exits 1.
+
+```text
+Usage of workflow kinds:
+  -json
+    	Output as JSON
 Error: flag: help requested
 ```
 
@@ -6697,6 +6739,8 @@ Usage of workflow retry:
     	Run the retried implementer step with this assignment
   -review string
     	Run the retried review step with this assignment
+  -step string
+    	The attempt id of the step to retry, when several are blocked or waiting
   -think string
     	Run the retried planning step with this assignment
 Error: flag: help requested
