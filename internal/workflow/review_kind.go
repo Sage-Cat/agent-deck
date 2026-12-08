@@ -239,6 +239,16 @@ func (c *Controller) startKind(ctx context.Context, k Kind, w *Workflow, t *Task
 	if a.Role != RoleLead && lead == "" {
 		return false, c.noteWaiting(a, "waiting for the lead's session")
 	}
+	if a.Role != RoleLead {
+		// agent-deck refuses a sub-session of a session it no longer has.
+		info, err := c.Sessions.Info(ctx, lead)
+		if err != nil {
+			return false, err
+		}
+		if !info.Exists {
+			return true, c.blockAttempt(w, a, ExecBlocked, errLeadDeleted.Error())
+		}
+	}
 	if err := EnsureDetachedWorktree(ctx, w.RepoPath, a.Workspace, a.CandidateCommit); err != nil {
 		return true, c.blockAttempt(w, a, ExecBlocked, "preparing the checkout: "+err.Error())
 	}
@@ -685,7 +695,8 @@ func (c *Controller) retryKind(ctx context.Context, w *Workflow, t *Task, atts [
 		return nil, fmt.Errorf("workflow %s has no blocked or waiting step to retry", w.ID)
 	}
 	lead := leadSession(atts)
-	if old.Role == RoleLead && lead != "" {
+	if lead != "" {
+		// Every step runs in the lead or under it.
 		info, err := c.Sessions.Info(ctx, lead)
 		if err != nil {
 			return nil, err
@@ -693,10 +704,11 @@ func (c *Controller) retryKind(ctx context.Context, w *Workflow, t *Task, atts [
 		if !info.Exists {
 			return nil, errLeadDeleted
 		}
-		if sessionEnded(info) {
+		if old.Role == RoleLead && sessionEnded(info) {
 			return nil, errors.New("the lead's session has ended; start it again in agent-deck (it keeps its conversation), then retry")
 		}
-	} else if old.SessionID != "" {
+	}
+	if old.Role != RoleLead && old.SessionID != "" {
 		if err := c.Sessions.Stop(ctx, old.SessionID); err != nil {
 			return nil, fmt.Errorf("stopping %s: %w", old.SessionTitle, err)
 		}
