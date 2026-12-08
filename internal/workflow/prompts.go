@@ -17,6 +17,8 @@ type PromptData struct {
 	FixCause                                  string // why this is a fix attempt
 	FixEvidence                               string // file with the findings or the failed checks
 	PlanPath                                  string // the planner's plan, when there is one
+	Lead                                      bool   // the implementer is the workflow's lead
+	Focus                                     string // what the reviewer looks at first
 }
 
 var codePrompt = template.Must(template.New("code").Parse(`# Implementer task — workflow {{.WorkflowID}}, attempt {{.AttemptID}}
@@ -26,7 +28,9 @@ You are the implementer in a local agent-deck workflow. Work only in this git ch
     {{.Workspace}}
 
 It is on branch {{.Branch}}, which started from {{.Base}}.
-
+{{if .Lead}}
+You are the lead of this workflow: this session is its controller agent. The workflow runs the checks and an independent review in sub-sessions of yours, and when something must change it sends you a fix request as a new message here. Do not contact those sessions and do not start agents yourself.
+{{end}}
 ## Goal
 
 {{.Goal}}
@@ -83,6 +87,9 @@ You are an independent reviewer in a local agent-deck workflow. You have not see
 - If you need a reproducer, put it under {{.ScratchDir}} and name it in the finding's evidence.
 - Report a finding only with its location, the condition that triggers it, the expected and the actual behaviour, and your evidence. Keep confirmed defects, suspicions and recommendations apart.
 - Mark a finding "blocking" only when the candidate must not be accepted with it.
+{{- if .Focus}}
+- Look first at {{.Focus}}; the rest of the change still counts.
+{{- end}}
 
 ## When you finish
 

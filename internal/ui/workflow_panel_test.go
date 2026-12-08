@@ -55,9 +55,9 @@ func (f *fakeWorkflowSource) Cancel(ctx context.Context, id string) (workflow.Ca
 	return workflow.CancelResult{}, f.err
 }
 
-func (f *fakeWorkflowSource) Retry(ctx context.Context, id string) (*workflow.Attempt, error) {
+func (f *fakeWorkflowSource) Retry(ctx context.Context, id, attempt string) (*workflow.Attempt, error) {
 	f.ctx = ctx
-	f.record("retry:" + id)
+	f.record("retry:" + id + attempt)
 	return &workflow.Attempt{ID: id + "-05", Role: workflow.RoleVerify}, f.err
 }
 
@@ -292,6 +292,7 @@ func panelWith(t *testing.T, views []workflow.View, details map[string]workflowD
 	p := NewWorkflowPanel(src, nil)
 	p.SetSize(100, 40)
 	p.Show()
+	p.inList = len(views) > 0 // the keys under test act on the workflow list
 	if cmd := p.SetViews(views, nil); cmd != nil {
 		_, _ = p.Handle(cmd())
 	}
@@ -303,8 +304,8 @@ func TestWorkflowPanel_RendersListAndSelectedBlock(t *testing.T) {
 	ready, readyd := readyWorkflowView()
 	p, _ := panelWith(t, []workflow.View{run, ready}, map[string]workflowDetail{run.Workflow.ID: rd, ready.Workflow.ID: readyd})
 	got := stripAnsi(p.View())
-	assertContains(t, got, "WORKFLOWS", "2 workflows · 1 need you",
-		"! wf steering-fix", "✔ wf steering-fix", "Candidate a1b2c3d", "DEMO", "o open · d diff · p pause · x cancel · r retry · e export")
+	assertContains(t, got, "WORKFLOWS", "2 workflows · 1 need you", "Review", "Deep review",
+		"! wf steering-fix", "✔ wf steering-fix", "Candidate a1b2c3d", "DEMO", "o open · d diff · p pause · x cancel · r retry")
 	if strings.Contains(got, "commit 9d4e21f") {
 		t.Error("the unselected ready workflow showed its block")
 	}
@@ -468,6 +469,7 @@ func TestWorkflowPanel_CancelAsksFirstAndUsesTheRuntimeContext(t *testing.T) {
 	t.Cleanup(func() { rt.Stop(time.Second) })
 	p := NewWorkflowPanel(src, rt.Context)
 	p.Show()
+	p.inList = true
 	p.SetViews(src.views, nil)
 
 	_, cmd := p.Update(wfKey("x"))
@@ -613,7 +615,7 @@ func TestWorkflowPanel_EmptyLoadingAndUnreadable(t *testing.T) {
 	p.Show()
 	assertContains(t, stripAnsi(p.View()), "loading…")
 	p.SetViews(nil, nil)
-	assertContains(t, stripAnsi(p.View()), "No workflows yet")
+	assertContains(t, stripAnsi(p.View()), "No workflows yet. Pick one above")
 	p.SetDriver(true, nil)
 	p.SetViews(nil, nil)
 	assertContains(t, stripAnsi(p.View()), "another process runs the steps")

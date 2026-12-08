@@ -37,6 +37,13 @@ const (
 	PhaseFinalVerify Phase = "final_verify"
 	PhaseFinalReview Phase = "final_review"
 	PhaseDone        Phase = "done"
+
+	// Phases of a review workflow. The risk map and the independent
+	// reviews run in parallel in PhaseReview.
+	PhaseRiskmap   Phase = "riskmap"
+	PhaseArbitrate Phase = "arbitrate"
+	PhaseProbe     Phase = "probe"
+	PhaseReport    Phase = "report"
 )
 
 // Acceptance is the verdict on a candidate, kept apart from ExecState: a
@@ -81,6 +88,13 @@ const (
 	RoleReview    Role = "review"
 	RoleVerify    Role = "verify"
 	RoleIntegrate Role = "integrate"
+
+	// Roles of a review workflow. The lead is the workflow's controller
+	// agent: one session that every other agent session is a sub-session
+	// of, which maps the risks, rules on the findings and writes the result.
+	RoleLead  Role = "lead"
+	RolePeer  Role = "peer"  // an independent reviewer
+	RoleProbe Role = "probe" // targeted checks the lead asks for
 )
 
 // Assignment is the explicit choice for one agent role. Every field is

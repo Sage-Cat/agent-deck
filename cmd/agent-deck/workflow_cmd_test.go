@@ -1,6 +1,7 @@
 package main
 
 import (
+	"flag"
 	"strings"
 	"testing"
 
@@ -62,5 +63,25 @@ func TestLastJSONObject(t *testing.T) {
 	}
 	if got := string(workflow.LastJSONObject([]byte(`{"a":1}`))); got != `{"a":1}` {
 		t.Fatalf("single line: %q", got)
+	}
+}
+
+// A flag after the workflow id keeps its value: "retry <id> --step <a>"
+// must not hand the id to --step.
+func TestWorkflowArgsKeepFlagValuesAfterTheID(t *testing.T) {
+	for _, args := range [][]string{
+		{"wf1", "--step", "wf1-03", "--json"},
+		{"--step", "wf1-03", "wf1", "--json"},
+		{"wf1", "--step=wf1-03", "--json"},
+	} {
+		fs := flag.NewFlagSet("t", flag.ContinueOnError)
+		step := fs.String("step", "", "")
+		jsonOut := fs.Bool("json", false, "")
+		if err := fs.Parse(reorderPositionalLast(fs, args)); err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+		if *step != "wf1-03" || !*jsonOut || fs.NArg() != 1 || fs.Arg(0) != "wf1" {
+			t.Fatalf("%v: step %q json %v args %v", args, *step, *jsonOut, fs.Args())
+		}
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -107,6 +108,19 @@ func (c *Controller) Cancel(ctx context.Context, id string) (CancelResult, error
 			safe[a.ID] = true
 		}
 	}
+	if IsCatalogKind(t.Kind) {
+		// Sessions of finished steps stay open, the lead's between its
+		// steps too: a cancelled workflow leaves none of them running.
+		for _, a := range atts {
+			if a.SessionID == "" || slices.Contains(res.Stopped, a.SessionID) {
+				continue
+			}
+			if err := c.Sessions.Stop(ctx, a.SessionID); err != nil {
+				return res, fmt.Errorf("stopping %s: %w", a.SessionTitle, err)
+			}
+			res.Stopped = append(res.Stopped, a.SessionID)
+		}
+	}
 	err = c.Store.Update(func(tx *Tx) error {
 		leases, err := tx.Leases()
 		if err != nil {
@@ -176,12 +190,17 @@ type RetryOptions struct {
 	// Assignment replaces the role's assignment for the new attempt and
 	// for later attempts of the role (an explicit, recorded change).
 	Assignment *Assignment
+	// Attempt picks the step to retry in a built-in workflow, where several
+	// can wait at once. Default: the first blocked step, else the first
+	// one waiting for input.
+	Attempt string
 }
 
 // Retry starts a new attempt for the step that is blocked or waiting for
 // input. The old attempt stays in the history; its session is stopped
 // first when it belongs to a writer, so two writers never share a
-// workspace.
+// workspace, except a code workflow's lead: it gets the step again as a
+// message, or is launched anew when it was deleted.
 func (c *Controller) Retry(ctx context.Context, id string, o RetryOptions) (*Attempt, error) {
 	unlock, err := c.exclusive()
 	if err != nil {
@@ -195,14 +214,41 @@ func (c *Controller) Retry(ctx context.Context, id string, o RetryOptions) (*Att
 	if w.State == StateCancelled || w.State == StateReady {
 		return nil, fmt.Errorf("workflow %s is %s", id, w.State)
 	}
+	if IsReviewKind(t.Kind) {
+		return c.retryKind(ctx, w, t, atts, o)
+	}
+	lead := ""
+	if codeLeadMode(t) {
+		if o.Assignment != nil {
+			return nil, errors.New("a built-in workflow has fixed agents; its steps cannot be reassigned")
+		}
+		lead = codeLead(atts)
+	}
 	old := live(atts)
 	if old == nil && w.State == StateBlocked {
+		if o.Attempt != "" {
+			return nil, fmt.Errorf("workflow %s has no blocked step %s: retry without --step starts one more fix", id, o.Attempt)
+		}
 		return c.retryFix(id, w, t, atts, o)
 	}
 	if old == nil || (old.ExecState != ExecBlocked && old.ExecState != ExecWaitingInput) {
 		return nil, fmt.Errorf("workflow %s has no blocked or waiting step to retry", id)
 	}
-	if old.SessionID != "" && old.Role != RoleVerify {
+	if o.Attempt != "" && o.Attempt != old.ID {
+		return nil, fmt.Errorf("step %s of workflow %s is not the blocked or waiting one (%s)", o.Attempt, id, old.ID)
+	}
+	if old.Role == RoleCode && lead != "" {
+		// A lead step is sent again to the lead, which must still be there.
+		// It may have been blocked before it was bound to the session. A
+		// deleted lead is launched anew by the next attempt.
+		info, err := c.Sessions.Info(ctx, lead)
+		if err != nil {
+			return nil, err
+		}
+		if info.Exists && sessionEnded(info) {
+			return nil, errors.New("the lead's session has ended; start it again in agent-deck (it keeps its conversation), then retry")
+		}
+	} else if old.SessionID != "" && old.Role != RoleVerify {
 		if err := c.Sessions.Stop(ctx, old.SessionID); err != nil {
 			return nil, fmt.Errorf("stopping %s: %w", old.SessionTitle, err)
 		}
@@ -346,6 +392,13 @@ func (c *Controller) Assign(id string, role Role, as Assignment) error {
 		if err != nil {
 			return err
 		}
+		tasks, err := tx.Tasks(id)
+		if err != nil {
+			return err
+		}
+		if len(tasks) > 0 && IsCatalogKind(tasks[0].Kind) {
+			return errors.New("a built-in workflow has fixed agents; they cannot be reassigned")
+		}
 		switch role {
 		case RoleCode:
 			w.Roles.Code = as
@@ -358,10 +411,6 @@ func (c *Controller) Assign(id string, role Role, as Assignment) error {
 			return fmt.Errorf("role %s has no agent assignment", role)
 		}
 		if err := tx.UpdateWorkflow(w); err != nil {
-			return err
-		}
-		tasks, err := tx.Tasks(id)
-		if err != nil {
 			return err
 		}
 		for _, t := range tasks {

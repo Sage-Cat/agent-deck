@@ -26,6 +26,9 @@ type workflowHome struct {
 	// attention holds the ids of workflows that wait for the user, for the
 	// ! on the session list; replaced whole on the Update goroutine.
 	attention map[string]bool
+	// leads maps the lead session of each built-in workflow to whether it
+	// waits for the user, for the wf badge on the session list.
+	leads map[string]bool
 }
 
 // startWorkflows starts the controller for the TUI and the loop that reads
@@ -145,6 +148,7 @@ func (h *Home) handleWorkflowMsg(msg tea.Msg) tea.Cmd {
 		if m.err == nil {
 			h.workflows.views, h.workflows.loaded = m.views, true
 			h.workflows.attention = workflowAttention(m.views)
+			h.workflows.leads = workflowLeads(m.views)
 		}
 		if p := h.workflows.panel; p != nil {
 			p.SetDriver(h.workflows.rt.Busy(), h.workflows.rt.Err())

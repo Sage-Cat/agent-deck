@@ -7130,8 +7130,8 @@ type WatcherSettings struct {
 
 // WorkflowSettings configures `agent-deck workflow`.
 type WorkflowSettings struct {
-	// DefaultPreset names the preset `workflow create` (and the TUI dialog)
-	// uses when no --preset is given. Empty: no default; roles must be given.
+	// DefaultPreset names the preset `workflow create` uses when no --preset
+	// is given. Empty: no default; roles must be given.
 	DefaultPreset string `toml:"default_preset,omitempty"`
 
 	// FixLimit is the number of fix iterations a new workflow allows after

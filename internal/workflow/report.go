@@ -15,19 +15,23 @@ import (
 // found, and what the result is. It is built from the authoritative state
 // and points at evidence files by path and hash.
 type Report struct {
-	SchemaVersion int             `json:"schema_version"`
-	ReportType    string          `json:"report_type"`
-	GeneratedAt   time.Time       `json:"generated_at"`
-	WorkflowID    string          `json:"workflow_id"`
-	Title         string          `json:"title"`
-	Repo          string          `json:"repo"`
-	Target        string          `json:"target"`
-	BaseCommit    string          `json:"base_commit"`
-	Goal          string          `json:"goal"`
-	DoneWhen      string          `json:"done_when,omitempty"`
-	Profile       string          `json:"profile,omitempty"`
-	ProfileDigest string          `json:"profile_digest"`
-	Roles         Roles           `json:"roles"`
+	SchemaVersion int       `json:"schema_version"`
+	ReportType    string    `json:"report_type"`
+	GeneratedAt   time.Time `json:"generated_at"`
+	WorkflowID    string    `json:"workflow_id"`
+	Title         string    `json:"title"`
+	Repo          string    `json:"repo"`
+	Target        string    `json:"target"`
+	BaseCommit    string    `json:"base_commit"`
+	Goal          string    `json:"goal"`
+	DoneWhen      string    `json:"done_when,omitempty"`
+	Profile       string    `json:"profile,omitempty"`
+	ProfileDigest string    `json:"profile_digest"`
+	Roles         Roles     `json:"roles"`
+	// Kind is set for a built-in workflow, ResultFile for a built-in
+	// review: the result its lead wrote.
+	Kind          string          `json:"kind,omitempty"`
+	ResultFile    string          `json:"result_file,omitempty"`
 	State         WorkflowState   `json:"state"`
 	Phase         Phase           `json:"phase"`
 	Verification  Verification    `json:"verification,omitempty"`
@@ -76,6 +80,12 @@ func (c *Controller) BuildReport(id string) (Report, error) {
 		Profile: w.ProfileName, ProfileDigest: w.ProfileDigest, Roles: w.Roles, State: w.State, Phase: w.Phase,
 		Verification: w.Verification, Reason: w.Reason, ResultCommit: w.ResultCommit, ResultBranch: w.ResultBranch,
 		FixIterations: t.FixIterations, Events: events}
+	if IsCatalogKind(t.Kind) {
+		r.Kind = t.Kind
+	}
+	if IsReviewKind(t.Kind) {
+		r.ResultFile = c.ResultPath(w)
+	}
 	for _, a := range atts {
 		ra := ReportAttempt{ID: a.ID, Role: a.Role, Phase: a.Phase, ExecState: a.ExecState, Verdict: a.Verdict, Reason: a.Reason,
 			Assignment: a.Assignment, SessionID: a.SessionID, SessionTitle: a.SessionTitle, CandidateCommit: a.CandidateCommit,
@@ -108,16 +118,30 @@ func (r Report) Markdown() string {
 	if r.ResultCommit != "" {
 		fmt.Fprintf(&b, "- Result: `%s` on branch `%s` (local; not merged into %s, not pushed)\n", short(r.ResultCommit), r.ResultBranch, r.Target)
 	}
-	fmt.Fprintf(&b, "- Fix iterations: %d\n- Profile: %s (`%s`)\n\n", r.FixIterations, orDash(r.Profile), r.ProfileDigest)
+	k, builtIn := LookupKind(r.Kind)
+	review := builtIn && !k.Code
+	switch {
+	case review:
+		fmt.Fprintf(&b, "- Workflow: %s (%s); result: `%s`\n\n", k.Title, k.ID, r.ResultFile)
+	case builtIn:
+		fmt.Fprintf(&b, "- Workflow: %s (%s)\n", k.Title, k.ID)
+		fallthrough
+	default:
+		fmt.Fprintf(&b, "- Fix iterations: %d\n- Profile: %s (`%s`)\n\n", r.FixIterations, orDash(r.Profile), r.ProfileDigest)
+	}
 	fmt.Fprintf(&b, "## Goal\n\n%s\n\n", r.Goal)
 	if r.DoneWhen != "" {
 		fmt.Fprintf(&b, "## Done when\n\n%s\n\n", r.DoneWhen)
 	}
-	b.WriteString("## Roles\n\n")
-	if r.Roles.Think != nil {
-		fmt.Fprintf(&b, "- think: %s\n", assignmentText(*r.Roles.Think))
+	if builtIn {
+		fmt.Fprintf(&b, "## Agents\n\n%s\n\n", k.Agents())
+	} else {
+		b.WriteString("## Roles\n\n")
+		if r.Roles.Think != nil {
+			fmt.Fprintf(&b, "- think: %s\n", assignmentText(*r.Roles.Think))
+		}
+		fmt.Fprintf(&b, "- code: %s\n- review: %s\n- verify: the agent-deck verifier (no model)\n\n", assignmentText(r.Roles.Code), assignmentText(r.Roles.Review))
 	}
-	fmt.Fprintf(&b, "- code: %s\n- review: %s\n- verify: the agent-deck verifier (no model)\n\n", assignmentText(r.Roles.Code), assignmentText(r.Roles.Review))
 	b.WriteString("## Attempts\n\n| # | Role | Phase | State | Verdict | Who | Candidate | Evidence |\n|---|---|---|---|---|---|---|---|\n")
 	for i, a := range r.Attempts {
 		who := "verifier"
@@ -159,6 +183,11 @@ func (r Report) Markdown() string {
 		b.WriteString("\n")
 	}
 	b.WriteString("## Limits\n\n")
+	if review {
+		b.WriteString("- The reviewers' independence and the neutral register are kept by the prompts and by what each agent is given, not by a sandbox.\n")
+		b.WriteString("- No finding is not proof of the absence of defects; an incomplete review is marked as such.\n")
+		return b.String()
+	}
 	b.WriteString("- Checks were run by the verifier itself; an agent's own test runs are not counted.\n")
 	b.WriteString("- Review independence is procedural: a fresh session with a neutral context package, not a sandbox.\n")
 	b.WriteString("- Hashes detect accidental change of evidence; they are not protection against a process with full access to this machine.\n")

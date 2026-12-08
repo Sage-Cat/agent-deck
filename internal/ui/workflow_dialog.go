@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 
 	"github.com/charmbracelet/bubbles/textarea"
@@ -12,27 +11,23 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
-	"github.com/asheshgoplani/agent-deck/internal/agentpaths"
 	"github.com/asheshgoplani/agent-deck/internal/git"
-	"github.com/asheshgoplani/agent-deck/internal/session"
 	"github.com/asheshgoplani/agent-deck/internal/workflow"
 )
 
-// workflowDialog is the "New workflow" form: where (repository, target
-// branch), what (goal, done-when), how it is checked (a workflow profile
-// and/or one ad-hoc check) and who does it (a preset of roles that can be
-// overridden role by role). It builds workflow.CreateOptions; it creates
-// nothing itself.
+// workflowDialog is the form of one built-in workflow: where (repository,
+// target branch, the ref a review compares it against, or the check a code
+// workflow is verified by) and what (goal, done-when). Who runs the steps is fixed by the kind. It builds
+// workflow.CreateOptions; it creates nothing itself.
 type workflowDialog struct {
 	width, height int
 
-	project, target, done, profile, check textinput.Model
-	think, code, review, fixLimit         textinput.Model
-	goal                                  textarea.Model
+	kind workflow.Kind
 
-	presets         []workflow.Preset
-	presetIdx       int // -1: no presets configured
-	defaultFixLimit int
+	project, target, against, check, done textinput.Model
+	// order is the fields in tab order; it depends on the kind.
+	order []workflowDialogField
+	goal  textarea.Model
 
 	focus int // index into workflowDialogOrder
 	// targetAuto is true while the target holds the repository's current
@@ -47,20 +42,25 @@ type workflowDialogField int
 const (
 	wfFieldProject workflowDialogField = iota
 	wfFieldTarget
+	wfFieldAgainst
+	wfFieldCheck
 	wfFieldGoal
 	wfFieldDone
-	wfFieldProfile
-	wfFieldCheck
-	wfFieldPreset
-	wfFieldThink
-	wfFieldCode
-	wfFieldReview
-	wfFieldFixLimit
 )
 
+// workflowDialogOrder is the tab order of a review's form; a code workflow
+// asks for its check where a review asks for the base.
 var workflowDialogOrder = []workflowDialogField{
-	wfFieldProject, wfFieldTarget, wfFieldGoal, wfFieldDone, wfFieldProfile, wfFieldCheck,
-	wfFieldPreset, wfFieldThink, wfFieldCode, wfFieldReview, wfFieldFixLimit,
+	wfFieldProject, wfFieldTarget, wfFieldAgainst, wfFieldGoal, wfFieldDone,
+}
+
+var workflowCodeDialogOrder = []workflowDialogField{
+	wfFieldProject, wfFieldTarget, wfFieldCheck, wfFieldGoal, wfFieldDone,
+}
+
+// workflowDialogFields is every field a form may have.
+var workflowDialogFields = []workflowDialogField{
+	wfFieldProject, wfFieldTarget, wfFieldAgainst, wfFieldCheck, wfFieldGoal, wfFieldDone,
 }
 
 // workflowBranchMsg carries the current branch of a repository, read in a
@@ -85,23 +85,20 @@ func newWorkflowInput(placeholder string, limit int) textinput.Model {
 	return ti
 }
 
-// newWorkflowDialog builds the form with the repository to use and the
-// configured presets. The default preset (else the first) fills the roles.
-func newWorkflowDialog(cfg session.WorkflowSettings, repo string) *workflowDialog {
+// newWorkflowDialog builds the form of kind, starting in repo.
+func newWorkflowDialog(kind workflow.Kind, repo string) *workflowDialog {
 	d := &workflowDialog{
-		project:  newWorkflowInput("path inside the git repository", 512),
-		target:   newWorkflowInput("branch the result is meant for (default: current branch)", 200),
-		done:     newWorkflowInput("how you will know it is done", 500),
-		profile:  newWorkflowInput("workflow profile name (optional)", 100),
-		check:    newWorkflowInput("one more check, NAME=SHELL-COMMAND (optional)", 500),
-		think:    newWorkflowInput("none: the goal goes to the implementer as written", 200),
-		code:     newWorkflowInput("tool[:account[:model[:effort]]]", 200),
-		review:   newWorkflowInput("tool[:account[:model[:effort]]]", 200),
-		fixLimit: newWorkflowInput("", 2),
-		goal:     textarea.New(),
-
-		defaultFixLimit: workflow.DefaultFixLimit(cfg),
-		presetIdx:       -1,
+		kind:    kind,
+		project: newWorkflowInput("path inside the git repository", 512),
+		target:  newWorkflowInput("empty: the project's current branch", 200),
+		against: newWorkflowInput("empty: origin/HEAD, else main or master", 200),
+		check:   newWorkflowInput("shell command that must pass, e.g. go test ./...", 500),
+		done:    newWorkflowInput("how you will know it is done", 500),
+		goal:    textarea.New(),
+	}
+	d.order = workflowDialogOrder
+	if kind.Code {
+		d.order = workflowCodeDialogOrder
 	}
 	d.goal.ShowLineNumbers = false
 	d.goal.Prompt = ""
@@ -109,57 +106,22 @@ func newWorkflowDialog(cfg session.WorkflowSettings, repo string) *workflowDialo
 	d.goal.SetHeight(3)
 	d.goal.CharLimit = 0
 	d.project.SetValue(repo)
-	d.fixLimit.SetValue(strconv.Itoa(d.defaultFixLimit))
-
-	presets, err := workflow.PresetsFrom(cfg)
-	if err != nil {
-		d.err = err.Error()
-	}
-	d.presets = presets
-	if len(presets) > 0 {
-		d.presetIdx = 0
-		for i, p := range presets {
-			if p.Name == cfg.DefaultPreset {
-				d.presetIdx = i
-			}
-		}
-		d.applyPreset()
-	}
 	d.setSize(0, 0)
 	d.setFocus(0)
 	return d
 }
 
-// applyPreset fills the role fields from the current preset.
-func (d *workflowDialog) applyPreset() {
-	if d.presetIdx < 0 || d.presetIdx >= len(d.presets) {
-		return
-	}
-	r := d.presets[d.presetIdx].Roles
-	d.think.SetValue("")
-	if r.Think != nil {
-		d.think.SetValue(r.Think.String())
-	}
-	d.code.SetValue(r.Code.String())
-	d.review.SetValue(r.Review.String())
-}
+func (d *workflowDialog) field() workflowDialogField { return d.order[d.focus] }
 
-func (d *workflowDialog) presetName() string {
-	if d.presetIdx < 0 || d.presetIdx >= len(d.presets) {
-		return ""
+// indexOf is the position of f in the tab order, -1 when the form lacks it.
+func (d *workflowDialog) indexOf(f workflowDialogField) int {
+	for i, o := range d.order {
+		if o == f {
+			return i
+		}
 	}
-	return d.presets[d.presetIdx].Name
+	return -1
 }
-
-func (d *workflowDialog) cyclePreset(delta int) {
-	if len(d.presets) == 0 {
-		return
-	}
-	d.presetIdx = (d.presetIdx + delta + len(d.presets)) % len(d.presets)
-	d.applyPreset()
-}
-
-func (d *workflowDialog) field() workflowDialogField { return workflowDialogOrder[d.focus] }
 
 func (d *workflowDialog) input(f workflowDialogField) *textinput.Model {
 	switch f {
@@ -167,27 +129,19 @@ func (d *workflowDialog) input(f workflowDialogField) *textinput.Model {
 		return &d.project
 	case wfFieldTarget:
 		return &d.target
-	case wfFieldDone:
-		return &d.done
-	case wfFieldProfile:
-		return &d.profile
+	case wfFieldAgainst:
+		return &d.against
 	case wfFieldCheck:
 		return &d.check
-	case wfFieldThink:
-		return &d.think
-	case wfFieldCode:
-		return &d.code
-	case wfFieldReview:
-		return &d.review
-	case wfFieldFixLimit:
-		return &d.fixLimit
+	case wfFieldDone:
+		return &d.done
 	}
 	return nil
 }
 
 func (d *workflowDialog) setFocus(i int) {
-	d.focus = (i + len(workflowDialogOrder)) % len(workflowDialogOrder)
-	for _, f := range workflowDialogOrder {
+	d.focus = (i + len(d.order)) % len(d.order)
+	for _, f := range workflowDialogFields {
 		if in := d.input(f); in != nil {
 			in.Blur()
 		}
@@ -245,120 +199,32 @@ func (d *workflowDialog) SetBranch(m workflowBranchMsg) {
 	d.targetAuto = true
 }
 
-// workflowCreateRequest is what the form asks for, checked but not yet
-// joined with the profile file.
-type workflowCreateRequest struct {
-	Repo        string
-	Target      string
-	Goal        string
-	DoneWhen    string
-	ProfileName string
-	Checks      []workflow.Check
-	Roles       workflow.Roles
-	Preset      string
-	FixLimit    int
-}
-
-// request checks the form and returns what to create. Roles resolve through
-// the same function as `agent-deck workflow create`, so a preset, an
-// override, "none" for no planner and the error messages behave the same.
-func (d *workflowDialog) request(cfg session.WorkflowSettings) (workflowCreateRequest, error) {
-	var r workflowCreateRequest
-	r.Goal = strings.TrimSpace(d.goal.Value())
-	if r.Goal == "" {
-		return r, fmt.Errorf("a workflow needs a goal")
+// options checks the form and returns what to create. Empty target and
+// against are left empty: the controller then takes the project's current
+// branch and the default base.
+func (d *workflowDialog) options() (workflow.CreateOptions, error) {
+	o := workflow.CreateOptions{Kind: d.kind.ID}
+	o.Goal = strings.TrimSpace(d.goal.Value())
+	if o.Goal == "" {
+		return o, fmt.Errorf("a workflow needs a goal")
 	}
-	r.Repo = expandWorkflowPath(strings.TrimSpace(d.project.Value()))
-	if r.Repo == "" {
-		return r, fmt.Errorf("a workflow needs a project directory")
+	o.Repo = expandWorkflowPath(strings.TrimSpace(d.project.Value()))
+	if o.Repo == "" {
+		return o, fmt.Errorf("a workflow needs a project directory")
 	}
-	r.Target = strings.TrimSpace(d.target.Value())
-	r.DoneWhen = strings.TrimSpace(d.done.Value())
-	r.ProfileName = strings.TrimSpace(d.profile.Value())
-	if c := strings.TrimSpace(d.check.Value()); c != "" {
-		name, cmd, ok := strings.Cut(c, "=")
-		name, cmd = strings.TrimSpace(name), strings.TrimSpace(cmd)
-		if !ok || name == "" || cmd == "" {
-			return r, fmt.Errorf("check %q: want NAME=SHELL-COMMAND", c)
+	o.TargetRef = strings.TrimSpace(d.target.Value())
+	if d.kind.Code {
+		cmd := strings.TrimSpace(d.check.Value())
+		if cmd == "" {
+			return o, fmt.Errorf("a code workflow needs a check: the shell command that must pass")
 		}
-		r.Checks = append(r.Checks, workflow.Check{Name: name, Argv: []string{"sh", "-c", cmd}})
+		// Built the way `agent-deck workflow create --check` builds it.
+		o.Profile = workflow.Profile{Checks: []workflow.Check{{Name: "check", Argv: []string{"sh", "-c", cmd}}}}
+	} else {
+		o.Against = strings.TrimSpace(d.against.Value())
 	}
-	if r.ProfileName == "" && len(r.Checks) == 0 {
-		return r, fmt.Errorf("add a workflow profile or a check: the verifier needs something to run")
-	}
-	r.FixLimit = d.defaultFixLimit
-	if v := strings.TrimSpace(d.fixLimit.Value()); v != "" {
-		n, err := strconv.Atoi(v)
-		if err != nil || n < 0 || n > 10 {
-			return r, fmt.Errorf("fix limit %q: want a number from 0 to 10", v)
-		}
-		r.FixLimit = n
-	}
-	think := strings.TrimSpace(d.think.Value())
-	if think == "" {
-		think = "none" // an empty field is "no planner", not "from the preset"
-	}
-	// An emptied field is an error, not "take the preset's": ResolveRoles
-	// reads an empty override as "from the preset", and a role must never be
-	// assigned by something the form no longer shows.
-	for _, role := range []struct{ name, val string }{{"implementer (code)", d.code.Value()}, {"reviewer (review)", d.review.Value()}} {
-		if strings.TrimSpace(role.val) == "" {
-			return r, fmt.Errorf("assign the %s: tool[:account[:model[:effort]]]", role.name)
-		}
-	}
-	roles, preset, err := workflow.ResolveRoles(cfg, workflow.RoleChoice{
-		Preset: d.presetName(),
-		Think:  think,
-		Code:   strings.TrimSpace(d.code.Value()),
-		Review: strings.TrimSpace(d.review.Value()),
-	})
-	if err != nil {
-		return r, err
-	}
-	r.Roles, r.Preset = roles, preset
-	return r, nil
-}
-
-// options joins the request with the loaded profile.
-func (r workflowCreateRequest) options(prof workflow.Profile) workflow.CreateOptions {
-	limit := r.FixLimit
-	return workflow.CreateOptions{
-		Repo: r.Repo, TargetRef: r.Target, Goal: r.Goal, DoneWhen: r.DoneWhen, Kind: "feature",
-		Profile: prof, ProfileName: prof.Name, Roles: r.Roles, Preset: r.Preset, FixLimit: &limit,
-	}
-}
-
-// loadWorkflowProfile reads the named profile file and adds the ad-hoc
-// checks, as the CLI does. path maps a profile name to its file.
-func loadWorkflowProfile(name string, adhoc []workflow.Check, path func(string) (string, error)) (workflow.Profile, error) {
-	var prof workflow.Profile
-	if name != "" {
-		p, err := path(name)
-		if err != nil {
-			return prof, err
-		}
-		if prof, err = workflow.LoadProfile(p); err != nil {
-			return prof, err
-		}
-		if prof.Name == "" {
-			prof.Name = name
-		}
-	}
-	prof.Checks = append(prof.Checks, adhoc...)
-	return prof, nil
-}
-
-// workflowProfileFile is where a named profile lives:
-// <config dir>/workflow-profiles/<name>.toml, the place the CLI reads.
-func workflowProfileFile(name string) (string, error) {
-	if strings.ContainsAny(name, `/\`) || name == "." || name == ".." {
-		return "", fmt.Errorf("workflow profile name %q must not contain a path", name)
-	}
-	dir, err := agentpaths.ConfigDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(dir, "workflow-profiles", name+".toml"), nil
+	o.DoneWhen = strings.TrimSpace(d.done.Value())
+	return o, nil
 }
 
 func expandWorkflowPath(p string) string {
@@ -405,18 +271,6 @@ func (d *workflowDialog) Update(key tea.KeyMsg) (submit, closeForm bool, cmd tea
 		if f != wfFieldGoal {
 			return false, false, d.move(-1)
 		}
-	case "left", "right":
-		if f == wfFieldPreset {
-			delta := 1
-			if k == "left" {
-				delta = -1
-			}
-			d.cyclePreset(delta)
-			return false, false, nil
-		}
-	}
-	if f == wfFieldPreset {
-		return false, false, nil
 	}
 	d.err = ""
 	if f == wfFieldGoal {
@@ -449,13 +303,16 @@ func (d *workflowDialog) fieldWidth() int {
 func (d *workflowDialog) setSize(width, height int) {
 	d.width, d.height = width, height
 	fieldW := d.fieldWidth()
-	for _, f := range workflowDialogOrder {
+	for _, f := range workflowDialogFields {
 		if in := d.input(f); in != nil {
 			in.Width = max(fieldW-2, 5) // the cursor takes a cell
 		}
 	}
 	d.goal.SetWidth(fieldW)
 }
+
+// workflowPriceNote explains the price shown next to a workflow's name.
+const workflowPriceNote = "Price is a rough estimate at list API prices; subscription use is not billed this way."
 
 // View renders the form.
 func (d *workflowDialog) View() string {
@@ -465,7 +322,6 @@ func (d *workflowDialog) View() string {
 	label := lipgloss.NewStyle().Foreground(ColorTextDim)
 	focusLabel := lipgloss.NewStyle().Foreground(ColorAccent).Bold(true)
 	const labelW = workflowDialogLabelW
-	fieldW := d.fieldWidth()
 
 	row := func(f workflowDialogField, name, content string) string {
 		st := label
@@ -486,6 +342,11 @@ func (d *workflowDialog) View() string {
 	}
 	add(wfFieldProject, row(wfFieldProject, "Project", in(wfFieldProject)))
 	add(wfFieldTarget, row(wfFieldTarget, "Target", in(wfFieldTarget)))
+	if d.kind.Code {
+		add(wfFieldCheck, row(wfFieldCheck, "Check", in(wfFieldCheck)))
+	} else {
+		add(wfFieldAgainst, row(wfFieldAgainst, "Against", in(wfFieldAgainst)))
+	}
 	goalRows := strings.Split(d.goal.View(), "\n")
 	goalRows[0] = row(wfFieldGoal, "Goal", goalRows[0])
 	for i := 1; i < len(goalRows); i++ {
@@ -493,56 +354,28 @@ func (d *workflowDialog) View() string {
 	}
 	add(wfFieldGoal, strings.Join(goalRows, "\n"))
 	add(wfFieldDone, row(wfFieldDone, "Done when", in(wfFieldDone)))
-	add(wfFieldProfile, row(wfFieldProfile, "Profile", in(wfFieldProfile)))
-	add(wfFieldCheck, row(wfFieldCheck, "Check", in(wfFieldCheck)))
-	body = append(body, "")
 
-	preset := "none configured: type the roles below"
-	arrows := ""
-	if len(d.presets) > 0 {
-		preset = "preset: " + d.presetName()
-		arrows = "◀ ▶"
+	title := lipgloss.NewStyle().Bold(true).Foreground(ColorAccent).Render(truncateDisplay(d.kind.Title, max(inner-lipgloss.Width(d.kind.Price)-2, 8), "…"))
+	head := []string{title + "  " + lipgloss.NewStyle().Foreground(ColorYellow).Render(d.kind.Price)}
+	for _, r := range wrapRows(d.kind.Agents(), inner) {
+		head = append(head, label.Render(r))
 	}
-	presetText := truncateDisplay(preset, max(fieldW-lipgloss.Width(arrows)-1, 8), "…")
-	pad := max(fieldW-lipgloss.Width(presetText)-lipgloss.Width(arrows), 1)
-	add(wfFieldPreset, row(wfFieldPreset, "Roles", presetText+strings.Repeat(" ", pad)+arrows))
-	add(wfFieldThink, row(wfFieldThink, "  think", in(wfFieldThink)))
-	add(wfFieldCode, row(wfFieldCode, "  code", in(wfFieldCode)))
-	add(wfFieldReview, row(wfFieldReview, "  review", in(wfFieldReview)))
-	body = append(body, label.Render(padRight("  verify", labelW))+truncateDisplay(d.verifySummary(), fieldW, "…"))
-	add(wfFieldFixLimit, row(wfFieldFixLimit, "Fix limit", in(wfFieldFixLimit)))
-
-	head := []string{lipgloss.NewStyle().Bold(true).Foreground(ColorAccent).Render("New workflow"), ""}
-	var foot []string
-	foot = append(foot, "")
+	head = append(head, "")
+	foot := []string{""}
 	if d.err != "" {
 		foot = append(foot, lipgloss.NewStyle().Foreground(ColorRed).Render(strings.Join(wrapRows(d.err, inner), "\n")))
 	}
-	hint := "Tab next · Enter start · ctrl+s start (from Goal) · ◀ ▶ preset · Esc cancel"
+	hint := "Tab next · Enter start · ctrl+s start (from Goal) · Esc cancel"
 	if d.creating {
 		hint = "creating…"
 	}
-	foot = append(foot, label.Render(truncateDisplay(hint, inner, "…")),
-		label.Render(truncateDisplay("roles: tool[:account[:model[:effort]]]; empty think = no planner", inner, "…")))
+	foot = append(foot, label.Render(truncateDisplay(hint, inner, "…")))
+	for _, r := range wrapRows(workflowPriceNote, inner) {
+		foot = append(foot, label.Render(r))
+	}
 	box := renderFittedDialog(style, centeredDialogHeight(d.height), dialogSections{head: head, body: body, focus: focusRow, foot: foot})
 	if d.width <= 0 || d.height <= 0 {
 		return box
 	}
 	return centerInScreen(box, d.width, d.height)
-}
-
-// verifySummary says what the verifier will run, from the form alone.
-func (d *workflowDialog) verifySummary() string {
-	var parts []string
-	if n := strings.TrimSpace(d.profile.Value()); n != "" {
-		parts = append(parts, "profile "+n)
-	}
-	if c := strings.TrimSpace(d.check.Value()); c != "" {
-		name, _, _ := strings.Cut(c, "=")
-		parts = append(parts, "check "+strings.TrimSpace(name))
-	}
-	if len(parts) == 0 {
-		return "nothing yet: add a profile or a check"
-	}
-	return strings.Join(parts, " + ")
 }

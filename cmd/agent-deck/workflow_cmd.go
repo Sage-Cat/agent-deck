@@ -21,11 +21,18 @@ import (
 func printWorkflowHelp() {
 	fmt.Println(`Usage: agent-deck workflow <command> [options]
 
-Run one task through an implementer, a program-run verification and an
-independent review to a local integration commit with evidence.
+Run one task through a built-in workflow: a fixed set of agents under one
+lead agent, whose session is the parent of the others (see "kinds"), or
+through an implementer, a program-run verification and an independent review
+with chosen roles. Code workflows end in a local integration commit with
+evidence.
 
 Commands:
-  create       Create a workflow (it starts when the controller runs)
+  kinds        List the built-in workflows with their agents and rough price
+  create       Create a workflow (it starts when the controller runs);
+               --kind review|review-deep --target <ref> --against <ref>
+               reviews the change since their merge base;
+               --kind code --goal <text> --check NAME=CMD implements it
   run          Run the controller: advance every workflow until interrupted (--once: one pass)
   list         List workflows
   status <id>  Show one workflow: phase, attempts, evidence, reason
@@ -33,7 +40,8 @@ Commands:
   resume <id>  Allow new steps again
   cancel <id>  Stop this workflow's sessions; keep worktrees, commits and evidence
   retry <id>   Start a new attempt of the blocked or waiting step
-               (--code/--review/--think <assignment> to run it with another assignment)
+               (--code/--review/--think <assignment> to run it with another assignment;
+               --step <attempt id> to pick one when several wait)
   assign <id> --role code|review|think <assignment>
                Change a role's assignment for steps that have not started
   report <id>  Export report.json and report.md (--out <dir>)
@@ -76,6 +84,8 @@ func handleWorkflow(profile string, args []string) {
 		err = workflowReleaseLease(profile, args[1:])
 	case "presets":
 		err = workflowPresets(args[1:])
+	case "kinds":
+		err = workflowKinds(args[1:])
 	case "exec-check":
 		err = workflowExecCheck(args[1:])
 	default:
@@ -117,7 +127,8 @@ func workflowCreate(profile string, args []string) error {
 	goal := fs.String("goal", "", "What to achieve")
 	goalFile := fs.String("goal-file", "", "Read the goal from a file")
 	doneWhen := fs.String("done-when", "", "Acceptance criteria in words")
-	kind := fs.String("kind", "feature", "feature, bugfix, refactor or docs")
+	kind := fs.String("kind", "feature", "A built-in workflow (code, review, review-deep; see `workflow kinds`), or feature, bugfix, refactor or docs for an implementation workflow with chosen roles")
+	against := fs.String("against", "", "Built-in review: the ref --target is reviewed against (default: origin/HEAD, else main or master)")
 	title := fs.String("title", "", "Short title (default: first line of the goal)")
 	profName := fs.String("profile", "", "Workflow profile name (<config>/workflow-profiles/<name>.toml)")
 	profFile := fs.String("profile-file", "", "Workflow profile file")
@@ -163,12 +174,21 @@ func workflowCreate(profile string, args []string) error {
 		}
 		prof.Checks = append(prof.Checks, workflow.Check{Name: name, Argv: []string{"sh", "-c", cmd}})
 	}
+	k, builtIn := workflow.LookupKind(*kind)
+	if builtIn && !k.Code {
+		return workflowCreateKind(profile, k, *repo, *title, *target, *against, *goal, *doneWhen, *jsonOut)
+	}
 	cfg, err := session.LoadUserConfig()
 	if err != nil {
 		return fmt.Errorf("loading config: %w", err)
 	}
-	roles, presetUsed, err := workflow.ResolveRoles(cfg.Workflow, workflow.RoleChoice{Preset: *preset, Think: *think, Code: *code, Review: *review})
-	if err != nil {
+	var roles workflow.Roles
+	presetUsed := ""
+	if builtIn {
+		if *preset != "" || *think != "" || *code != "" || *review != "" {
+			return fmt.Errorf("workflow %s has fixed agents: drop --preset, --think, --code and --review, or use --kind feature", k.ID)
+		}
+	} else if roles, presetUsed, err = workflow.ResolveRoles(cfg.Workflow, workflow.RoleChoice{Preset: *preset, Think: *think, Code: *code, Review: *review}); err != nil {
 		return err
 	}
 	if *fixLimit < 0 {
@@ -185,7 +205,7 @@ func workflowCreate(profile string, args []string) error {
 		return err
 	}
 	w, err := c.Create(context.Background(), workflow.CreateOptions{Title: *title, Repo: repoAbs, TargetRef: *target, Goal: *goal,
-		DoneWhen: *doneWhen, Kind: *kind, Profile: prof, ProfileName: prof.Name, Roles: roles, Preset: presetUsed, FixLimit: &limit})
+		DoneWhen: *doneWhen, Kind: *kind, Against: *against, Profile: prof, ProfileName: prof.Name, Roles: roles, Preset: presetUsed, FixLimit: &limit})
 	if err != nil {
 		return err
 	}
@@ -198,6 +218,54 @@ func workflowCreate(profile string, args []string) error {
 		fmt.Printf("  think:  %s\n", w.Roles.Think)
 	}
 	fmt.Printf("  code:   %s\n  review: %s\nRun `agent-deck workflow run` to start it.\n", w.Roles.Code, w.Roles.Review)
+	return nil
+}
+
+// workflowCreateKind creates a built-in workflow: its agents are fixed, so
+// it takes only the task and what to work on.
+func workflowCreateKind(profile string, k workflow.Kind, repo, title, target, against, goal, doneWhen string, jsonOut bool) error {
+	c, done, err := openWorkflowController(profile)
+	if err != nil {
+		return err
+	}
+	defer done()
+	repoAbs, err := filepath.Abs(repo)
+	if err != nil {
+		return err
+	}
+	w, err := c.Create(context.Background(), workflow.CreateOptions{Title: title, Repo: repoAbs, TargetRef: target,
+		Against: against, Goal: goal, DoneWhen: doneWhen, Kind: k.ID})
+	if err != nil {
+		return err
+	}
+	if jsonOut {
+		return printWorkflowJSON(map[string]any{"success": true, "id": w.ID, "kind": k.ID, "title": w.Title, "repo": w.RepoPath,
+			"target": w.TargetRef, "base_commit": w.BaseCommit, "state": w.State, "agents": k.Agents(), "result": c.ResultPath(w)})
+	}
+	fmt.Printf("Created %s workflow %s (%s): %s against %.12s\n", k.Title, w.ID, w.Title, w.TargetRef, w.BaseCommit)
+	fmt.Printf("  agents: %s\n  result: %s\nRun `agent-deck workflow run` to start it.\n", k.Agents(), c.ResultPath(w))
+	return nil
+}
+
+func workflowKinds(args []string) error {
+	fs := flag.NewFlagSet("workflow kinds", flag.ContinueOnError)
+	jsonOut := fs.Bool("json", false, "Output as JSON")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	kinds := workflow.Catalog()
+	if *jsonOut {
+		out := []map[string]any{}
+		for _, k := range kinds {
+			out = append(out, map[string]any{"id": k.ID, "title": k.Title, "summary": k.Summary, "price": k.Price,
+				"agents": k.Agents(), "lead": k.Lead.Assignment})
+		}
+		return printWorkflowJSON(out)
+	}
+	for _, k := range kinds {
+		fmt.Printf("%-12s %s  %s\n  %s\n  agents: %s\n\n", k.ID, k.Title, k.Price, k.Summary, k.Agents())
+	}
+	fmt.Println("Prices are rough estimates at list API prices; subscription use is not billed this way.")
 	return nil
 }
 
@@ -273,7 +341,7 @@ func workflowJSON(w *workflow.Workflow) map[string]any {
 func workflowStatus(profile string, args []string) error {
 	fs := flag.NewFlagSet("workflow status", flag.ContinueOnError)
 	jsonOut := fs.Bool("json", false, "Output as JSON")
-	if err := fs.Parse(reorderPositionalLast(args)); err != nil {
+	if err := fs.Parse(reorderPositionalLast(fs, args)); err != nil {
 		return err
 	}
 	if fs.NArg() != 1 {
@@ -314,6 +382,11 @@ func workflowStatus(profile string, args []string) error {
 			})
 		}
 		out["attempts"] = list
+		if len(tasks) > 0 && workflow.IsReviewKind(tasks[0].Kind) {
+			out["kind"], out["result"] = tasks[0].Kind, c.ResultPath(w)
+		} else if len(tasks) > 0 && workflow.IsCatalogKind(tasks[0].Kind) {
+			out["kind"] = tasks[0].Kind
+		}
 		if len(tasks) > 0 {
 			out["task"] = map[string]any{"id": tasks[0].ID, "phase": tasks[0].Phase, "exec_state": tasks[0].ExecState,
 				"acceptance": tasks[0].Acceptance, "fix_iterations": tasks[0].FixIterations}
@@ -332,6 +405,11 @@ func workflowStatus(profile string, args []string) error {
 	}
 	if w.ResultCommit != "" {
 		fmt.Printf("  result   %s on %s (%s)\n", shortCommit(w.ResultCommit), w.ResultBranch, w.Verification)
+	}
+	if len(tasks) > 0 && workflow.IsReviewKind(tasks[0].Kind) {
+		fmt.Printf("  kind     %s\n  result   %s\n", tasks[0].Kind, c.ResultPath(w))
+	} else if len(tasks) > 0 && workflow.IsCatalogKind(tasks[0].Kind) {
+		fmt.Printf("  kind     %s\n", tasks[0].Kind)
 	}
 	tw := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
 	fmt.Fprintln(tw, "\n  #\tROLE\tPHASE\tSTATE\tVERDICT\tWHO\tCOMMIT\tSESSION")
@@ -363,18 +441,40 @@ func shortCommit(c string) string {
 	return c
 }
 
-// reorderPositionalLast moves non-flag arguments after the flags so the
-// standard flag package sees "status <id> --json" like "status --json <id>".
-func reorderPositionalLast(args []string) []string {
+// reorderPositionalLast moves positional arguments after the flags, so
+// "status <id> --json" parses like "status --json <id>". A flag that takes a
+// value keeps it: "retry <id> --step <attempt>".
+func reorderPositionalLast(fs *flag.FlagSet, args []string) []string {
 	var flags, pos []string
-	for _, a := range args {
-		if strings.HasPrefix(a, "-") {
-			flags = append(flags, a)
-		} else {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			pos = append(pos, args[i+1:]...)
+			break
+		}
+		if !strings.HasPrefix(a, "-") || a == "-" {
 			pos = append(pos, a)
+			continue
+		}
+		flags = append(flags, a)
+		name := strings.TrimLeft(a, "-")
+		if strings.Contains(name, "=") {
+			continue
+		}
+		if f := fs.Lookup(name); f != nil && !isBoolFlag(f) && i+1 < len(args) {
+			i++
+			flags = append(flags, args[i])
 		}
 	}
-	return append(flags, pos...)
+	if len(pos) == 0 {
+		return flags
+	}
+	return append(append(flags, "--"), pos...)
+}
+
+func isBoolFlag(f *flag.Flag) bool {
+	b, ok := f.Value.(interface{ IsBoolFlag() bool })
+	return ok && b.IsBoolFlag()
 }
 
 // workflowExecCheck is the verifier: it runs the checks of one spec file and
@@ -431,7 +531,7 @@ func workflowOneID(profile, verb string, args []string) error {
 func workflowCancel(profile string, args []string) error {
 	fs := flag.NewFlagSet("workflow cancel", flag.ContinueOnError)
 	jsonOut := fs.Bool("json", false, "Output as JSON")
-	if err := fs.Parse(reorderPositionalLast(args)); err != nil {
+	if err := fs.Parse(reorderPositionalLast(fs, args)); err != nil {
 		return err
 	}
 	if fs.NArg() != 1 {
@@ -464,13 +564,14 @@ func workflowRetry(profile string, args []string) error {
 		"review": fs.String("review", "", "Run the retried review step with this assignment"),
 		"think":  fs.String("think", "", "Run the retried planning step with this assignment"),
 	}
-	if err := fs.Parse(reorderPositionalLast(args)); err != nil {
+	step := fs.String("step", "", "The attempt id of the step to retry, when several are blocked or waiting")
+	if err := fs.Parse(reorderPositionalLast(fs, args)); err != nil {
 		return err
 	}
 	if fs.NArg() != 1 {
 		return fmt.Errorf("usage: agent-deck workflow retry <id> [--code|--review|--think <assignment>]")
 	}
-	var opts workflow.RetryOptions
+	opts := workflow.RetryOptions{Attempt: *step}
 	for _, v := range specs {
 		if *v == "" {
 			continue
@@ -500,7 +601,7 @@ func workflowRetry(profile string, args []string) error {
 func workflowAssign(profile string, args []string) error {
 	fs := flag.NewFlagSet("workflow assign", flag.ContinueOnError)
 	role := fs.String("role", "", "code, review or think")
-	if err := fs.Parse(reorderPositionalLast(args)); err != nil {
+	if err := fs.Parse(reorderPositionalLast(fs, args)); err != nil {
 		return err
 	}
 	if fs.NArg() != 2 {
@@ -526,7 +627,7 @@ func workflowReport(profile string, args []string) error {
 	fs := flag.NewFlagSet("workflow report", flag.ContinueOnError)
 	out := fs.String("out", "", "Directory for report.json and report.md (default: the workflow's directory)")
 	jsonOut := fs.Bool("json", false, "Print the report as JSON instead of writing files")
-	if err := fs.Parse(reorderPositionalLast(args)); err != nil {
+	if err := fs.Parse(reorderPositionalLast(fs, args)); err != nil {
 		return err
 	}
 	if fs.NArg() != 1 {

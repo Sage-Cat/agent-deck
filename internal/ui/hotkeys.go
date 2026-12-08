@@ -88,7 +88,8 @@ const (
 	hotkeyAgentsPanel = "agents_panel"
 	// hotkeyWorkflows opens the Workflows panel: the profile's agent
 	// workflows, the selected one's steps and evidence, and the actions on it
-	// (pause, cancel, retry, export, open, diff). Every letter is taken (see
+	// (pause, cancel, retry, export, open, diff). It also lists the built-in
+	// workflows; Enter on one opens its form. Every letter is taken (see
 	// hotkeyReportProblem); "alt+f" (flow) is a chord no main-screen action,
 	// dialog or attach-loop intercept uses.
 	hotkeyWorkflows = "workflows"
