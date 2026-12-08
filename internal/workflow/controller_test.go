@@ -81,7 +81,14 @@ type fakeSessions struct {
 	think  func(f *fakeSessions, s *fakeSession)
 	code   func(f *fakeSessions, s *fakeSession)
 	review func(f *fakeSessions, s *fakeSession)
+	// kinds: a launch or a send of a catalog kind's agent; nil means the
+	// session just sits there.
+	agent   func(f *fakeSessions, s *fakeSession)
+	sends   []fakeSend
+	sendErr error
 }
+
+type fakeSend struct{ id, file string }
 
 type fakeSession struct {
 	id, title string
@@ -129,8 +136,31 @@ func (f *fakeSessions) Launch(ctx context.Context, spec LaunchSpec) (LaunchResul
 		f.code(f, s)
 	case strings.HasSuffix(spec.Title, "-review") && f.review != nil:
 		f.review(f, s)
+	case f.agent != nil:
+		f.agent(f, s)
 	}
 	return LaunchResult{SessionID: s.id}, nil
+}
+
+func (f *fakeSessions) Send(ctx context.Context, id, file string) error {
+	f.mu.Lock()
+	s, ok := f.sessions[id]
+	if f.sendErr != nil {
+		f.mu.Unlock()
+		return f.sendErr
+	}
+	f.sends = append(f.sends, fakeSend{id: id, file: file})
+	if ok {
+		s.info.Status = "running"
+	}
+	f.mu.Unlock()
+	if !ok {
+		return fmt.Errorf("no session %s", id)
+	}
+	if f.agent != nil {
+		f.agent(f, s)
+	}
+	return nil
 }
 
 func (f *fakeSessions) Find(ctx context.Context, title string) (string, bool, error) {

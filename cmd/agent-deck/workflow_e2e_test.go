@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -9,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/asheshgoplani/agent-deck/internal/workflow"
 )
 
 // The workflow e2e drives the real binary in a throwaway profile: real tmux,
@@ -308,4 +311,82 @@ func writeProfile(t *testing.T, dir, body string) string {
 	p := filepath.Join(dir, "profile.toml")
 	writeFile(t, p, body, 0o600)
 	return p
+}
+
+// A review workflow's lead is a top-level session in the repository's
+// group; every other agent is its sub-session, kept in its group and not
+// reporting its turns to it; a later lead step reaches the lead as a new
+// message. This runs the session adapter against the real binary.
+func TestWorkflowE2E_LeadParentsSubSessionsAndGetsLaterSteps(t *testing.T) {
+	e := newWorkflowE2E(t)
+	ctx := context.Background()
+	s := &workflow.AgentDeckSessions{Exe: e.bin, Profile: deliveryE2EProfile, Env: e.env}
+	dir := func(name string) string {
+		d := filepath.Join(e.root, "proj", name)
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	leadDir, childDir, msgDir := dir("lead"), dir("child"), dir("msgs")
+	msg := func(name, text string) string {
+		p := filepath.Join(msgDir, name)
+		writeFile(t, p, text, 0o600)
+		return p
+	}
+	t0 := time.Now()
+	lead, err := s.Launch(ctx, workflow.LaunchSpec{Title: "Review: timer (wf00000001)", Path: leadDir, Group: "proj",
+		Tool: "claude", MessageFile: msg("m1", "WFE2E-LEAD-STEP-1")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	child, err := s.Launch(ctx, workflow.LaunchSpec{Title: "wf00000001-02-review-sonnet", Path: childDir, Tool: "claude",
+		MessageFile: msg("m2", "WFE2E-CHILD"), Parent: lead.SessionID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("two launches took %s", time.Since(t0))
+	show := func(id string) map[string]any {
+		var m map[string]any
+		if err := json.Unmarshal([]byte(e.mustRun("session", "show", id, "--json")), &m); err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	l, c := show(lead.SessionID), show(child.SessionID)
+	if l["parent_session_id"] != "" || l["group"] != "proj" {
+		t.Fatalf("lead: parent %v group %v, want top level in proj", l["parent_session_id"], l["group"])
+	}
+	if c["parent_session_id"] != lead.SessionID || c["group"] != "proj" || c["no_transition_notify"] != true {
+		t.Fatalf("child: parent %v group %v no_transition_notify %v", c["parent_session_id"], c["group"], c["no_transition_notify"])
+	}
+	transcript := func() string {
+		p, err := os.ReadFile(filepath.Join(leadDir, ".fake", "transcript"))
+		if err != nil {
+			return ""
+		}
+		b, _ := os.ReadFile(string(p))
+		return string(b)
+	}
+	waitFor := func(what string) {
+		t.Helper()
+		deadline := time.Now().Add(60 * time.Second)
+		for !strings.Contains(transcript(), what) {
+			if time.Now().After(deadline) {
+				t.Fatalf("the lead never got %s; transcript:\n%s", what, transcript())
+			}
+			time.Sleep(200 * time.Millisecond)
+		}
+	}
+	waitFor("WFE2E-LEAD-STEP-1")
+	t.Logf("first prompt seen after %s", time.Since(t0))
+	start := time.Now()
+	if err := s.Send(ctx, lead.SessionID, msg("m3", "WFE2E-LEAD-STEP-2")); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("send took %s", time.Since(start))
+	waitFor("WFE2E-LEAD-STEP-2")
+	if strings.Contains(transcript(), "WFE2E-CHILD") {
+		t.Fatal("the child's prompt reached the lead")
+	}
 }

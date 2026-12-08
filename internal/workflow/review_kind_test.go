@@ -1,0 +1,547 @@
+package workflow
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/asheshgoplani/agent-deck/internal/session"
+)
+
+// reviewCrew plays the agents of a review workflow in the fake sessions.
+type reviewCrew struct {
+	t *testing.T
+	c *Controller
+	// findings each peer reports, by the label in its session title.
+	findings map[string][]PeerFinding
+	// probes the lead asks for in its rulings.
+	probes []Probe
+	// blockPeer makes the peer with this label report it cannot review.
+	blockPeer string
+	// silent makes these labels write nothing.
+	silent map[string]bool
+	seen   []string // "<role>/<phase>" in the order the agents ran
+}
+
+func newReviewHarness(t *testing.T) (*harness, *reviewCrew) {
+	t.Helper()
+	h := newHarness(t)
+	gitT(t, h.repo, "checkout", "-q", "-b", "topic")
+	writeT(t, filepath.Join(h.repo, "timer.c"), "void arm(void) {}\n")
+	gitT(t, h.repo, "add", "timer.c")
+	gitT(t, h.repo, "commit", "-q", "-m", "timer")
+	crew := &reviewCrew{t: t, c: h.c, silent: map[string]bool{}, findings: map[string][]PeerFinding{
+		"sol":    {{Claim: "the timer is armed twice on retry", Location: "timer.c:1", Trigger: "retry after failure"}},
+		"sonnet": {{Claim: "arm() ignores the clear request", Location: "timer.c:1"}},
+	}}
+	h.f.agent = crew.act
+	return h, crew
+}
+
+func (h *harness) createReview(kind string) *Workflow {
+	h.t.Helper()
+	w, err := h.c.Create(context.Background(), CreateOptions{Repo: h.repo, Kind: kind, Against: "main",
+		Goal: "review the timer change", DoneWhen: "every significant finding has a status"})
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return w
+}
+
+// attemptForSession is the newest unfinished attempt behind a session title.
+func attemptForSession(t *testing.T, c *Controller, s *fakeSession) *Attempt {
+	t.Helper()
+	views, err := c.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range views {
+		for i := len(v.Attempts) - 1; i >= 0; i-- {
+			if a := v.Attempts[i]; a.SessionTitle == s.title && !a.ExecState.Terminal() {
+				return a
+			}
+		}
+	}
+	t.Fatalf("no unfinished attempt for session %q", s.title)
+	return nil
+}
+
+func labelOf(title string) string { return title[strings.LastIndex(title, "-")+1:] }
+
+func (r *reviewCrew) write(path string, v any) {
+	r.t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	writeT(r.t, path, string(b))
+}
+
+func (r *reviewCrew) act(f *fakeSessions, s *fakeSession) {
+	t := r.t
+	a := attemptForSession(t, r.c, s)
+	r.seen = append(r.seen, string(a.Role)+"/"+string(a.Phase))
+	report := filepath.Join(a.ArtifactsDir, ReportFile)
+	defer func() { s.info.Status = "waiting" }()
+	switch {
+	case a.Role == RolePeer:
+		label := labelOf(s.title)
+		if r.silent[label] {
+			return
+		}
+		rep := PeerReport{SchemaVersion: 1, ReportType: "peer_review", WorkflowID: a.WorkflowID, AttemptID: a.ID, Status: "done",
+			Summary: "reviewed", Coverage: Coverage{Checked: "timer.c"}, Findings: r.findings[label]}
+		if label == r.blockPeer {
+			rep.Status, rep.Summary = "blocked", "cannot read the checkout"
+		}
+		r.write(report, rep)
+	case a.Role == RoleLead && a.Phase == PhaseRiskmap:
+		writeT(t, filepath.Join(a.ArtifactsDir, "riskmap.md"), "- timer lifetime\n")
+		r.write(report, StepReport{SchemaVersion: 1, ReportType: "riskmap", WorkflowID: a.WorkflowID, AttemptID: a.ID, Status: "done"})
+	case a.Role == RoleLead && a.Phase == PhaseArbitrate:
+		var reg Register
+		if err := readJSONLoose(filepath.Join(a.ArtifactsDir, "register.json"), &reg); err != nil {
+			t.Fatal(err)
+		}
+		rep := ArbitrationReport{SchemaVersion: 1, ReportType: "arbitration", WorkflowID: a.WorkflowID, AttemptID: a.ID,
+			Status: "done", Summary: "ruled", Probes: r.probes}
+		for _, f := range reg.Findings {
+			rep.Findings = append(rep.Findings, Ruling{ID: f.ID, Status: RulingConfirmed, Significant: true, Reason: "seen in code"})
+		}
+		if len(r.probes) == 0 {
+			writeT(t, r.c.ResultPath(&Workflow{ID: a.WorkflowID}), "1. Recommendation: fix F1\n")
+		}
+		r.write(report, rep)
+	case a.Role == RoleProbe:
+		r.write(report, ProbeReport{SchemaVersion: 1, ReportType: "probe", WorkflowID: a.WorkflowID, AttemptID: a.ID, Status: "done",
+			Results: []ProbeResult{{ID: "P1", Outcome: "confirmed", Answer: "armed twice"}}})
+	case a.Role == RoleLead && a.Phase == PhaseReport:
+		writeT(t, r.c.ResultPath(&Workflow{ID: a.WorkflowID}), "1. Recommendation: fix F1, confirmed by P1\n")
+		r.write(report, StepReport{SchemaVersion: 1, ReportType: "final", WorkflowID: a.WorkflowID, AttemptID: a.ID, Status: "done"})
+	}
+}
+
+func launchesWithPrefix(f *fakeSessions, prefix string) []LaunchSpec {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []LaunchSpec
+	for _, l := range f.launches {
+		if strings.HasPrefix(l.Title, prefix) {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+func TestReview_LeadIsParentOfEveryOtherSession(t *testing.T) {
+	h, crew := newReviewHarness(t)
+	w := h.createReview(KindReview)
+	if got := h.run(w.ID, 20); got.State != StateReady {
+		t.Fatalf("state %s (%s), want ready", got.State, got.Reason)
+	}
+	v, err := h.c.Load(w.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.Kind != KindReview || v.LeadSessionID == "" {
+		t.Fatalf("view kind %q lead %q", v.Kind, v.LeadSessionID)
+	}
+	h.f.mu.Lock()
+	launches := append([]LaunchSpec(nil), h.f.launches...)
+	sends := append([]fakeSend(nil), h.f.sends...)
+	h.f.mu.Unlock()
+	if len(launches) != 3 {
+		t.Fatalf("%d launches, want the lead and two reviewers: %+v", len(launches), launches)
+	}
+	lead := launches[0]
+	if lead.Parent != "" || lead.Group != session.GroupPathForProject(h.repo) || !strings.Contains(lead.Title, w.ID) {
+		t.Fatalf("lead launch %+v: want top level, in the repository's group, titled with the workflow id", lead)
+	}
+	if lead.Model != "claude-opus-5-5" || lead.Effort != "high" {
+		t.Fatalf("lead runs %s/%s", lead.Model, lead.Effort)
+	}
+	models := map[string]bool{}
+	for _, l := range launches[1:] {
+		if l.Parent != v.LeadSessionID || l.Group != "" {
+			t.Fatalf("reviewer %s: parent %q group %q, want a sub-session of %s", l.Title, l.Parent, l.Group, v.LeadSessionID)
+		}
+		models[l.Model] = true
+	}
+	if !models["gpt-6.2-sol"] || !models["claude-sonnet-5-5"] {
+		t.Fatalf("reviewers %v", models)
+	}
+	if len(sends) != 1 || sends[0].id != v.LeadSessionID {
+		t.Fatalf("sends %+v, want the rulings step sent to the lead", sends)
+	}
+	// The risk map comes before the rulings, the rulings after both reviews.
+	if crew.seen[0] != "lead/riskmap" || crew.seen[len(crew.seen)-1] != "lead/arbitrate" {
+		t.Fatalf("order %v", crew.seen)
+	}
+	b, err := os.ReadFile(v.ResultPath)
+	if err != nil || !strings.Contains(string(b), "Recommendation") {
+		t.Fatalf("result %q, %v", b, err)
+	}
+	// The lead stays open for questions about the result.
+	if info, _ := h.f.Info(context.Background(), v.LeadSessionID); sessionEnded(info) {
+		t.Fatal("the lead's session was stopped at ready")
+	}
+}
+
+func TestReview_RegisterIsNeutral(t *testing.T) {
+	h, _ := newReviewHarness(t)
+	w := h.createReview(KindReview)
+	h.run(w.ID, 20)
+	v, err := h.c.Load(w.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	arb := lastFinished(v.Attempts, RoleLead, PhaseArbitrate)
+	b, err := os.ReadFile(filepath.Join(arb.ArtifactsDir, "register.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg := string(b)
+	for _, leak := range []string{"sol", "sonnet", "gpt", "claude", "opus"} {
+		if strings.Contains(strings.ToLower(reg), leak) {
+			t.Fatalf("register names %q: %s", leak, reg)
+		}
+	}
+	if !strings.Contains(reg, `"F1"`) || !strings.Contains(reg, `"F2"`) || !strings.Contains(reg, `"R1"`) {
+		t.Fatalf("register without neutral ids: %s", reg)
+	}
+	// Who found what is in the history, not in a file next to the lead's.
+	events, err := h.c.Store.View().Events(w.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mapping string
+	for _, e := range events {
+		if e.Kind == "register" {
+			mapping = e.Detail
+		}
+	}
+	var m map[string]map[string]string
+	if err := json.Unmarshal([]byte(mapping), &m); err != nil || m["F1"]["label"] == "" || m["R1"]["model"] == "" {
+		t.Fatalf("register event %q: %v", mapping, err)
+	}
+	err = filepath.WalkDir(filepath.Join(h.c.Root, w.ID), func(p string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && strings.Contains(strings.ToLower(d.Name()), "register-map") {
+			t.Errorf("a register map file is on disk: %s", p)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestReview_ProbeRoundEndsWithFinalStep(t *testing.T) {
+	h, crew := newReviewHarness(t)
+	crew.probes = []Probe{{ID: "P1", Question: "is the timer armed twice after retry?", FindingIDs: []string{"F1"}}}
+	w := h.createReview(KindReview)
+	if got := h.run(w.ID, 30); got.State != StateReady {
+		t.Fatalf("state %s (%s), want ready", got.State, got.Reason)
+	}
+	v, _ := h.c.Load(w.ID)
+	probes := launchesWithPrefix(h.f, w.ID)
+	var probe *LaunchSpec
+	for i := range probes {
+		if strings.Contains(probes[i].Title, "-check-") {
+			probe = &probes[i]
+		}
+	}
+	if probe == nil || probe.Parent != v.LeadSessionID || probe.Model != "gpt-6.2-astra" {
+		t.Fatalf("probe launch %+v, want astra under the lead", probe)
+	}
+	if got := strings.Join(crew.seen[len(crew.seen)-3:], " "); got != "lead/arbitrate probe/probe lead/report" {
+		t.Fatalf("last steps %q", got)
+	}
+	if len(h.f.sends) != 2 {
+		t.Fatalf("%d sends, want rulings and final", len(h.f.sends))
+	}
+	b, _ := os.ReadFile(v.ResultPath)
+	if !strings.Contains(string(b), "P1") {
+		t.Fatalf("result %q is not the final one", b)
+	}
+}
+
+func TestReview_DeepKindUsesAstraAsLead(t *testing.T) {
+	h, crew := newReviewHarness(t)
+	crew.findings["opus"] = crew.findings["sonnet"]
+	w := h.createReview(KindReviewDeep)
+	if got := h.run(w.ID, 20); got.State != StateReady {
+		t.Fatalf("state %s (%s), want ready", got.State, got.Reason)
+	}
+	h.f.mu.Lock()
+	defer h.f.mu.Unlock()
+	if l := h.f.launches[0]; l.Model != "gpt-6.2-astra" || l.Tool != "codex" || l.Parent != "" {
+		t.Fatalf("deep lead %+v", l)
+	}
+}
+
+func TestReview_BlockedReviewerHoldsTheWorkflowAndRetryRelaunchesIt(t *testing.T) {
+	h, crew := newReviewHarness(t)
+	crew.blockPeer = "sonnet"
+	w := h.createReview(KindReview)
+	got := h.run(w.ID, 20)
+	if got.State != StateBlocked || !strings.Contains(got.Reason, "cannot read the checkout") {
+		t.Fatalf("state %s (%s), want blocked by the reviewer", got.State, got.Reason)
+	}
+	v, _ := h.c.Load(w.ID)
+	// The other reviewer and the risk map finished meanwhile; nothing moved on.
+	if lastFinished(v.Attempts, RoleLead, PhaseRiskmap) == nil || len(peerResults(mustKind(t, KindReview), v.Attempts)) != 1 {
+		t.Fatalf("parallel steps did not finish: %+v", v.Attempts)
+	}
+	if v.Workflow.Phase != PhaseReview || len(h.f.sends) != 0 {
+		t.Fatal("the rulings started without every review")
+	}
+	crew.blockPeer = ""
+	next, err := h.c.Retry(context.Background(), w.ID, RetryOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if next.Role != RolePeer || !strings.HasSuffix(next.SessionTitle, "-review-sonnet") || next.Assignment.Model != "claude-sonnet-5-5" {
+		t.Fatalf("retried %+v", next)
+	}
+	if got := h.run(w.ID, 20); got.State != StateReady {
+		t.Fatalf("after retry: state %s (%s)", got.State, got.Reason)
+	}
+	if n := len(launchesWithPrefix(h.f, next.ID)); n != 1 {
+		t.Fatalf("retried reviewer launched %d times", n)
+	}
+}
+
+func mustKind(t *testing.T, id string) Kind {
+	t.Helper()
+	k, ok := LookupKind(id)
+	if !ok {
+		t.Fatalf("no kind %s", id)
+	}
+	return k
+}
+
+func TestReview_WaitingAndBlockedStepsDeriveTheWorkflowState(t *testing.T) {
+	h, crew := newReviewHarness(t)
+	crew.blockPeer = "sonnet"
+	crew.silent["sol"] = true
+	h.c.TurnGrace = time.Nanosecond // a turn that ends without a report needs the user at once
+	w := h.createReview(KindReview)
+	got := h.run(w.ID, 20)
+	if got.State != StateBlocked {
+		t.Fatalf("state %s, want blocked (one reviewer blocked, one waiting)", got.State)
+	}
+	// Retrying the blocked one leaves the waiting one: the workflow still
+	// needs the user, it must not look active.
+	crew.blockPeer = ""
+	if _, err := h.c.Retry(context.Background(), w.ID, RetryOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.run(w.ID, 20); got.State != StateWaitingInput {
+		t.Fatalf("state %s (%s), want waiting for the silent reviewer", got.State, got.Reason)
+	}
+	// A step can be picked by id; a finished one cannot.
+	v, _ := h.c.Load(w.ID)
+	if _, err := h.c.Retry(context.Background(), w.ID, RetryOptions{Attempt: v.Attempts[0].ID}); err == nil {
+		t.Fatal("retried a finished step")
+	}
+	next, err := h.c.Retry(context.Background(), w.ID, RetryOptions{Attempt: v.Attempts[1].ID})
+	if err != nil || next.PrevAttemptID != v.Attempts[1].ID {
+		t.Fatalf("retry by id: %+v, %v", next, err)
+	}
+}
+
+func TestReview_CancelStopsEverySessionOfTheWorkflow(t *testing.T) {
+	h, crew := newReviewHarness(t)
+	crew.silent["sol"] = true
+	w := h.createReview(KindReview)
+	h.run(w.ID, 5)
+	v, _ := h.c.Load(w.ID)
+	if lastFinished(v.Attempts, RoleLead, PhaseRiskmap) == nil {
+		t.Fatal("the risk map did not finish")
+	}
+	res, err := h.c.Cancel(context.Background(), w.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, s := range h.f.sessions {
+		if !sessionEnded(s.info) {
+			t.Fatalf("session %s (%s) still runs after cancel", id, s.title)
+		}
+	}
+	if len(res.Stopped) != 3 {
+		t.Fatalf("stopped %v, want the idle lead, the finished and the running reviewer", res.Stopped)
+	}
+}
+
+func TestReview_RestartAdoptsSessionsInsteadOfLaunchingTwice(t *testing.T) {
+	h, _ := newReviewHarness(t)
+	w := h.createReview(KindReview)
+	v, _ := h.c.Load(w.ID)
+	// A previous controller launched the lead and crashed before recording it.
+	if _, err := h.f.Launch(context.Background(), LaunchSpec{Title: v.Attempts[0].SessionTitle}); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.run(w.ID, 20); got.State != StateReady {
+		t.Fatalf("state %s (%s)", got.State, got.Reason)
+	}
+	if n := len(launchesWithPrefix(h.f, v.Attempts[0].SessionTitle)); n != 1 {
+		t.Fatalf("lead launched %d times", n)
+	}
+}
+
+func TestReview_FailedSendBlocksAndIsNeverRepeatedAlone(t *testing.T) {
+	h, _ := newReviewHarness(t)
+	h.f.sendErr = errors.New("delivery unconfirmed")
+	w := h.createReview(KindReview)
+	got := h.run(w.ID, 20)
+	if got.State != StateBlocked || !strings.Contains(got.Reason, "may not have arrived") {
+		t.Fatalf("state %s (%s)", got.State, got.Reason)
+	}
+	h.run(w.ID, 5)
+	if len(h.f.sends) != 0 {
+		t.Fatal("a failed send was repeated without the user")
+	}
+	h.f.sendErr = nil
+	if _, err := h.c.Retry(context.Background(), w.ID, RetryOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.run(w.ID, 20); got.State != StateReady {
+		t.Fatalf("after retry: state %s (%s)", got.State, got.Reason)
+	}
+}
+
+func TestReview_EndedLeadBlocksTheNextStep(t *testing.T) {
+	h, crew := newReviewHarness(t)
+	crew.silent["sol"] = true
+	w := h.createReview(KindReview)
+	h.run(w.ID, 5)
+	v, _ := h.c.Load(w.ID)
+	h.f.mu.Lock()
+	h.f.sessions[v.LeadSessionID].info.Status = "stopped"
+	h.f.mu.Unlock()
+	// The silent reviewer finishes now.
+	sol := v.Attempts[1]
+	crew.silent["sol"] = false
+	crew.act(h.f, h.f.sessions[sol.SessionID])
+	got := h.run(w.ID, 20)
+	if got.State != StateBlocked || !strings.Contains(got.Reason, "lead's session has ended") {
+		t.Fatalf("state %s (%s)", got.State, got.Reason)
+	}
+	if _, err := h.c.Retry(context.Background(), w.ID, RetryOptions{}); err == nil {
+		t.Fatal("retry sent a step to an ended lead")
+	}
+}
+
+func TestReview_DeletedLeadSaysTheReviewMustStartAgain(t *testing.T) {
+	h, crew := newReviewHarness(t)
+	crew.silent["sol"] = true
+	w := h.createReview(KindReview)
+	h.run(w.ID, 5)
+	v, _ := h.c.Load(w.ID)
+	h.f.mu.Lock()
+	delete(h.f.byTitle, h.f.sessions[v.LeadSessionID].title)
+	h.f.sessions[v.LeadSessionID].info = SessionInfo{ID: v.LeadSessionID}
+	h.f.mu.Unlock()
+	sol := v.Attempts[1]
+	crew.silent["sol"] = false
+	crew.act(h.f, h.f.sessions[sol.SessionID])
+	got := h.run(w.ID, 20)
+	if got.State != StateBlocked || !strings.Contains(got.Reason, "deleted") || strings.Contains(got.Reason, "start it again") {
+		t.Fatalf("state %s (%s), want blocked on the deleted lead", got.State, got.Reason)
+	}
+	if _, err := h.c.Retry(context.Background(), w.ID, RetryOptions{}); err == nil || !strings.Contains(err.Error(), "deleted") {
+		t.Fatalf("retry with the lead deleted: %v", err)
+	}
+}
+
+func TestReview_ArbitrationMustRuleOnEveryFinding(t *testing.T) {
+	h, _ := newReviewHarness(t)
+	h.f.agent = func(f *fakeSessions, s *fakeSession) {
+		a := attemptForSession(t, h.c, s)
+		if a.Role == RoleLead && a.Phase == PhaseArbitrate {
+			writeT(t, h.c.ResultPath(&Workflow{ID: a.WorkflowID}), "result\n")
+			b, _ := json.Marshal(ArbitrationReport{SchemaVersion: 1, ReportType: "arbitration", WorkflowID: a.WorkflowID,
+				AttemptID: a.ID, Status: "done", Findings: []Ruling{{ID: "F1", Status: RulingRefuted}}})
+			writeT(t, filepath.Join(a.ArtifactsDir, ReportFile), string(b))
+			s.info.Status = "waiting"
+			return
+		}
+		(&reviewCrew{t: t, c: h.c, silent: map[string]bool{}, findings: map[string][]PeerFinding{
+			"sol": {{Claim: "a", Location: "timer.c:1"}}, "sonnet": {{Claim: "b", Location: "timer.c:1"}}}}).act(f, s)
+	}
+	w := h.createReview(KindReview)
+	got := h.run(w.ID, 20)
+	if got.State != StateWaitingInput || !strings.Contains(got.Reason, "no ruling on F2") {
+		t.Fatalf("state %s (%s), want waiting for the missing ruling", got.State, got.Reason)
+	}
+}
+
+func TestReview_CreateRefusesAnEmptyChange(t *testing.T) {
+	h := newHarness(t)
+	_, err := h.c.Create(context.Background(), CreateOptions{Repo: h.repo, Kind: KindReview, Against: "main", Goal: "review"})
+	if err == nil || !strings.Contains(err.Error(), "nothing to review") {
+		t.Fatalf("err %v", err)
+	}
+	if _, err := h.c.Create(context.Background(), CreateOptions{Repo: h.repo, Against: "main", Goal: "x",
+		Roles: Roles{Code: Assignment{Tool: "codex"}, Review: Assignment{Tool: "claude"}}}); err == nil {
+		t.Fatal("an implementation workflow accepted a review base")
+	}
+}
+
+func TestReview_RetryRefusesReassignment(t *testing.T) {
+	h, crew := newReviewHarness(t)
+	crew.blockPeer = "sol"
+	w := h.createReview(KindReview)
+	h.run(w.ID, 20)
+	if _, err := h.c.Retry(context.Background(), w.ID, RetryOptions{Assignment: &Assignment{Tool: "claude"}}); err == nil {
+		t.Fatal("a built-in workflow's step was reassigned")
+	}
+}
+
+func TestCatalog_KindsHaveOneLeadAndAPrice(t *testing.T) {
+	for _, k := range Catalog() {
+		if k.Lead.Assignment.Tool == "" || len(k.Peers) == 0 || k.Price == "" || k.Title == "" {
+			t.Fatalf("kind %s is incomplete: %+v", k.ID, k)
+		}
+		if !IsCatalogKind(k.ID) || IsCatalogKind("feature") {
+			t.Fatal("catalog lookup")
+		}
+		labels := map[string]bool{}
+		for _, p := range k.Peers {
+			if labels[p.Label] || p.Focus == "" {
+				t.Fatalf("kind %s: peer %s repeats a label or has no focus", k.ID, p.Label)
+			}
+			labels[p.Label] = true
+		}
+	}
+}
+
+func TestReview_ExportedReportPointsAtTheResultAndLeavesIt(t *testing.T) {
+	h, _ := newReviewHarness(t)
+	w := h.createReview(KindReview)
+	h.run(w.ID, 20)
+	before, err := os.ReadFile(h.c.ResultPath(w))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, md, err := h.c.ExportReport(w.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(md)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), h.c.ResultPath(w)) || !strings.Contains(string(b), "## Agents") || strings.Contains(string(b), "## Roles") {
+		t.Fatalf("report.md:\n%s", b)
+	}
+	after, _ := os.ReadFile(h.c.ResultPath(w))
+	if string(after) != string(before) {
+		t.Fatal("exporting the report changed the lead's result")
+	}
+}
