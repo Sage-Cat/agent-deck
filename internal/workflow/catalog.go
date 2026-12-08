@@ -20,6 +20,11 @@ type Kind struct {
 	Peers []Slot
 	// Probe runs targeted checks when the lead asks for them, at most once.
 	Probe Slot
+	// Code marks an implementation workflow: the lead writes the change on
+	// the workflow's branch and gets every fix request as a new message;
+	// the verifier and the reviewer are its sub-sessions; the result is a
+	// local integration commit. It needs at least one check command.
+	Code bool
 }
 
 // Slot is one agent of a kind.
@@ -48,6 +53,7 @@ const (
 const (
 	KindReview     = "review"
 	KindReviewDeep = "review-deep"
+	KindCode       = "code"
 )
 
 // Catalog lists the built-in kinds in menu order.
@@ -77,6 +83,15 @@ func Catalog() []Kind {
 			},
 			Probe: Slot{Label: "opus", Assignment: agentOpus},
 		},
+		{
+			ID:      KindCode,
+			Title:   "Code",
+			Summary: "Opus writes the change and fixes what the checks and Sol's review find; the result is a local commit on a workflow branch",
+			Price:   "~$0.90, +~$0.40 per fix round",
+			Lead:    Slot{Label: "opus", Assignment: agentOpus},
+			Peers:   []Slot{{Label: "sol", Assignment: agentSol, Focus: "the fit to the requirements, regressions and reachable faulty scenarios"}},
+			Code:    true,
+		},
 	}
 }
 
@@ -97,8 +112,25 @@ func IsCatalogKind(id string) bool {
 	return ok
 }
 
+// IsReviewKind reports whether a task kind is a built-in review workflow,
+// one whose result is a report file rather than a commit.
+func IsReviewKind(id string) bool {
+	k, ok := LookupKind(id)
+	return ok && !k.Code
+}
+
+// roles are the fixed assignments of a code kind.
+func (k Kind) roles() Roles { return Roles{Code: k.Lead.Assignment, Review: k.Peers[0].Assignment} }
+
 // Agents describes the kind's agents in one line, lead first.
 func (k Kind) Agents() string {
+	if k.Code {
+		parts := []string{"lead and code " + k.Lead.describe()}
+		for _, p := range k.Peers {
+			parts = append(parts, "review "+p.describe())
+		}
+		return strings.Join(append(parts, "checks by the agent-deck verifier"), ", ")
+	}
 	parts := []string{"lead " + k.Lead.describe()}
 	for _, p := range k.Peers {
 		parts = append(parts, "review "+p.describe())

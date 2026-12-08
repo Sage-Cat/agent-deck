@@ -28,8 +28,8 @@ type Report struct {
 	Profile       string    `json:"profile,omitempty"`
 	ProfileDigest string    `json:"profile_digest"`
 	Roles         Roles     `json:"roles"`
-	// Kind and ResultFile are set for a built-in workflow: its catalog
-	// kind and the result its lead wrote.
+	// Kind is set for a built-in workflow, ResultFile for a built-in
+	// review: the result its lead wrote.
 	Kind          string          `json:"kind,omitempty"`
 	ResultFile    string          `json:"result_file,omitempty"`
 	State         WorkflowState   `json:"state"`
@@ -81,7 +81,10 @@ func (c *Controller) BuildReport(id string) (Report, error) {
 		Verification: w.Verification, Reason: w.Reason, ResultCommit: w.ResultCommit, ResultBranch: w.ResultBranch,
 		FixIterations: t.FixIterations, Events: events}
 	if IsCatalogKind(t.Kind) {
-		r.Kind, r.ResultFile = t.Kind, c.ResultPath(w)
+		r.Kind = t.Kind
+	}
+	if IsReviewKind(t.Kind) {
+		r.ResultFile = c.ResultPath(w)
 	}
 	for _, a := range atts {
 		ra := ReportAttempt{ID: a.ID, Role: a.Role, Phase: a.Phase, ExecState: a.ExecState, Verdict: a.Verdict, Reason: a.Reason,
@@ -116,9 +119,14 @@ func (r Report) Markdown() string {
 		fmt.Fprintf(&b, "- Result: `%s` on branch `%s` (local; not merged into %s, not pushed)\n", short(r.ResultCommit), r.ResultBranch, r.Target)
 	}
 	k, builtIn := LookupKind(r.Kind)
-	if builtIn {
+	review := builtIn && !k.Code
+	switch {
+	case review:
 		fmt.Fprintf(&b, "- Workflow: %s (%s); result: `%s`\n\n", k.Title, k.ID, r.ResultFile)
-	} else {
+	case builtIn:
+		fmt.Fprintf(&b, "- Workflow: %s (%s)\n", k.Title, k.ID)
+		fallthrough
+	default:
 		fmt.Fprintf(&b, "- Fix iterations: %d\n- Profile: %s (`%s`)\n\n", r.FixIterations, orDash(r.Profile), r.ProfileDigest)
 	}
 	fmt.Fprintf(&b, "## Goal\n\n%s\n\n", r.Goal)
@@ -175,7 +183,7 @@ func (r Report) Markdown() string {
 		b.WriteString("\n")
 	}
 	b.WriteString("## Limits\n\n")
-	if builtIn {
+	if review {
 		b.WriteString("- The reviewers' independence and the neutral register are kept by the prompts and by what each agent is given, not by a sandbox.\n")
 		b.WriteString("- No finding is not proof of the absence of defects; an incomplete review is marked as such.\n")
 		return b.String()

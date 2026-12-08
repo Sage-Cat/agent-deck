@@ -312,7 +312,7 @@ func (c *Controller) sendLead(ctx context.Context, w *Workflow, a *Attempt, lead
 	case sessionEnded(info):
 		return true, c.blockAttempt(w, a, ExecBlocked, "the lead's session has ended; start it again in agent-deck (it keeps its conversation), then retry")
 	case blockingSubstate(info.Substate):
-		return true, c.blockAttempt(w, a, ExecBlocked, fmt.Sprintf("%s session reports %s; change the assignment or wait, then retry",
+		return true, c.blockAttempt(w, a, ExecBlocked, fmt.Sprintf("the lead's %s session reports %s; wait until it clears, then retry",
 			a.Assignment.Tool, info.Substate))
 	case sessionErrored(info):
 		return true, c.blockAttempt(w, a, ExecBlocked, "the lead's session shows an error; deal with it in the session, then retry")

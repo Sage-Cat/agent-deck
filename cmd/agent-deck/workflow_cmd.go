@@ -24,13 +24,15 @@ func printWorkflowHelp() {
 Run one task through a built-in workflow: a fixed set of agents under one
 lead agent, whose session is the parent of the others (see "kinds"), or
 through an implementer, a program-run verification and an independent review
-to a local integration commit with evidence.
+with chosen roles. Code workflows end in a local integration commit with
+evidence.
 
 Commands:
   kinds        List the built-in workflows with their agents and rough price
   create       Create a workflow (it starts when the controller runs);
                --kind review|review-deep --target <ref> --against <ref>
-               reviews the change since their merge base
+               reviews the change since their merge base;
+               --kind code --goal <text> --check NAME=CMD implements it
   run          Run the controller: advance every workflow until interrupted (--once: one pass)
   list         List workflows
   status <id>  Show one workflow: phase, attempts, evidence, reason
@@ -125,7 +127,7 @@ func workflowCreate(profile string, args []string) error {
 	goal := fs.String("goal", "", "What to achieve")
 	goalFile := fs.String("goal-file", "", "Read the goal from a file")
 	doneWhen := fs.String("done-when", "", "Acceptance criteria in words")
-	kind := fs.String("kind", "feature", "A built-in workflow (review, review-deep; see `workflow kinds`), or feature, bugfix, refactor or docs for an implementation workflow")
+	kind := fs.String("kind", "feature", "A built-in workflow (code, review, review-deep; see `workflow kinds`), or feature, bugfix, refactor or docs for an implementation workflow with chosen roles")
 	against := fs.String("against", "", "Built-in review: the ref --target is reviewed against (default: origin/HEAD, else main or master)")
 	title := fs.String("title", "", "Short title (default: first line of the goal)")
 	profName := fs.String("profile", "", "Workflow profile name (<config>/workflow-profiles/<name>.toml)")
@@ -172,15 +174,21 @@ func workflowCreate(profile string, args []string) error {
 		}
 		prof.Checks = append(prof.Checks, workflow.Check{Name: name, Argv: []string{"sh", "-c", cmd}})
 	}
-	if k, ok := workflow.LookupKind(*kind); ok {
+	k, builtIn := workflow.LookupKind(*kind)
+	if builtIn && !k.Code {
 		return workflowCreateKind(profile, k, *repo, *title, *target, *against, *goal, *doneWhen, *jsonOut)
 	}
 	cfg, err := session.LoadUserConfig()
 	if err != nil {
 		return fmt.Errorf("loading config: %w", err)
 	}
-	roles, presetUsed, err := workflow.ResolveRoles(cfg.Workflow, workflow.RoleChoice{Preset: *preset, Think: *think, Code: *code, Review: *review})
-	if err != nil {
+	var roles workflow.Roles
+	presetUsed := ""
+	if builtIn {
+		if *preset != "" || *think != "" || *code != "" || *review != "" {
+			return fmt.Errorf("workflow %s has fixed agents: drop --preset, --think, --code and --review, or use --kind feature", k.ID)
+		}
+	} else if roles, presetUsed, err = workflow.ResolveRoles(cfg.Workflow, workflow.RoleChoice{Preset: *preset, Think: *think, Code: *code, Review: *review}); err != nil {
 		return err
 	}
 	if *fixLimit < 0 {
@@ -374,8 +382,10 @@ func workflowStatus(profile string, args []string) error {
 			})
 		}
 		out["attempts"] = list
-		if len(tasks) > 0 && workflow.IsCatalogKind(tasks[0].Kind) {
+		if len(tasks) > 0 && workflow.IsReviewKind(tasks[0].Kind) {
 			out["kind"], out["result"] = tasks[0].Kind, c.ResultPath(w)
+		} else if len(tasks) > 0 && workflow.IsCatalogKind(tasks[0].Kind) {
+			out["kind"] = tasks[0].Kind
 		}
 		if len(tasks) > 0 {
 			out["task"] = map[string]any{"id": tasks[0].ID, "phase": tasks[0].Phase, "exec_state": tasks[0].ExecState,
@@ -396,8 +406,10 @@ func workflowStatus(profile string, args []string) error {
 	if w.ResultCommit != "" {
 		fmt.Printf("  result   %s on %s (%s)\n", shortCommit(w.ResultCommit), w.ResultBranch, w.Verification)
 	}
-	if len(tasks) > 0 && workflow.IsCatalogKind(tasks[0].Kind) {
+	if len(tasks) > 0 && workflow.IsReviewKind(tasks[0].Kind) {
 		fmt.Printf("  kind     %s\n  result   %s\n", tasks[0].Kind, c.ResultPath(w))
+	} else if len(tasks) > 0 && workflow.IsCatalogKind(tasks[0].Kind) {
+		fmt.Printf("  kind     %s\n", tasks[0].Kind)
 	}
 	tw := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
 	fmt.Fprintln(tw, "\n  #\tROLE\tPHASE\tSTATE\tVERDICT\tWHO\tCOMMIT\tSESSION")

@@ -145,7 +145,7 @@ func (c *Controller) step(ctx context.Context, id string) (bool, error) {
 	if w.State == StateCancelled || w.State == StateFailed {
 		return false, nil
 	}
-	if IsCatalogKind(t.Kind) {
+	if IsReviewKind(t.Kind) {
 		return c.stepReview(ctx, w, t, atts)
 	}
 	a := live(atts)
@@ -211,7 +211,10 @@ func (c *Controller) observe(ctx context.Context, w *Workflow, t *Task, atts []*
 func (c *Controller) dispatch(ctx context.Context, w *Workflow, a *Attempt, spec LaunchSpec) (bool, error) {
 	spec.Title = a.SessionTitle
 	if spec.Group == "" && spec.Parent == "" {
-		spec.Group = c.group(w)
+		var err error
+		if spec.Parent, spec.Group, err = c.placement(w, a); err != nil {
+			return false, err
+		}
 	}
 	id, found, err := c.Sessions.Find(ctx, a.SessionTitle)
 	if err != nil {
@@ -261,9 +264,17 @@ func writePrompt(a *Attempt, prompt []byte) (string, error) {
 // --- code -------------------------------------------------------------------
 
 func (c *Controller) startCode(ctx context.Context, w *Workflow, t *Task, atts []*Attempt, a *Attempt) (bool, error) {
+	lead := ""
+	if codeLeadMode(t) {
+		var err error
+		if lead, err = c.findCodeLead(ctx, atts, a); err != nil {
+			return false, err
+		}
+	}
 	// One writer per workspace: the previous writer's session must be
-	// stopped before this one starts, and the lease must be free.
-	if prev := byID(atts, a.PrevAttemptID); prev != nil && prev.SessionID != "" {
+	// stopped before this one starts, and the lease must be free. The lead
+	// is the one writer of its workflow: it is never stopped for a fix.
+	if prev := byID(atts, a.PrevAttemptID); prev != nil && prev.SessionID != "" && prev.SessionID != lead {
 		info, err := c.Sessions.Info(ctx, prev.SessionID)
 		if err != nil {
 			return false, err
@@ -294,6 +305,7 @@ func (c *Controller) startCode(ctx context.Context, w *Workflow, t *Task, atts [
 		data.FixCause, data.FixEvidence = fixCause(trig)
 	}
 	data.PlanPath = planPath(atts)
+	data.Lead = codeLeadMode(t)
 	prompt, err := RenderPrompt(RoleCode, data)
 	if err != nil {
 		return false, err
@@ -301,6 +313,14 @@ func (c *Controller) startCode(ctx context.Context, w *Workflow, t *Task, atts [
 	path, err := writePrompt(a, prompt)
 	if err != nil {
 		return false, err
+	}
+	if lead != "" {
+		return c.sendLead(ctx, w, a, lead, path)
+	}
+	if codeLeadMode(t) {
+		if err := c.markLaunch(a); err != nil {
+			return false, err
+		}
 	}
 	return c.dispatch(ctx, w, a, LaunchSpec{Path: a.Workspace, Tool: a.Assignment.Tool, Account: a.Assignment.Account,
 		Model: a.Assignment.Model, Effort: a.Assignment.Effort, MessageFile: path})
@@ -424,8 +444,13 @@ func (c *Controller) watchAgent(ctx context.Context, w *Workflow, a *Attempt) (b
 	}
 	switch {
 	case blockingSubstate(info.Substate):
-		return true, c.blockAttempt(w, a, ExecBlocked, fmt.Sprintf("%s session reports %s; change the assignment or wait, then retry",
-			a.Assignment.Tool, info.Substate))
+		advice := "change the assignment or wait, then retry"
+		if _, t, _, err := c.load(w.ID); err != nil {
+			return false, err
+		} else if IsCatalogKind(t.Kind) {
+			advice = "wait until it clears, then retry"
+		}
+		return true, c.blockAttempt(w, a, ExecBlocked, fmt.Sprintf("%s session reports %s; %s", a.Assignment.Tool, info.Substate, advice))
 	case sessionEnded(info):
 		return true, c.blockAttempt(w, a, ExecBlocked, "session ended without a report")
 	case sessionErrored(info):
@@ -922,7 +947,7 @@ func (c *Controller) startReview(ctx context.Context, w *Workflow, t *Task, atts
 	}
 	prompt, err := RenderPrompt(RoleReview, PromptData{WorkflowID: w.ID, TaskID: t.ID, AttemptID: a.ID, SnapshotID: snap,
 		Workspace: a.Workspace, Base: a.BaseCommit, Candidate: a.CandidateCommit, ContextDir: ctxDir, ScratchDir: scratch,
-		PlanPath: reviewPlanPath(ctxDir), ReportPath: filepath.Join(a.ArtifactsDir, ReportFile)})
+		PlanPath: reviewPlanPath(ctxDir), ReportPath: filepath.Join(a.ArtifactsDir, ReportFile), Focus: reviewFocus(t)})
 	if err != nil {
 		return false, err
 	}

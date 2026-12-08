@@ -52,8 +52,8 @@ type View struct {
 	// Live is the newest unfinished attempt, nil when none.
 	Live   *Attempt
 	Leases []Lease
-	// Kind is the catalog kind of a built-in workflow (review,
-	// review-deep), "" for an implementation workflow.
+	// Kind is the catalog kind of a built-in workflow (code, review,
+	// review-deep), "" for a workflow with chosen roles.
 	Kind string
 	// Running lists every unfinished attempt, oldest first: a review runs
 	// several at once.
@@ -61,7 +61,8 @@ type View struct {
 	// LeadSessionID is the session of a built-in workflow's lead, the
 	// parent of all its other sessions; "" until it is launched.
 	LeadSessionID string
-	// ResultPath is where a built-in workflow's result is written.
+	// ResultPath is where a built-in review writes its result; "" for code,
+	// whose result is the integration commit.
 	ResultPath string
 }
 
@@ -87,8 +88,11 @@ func (c *Controller) Load(id string) (View, error) {
 			v.Running = append(v.Running, a)
 		}
 	}
-	if IsCatalogKind(t.Kind) {
+	switch {
+	case IsReviewKind(t.Kind):
 		v.Kind, v.LeadSessionID, v.ResultPath = t.Kind, leadSession(atts), c.ResultPath(w)
+	case codeLeadMode(t):
+		v.Kind, v.LeadSessionID = t.Kind, codeLead(atts)
 	}
 	for _, l := range leases {
 		if l.WorkflowID == id {

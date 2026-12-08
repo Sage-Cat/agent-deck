@@ -19,8 +19,10 @@ type CreateOptions struct {
 	TargetRef string // branch the result is meant for; default: the checkout's current branch
 	Goal      string
 	DoneWhen  string
-	// Kind is a built-in catalog kind (review, review-deep) or, for an
-	// implementation workflow, feature, bugfix, refactor or docs.
+	// Kind is a built-in catalog kind (code, review, review-deep), or
+	// feature, bugfix, refactor or docs for an implementation workflow of
+	// the older form: a session per step in a workflow group, no lead.
+	// Kind code takes its roles from the catalog and refuses others.
 	Kind string
 	// Against is the ref a review workflow reviews TargetRef against; the
 	// change is everything since their merge base. Default: origin/HEAD,
@@ -63,8 +65,18 @@ func SessionTitle(a *Attempt) string { return fmt.Sprintf("%s-%s", a.ID, a.Role)
 // Create validates the options and stores a new workflow with its task and
 // first attempt, queued. It touches nothing in the user's checkout.
 func (c *Controller) Create(ctx context.Context, o CreateOptions) (*Workflow, error) {
-	if k, ok := LookupKind(o.Kind); ok {
+	if k, ok := LookupKind(o.Kind); ok && !k.Code {
 		return c.createReview(ctx, o, k)
+	} else if ok {
+		if o.Roles.Code.Tool != "" || o.Roles.Review.Tool != "" || o.Roles.Think != nil || o.Preset != "" {
+			return nil, fmt.Errorf("workflow %s has fixed agents; for chosen roles use kind feature, bugfix, refactor or docs", k.ID)
+		}
+		o.Roles = k.roles()
+	}
+	switch o.Kind {
+	case "", KindCode, "feature", "bugfix", "refactor", "docs":
+	default:
+		return nil, fmt.Errorf("unknown workflow kind %q: want code, review, review-deep, feature, bugfix, refactor or docs", o.Kind)
 	}
 	if o.Against != "" {
 		return nil, fmt.Errorf("a base to review against is for review workflows, not %s", orDefaultKind(o.Kind))
@@ -181,6 +193,10 @@ func (c *Controller) newAttempt(w *Workflow, t *Task, seq int, role Role, phase 
 	a.ArtifactsDir = filepath.Join(c.Root, w.ID, "attempts", fmt.Sprintf("%02d-%s", seq, role))
 	a.DispatchKey = a.ID + "/" + string(role)
 	a.SessionTitle = SessionTitle(a)
+	if role == RoleCode && codeLeadMode(t) {
+		// Every implementer attempt runs in the lead's one session.
+		a.SessionTitle = codeLeadTitle(w)
+	}
 	return a
 }
 
