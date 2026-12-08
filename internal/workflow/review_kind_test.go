@@ -45,7 +45,7 @@ func newReviewHarness(t *testing.T) (*harness, *reviewCrew) {
 
 func (h *harness) createReview(kind string) *Workflow {
 	h.t.Helper()
-	w, err := h.c.Create(context.Background(), CreateOptions{Repo: h.repo, Kind: kind, Against: "main",
+	w, err := h.c.Create(context.Background(), CreateOptions{Repo: h.repo, Kind: kind, TargetRef: "topic",
 		Goal: "review the timer change", DoneWhen: "every significant finding has a status"})
 	if err != nil {
 		h.t.Fatal(err)
@@ -506,13 +506,10 @@ func TestReview_ArbitrationMustRuleOnEveryFinding(t *testing.T) {
 
 func TestReview_CreateRefusesAnEmptyChange(t *testing.T) {
 	h := newHarness(t)
-	_, err := h.c.Create(context.Background(), CreateOptions{Repo: h.repo, Kind: KindReview, Against: "main", Goal: "review"})
+	gitT(t, h.repo, "checkout", "-q", "-b", "topic")
+	_, err := h.c.Create(context.Background(), CreateOptions{Repo: h.repo, Kind: KindReview, TargetRef: "topic", Goal: "review"})
 	if err == nil || !strings.Contains(err.Error(), "nothing to review") {
 		t.Fatalf("err %v", err)
-	}
-	if _, err := h.c.Create(context.Background(), CreateOptions{Repo: h.repo, Against: "main", Goal: "x",
-		Roles: Roles{Code: Assignment{Tool: "codex"}, Review: Assignment{Tool: "claude"}}}); err == nil {
-		t.Fatal("an implementation workflow accepted a review base")
 	}
 }
 

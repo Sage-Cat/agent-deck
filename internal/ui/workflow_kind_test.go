@@ -202,10 +202,13 @@ func TestWorkflowPanel_EnterOpensTheFormOfTheHighlightedKind(t *testing.T) {
 	if p.mode != workflowModeCreate || p.dialog == nil || p.dialog.kind.ID != workflow.KindReviewDeep {
 		t.Fatalf("mode=%v dialog=%v", p.mode, p.dialog)
 	}
-	if cmd == nil {
-		t.Error("the form must start the read of the current branch")
+	if cmd != nil {
+		t.Error("a review's form must not read the current branch: its target is not a branch")
 	}
 	assertContains(t, stripAnsi(p.View()), "Deep review", workflow.Catalog()[1].Price)
+	if p.openDialog(wfCodeKind(t)) == nil {
+		t.Error("a code workflow's form must start the read of the current branch")
+	}
 }
 
 func TestWorkflowPanel_NoOldFormKey(t *testing.T) {
@@ -410,6 +413,7 @@ func TestControllerSource_CreatesBuiltInWorkflows(t *testing.T) {
 
 	d := newWorkflowDialog(wfReviewKind(t), repo)
 	wfTypeInto(d, wfFieldGoal, "Review the feature branch")
+	wfTypeInto(d, wfFieldTarget, "feature")
 	o, err := d.options()
 	if err != nil {
 		t.Fatal(err)
@@ -475,7 +479,7 @@ func TestWorkflowDialog_CodeKindAsksForACheck(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if o.Kind != "code" || o.Against != "" || o.ProfileName != "" || o.Profile.Name != "" || len(o.Profile.Checks) != 1 {
+	if o.Kind != "code" || o.ProfileName != "" || o.Profile.Name != "" || len(o.Profile.Checks) != 1 {
 		t.Fatalf("options = %+v", o)
 	}
 	if c := o.Profile.Checks[0]; c.Name != "check" || strings.Join(c.Argv, "|") != "sh|-c|go test ./..." {
