@@ -333,7 +333,7 @@ func workflowJSON(w *workflow.Workflow) map[string]any {
 func workflowStatus(profile string, args []string) error {
 	fs := flag.NewFlagSet("workflow status", flag.ContinueOnError)
 	jsonOut := fs.Bool("json", false, "Output as JSON")
-	if err := fs.Parse(reorderPositionalLast(args)); err != nil {
+	if err := fs.Parse(reorderPositionalLast(fs, args)); err != nil {
 		return err
 	}
 	if fs.NArg() != 1 {
@@ -429,18 +429,40 @@ func shortCommit(c string) string {
 	return c
 }
 
-// reorderPositionalLast moves non-flag arguments after the flags so the
-// standard flag package sees "status <id> --json" like "status --json <id>".
-func reorderPositionalLast(args []string) []string {
+// reorderPositionalLast moves positional arguments after the flags, so
+// "status <id> --json" parses like "status --json <id>". A flag that takes a
+// value keeps it: "retry <id> --step <attempt>".
+func reorderPositionalLast(fs *flag.FlagSet, args []string) []string {
 	var flags, pos []string
-	for _, a := range args {
-		if strings.HasPrefix(a, "-") {
-			flags = append(flags, a)
-		} else {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			pos = append(pos, args[i+1:]...)
+			break
+		}
+		if !strings.HasPrefix(a, "-") || a == "-" {
 			pos = append(pos, a)
+			continue
+		}
+		flags = append(flags, a)
+		name := strings.TrimLeft(a, "-")
+		if strings.Contains(name, "=") {
+			continue
+		}
+		if f := fs.Lookup(name); f != nil && !isBoolFlag(f) && i+1 < len(args) {
+			i++
+			flags = append(flags, args[i])
 		}
 	}
-	return append(flags, pos...)
+	if len(pos) == 0 {
+		return flags
+	}
+	return append(append(flags, "--"), pos...)
+}
+
+func isBoolFlag(f *flag.Flag) bool {
+	b, ok := f.Value.(interface{ IsBoolFlag() bool })
+	return ok && b.IsBoolFlag()
 }
 
 // workflowExecCheck is the verifier: it runs the checks of one spec file and
@@ -497,7 +519,7 @@ func workflowOneID(profile, verb string, args []string) error {
 func workflowCancel(profile string, args []string) error {
 	fs := flag.NewFlagSet("workflow cancel", flag.ContinueOnError)
 	jsonOut := fs.Bool("json", false, "Output as JSON")
-	if err := fs.Parse(reorderPositionalLast(args)); err != nil {
+	if err := fs.Parse(reorderPositionalLast(fs, args)); err != nil {
 		return err
 	}
 	if fs.NArg() != 1 {
@@ -531,7 +553,7 @@ func workflowRetry(profile string, args []string) error {
 		"think":  fs.String("think", "", "Run the retried planning step with this assignment"),
 	}
 	step := fs.String("step", "", "The attempt id of the step to retry, when several are blocked or waiting")
-	if err := fs.Parse(reorderPositionalLast(args)); err != nil {
+	if err := fs.Parse(reorderPositionalLast(fs, args)); err != nil {
 		return err
 	}
 	if fs.NArg() != 1 {
@@ -567,7 +589,7 @@ func workflowRetry(profile string, args []string) error {
 func workflowAssign(profile string, args []string) error {
 	fs := flag.NewFlagSet("workflow assign", flag.ContinueOnError)
 	role := fs.String("role", "", "code, review or think")
-	if err := fs.Parse(reorderPositionalLast(args)); err != nil {
+	if err := fs.Parse(reorderPositionalLast(fs, args)); err != nil {
 		return err
 	}
 	if fs.NArg() != 2 {
@@ -593,7 +615,7 @@ func workflowReport(profile string, args []string) error {
 	fs := flag.NewFlagSet("workflow report", flag.ContinueOnError)
 	out := fs.String("out", "", "Directory for report.json and report.md (default: the workflow's directory)")
 	jsonOut := fs.Bool("json", false, "Print the report as JSON instead of writing files")
-	if err := fs.Parse(reorderPositionalLast(args)); err != nil {
+	if err := fs.Parse(reorderPositionalLast(fs, args)); err != nil {
 		return err
 	}
 	if fs.NArg() != 1 {
