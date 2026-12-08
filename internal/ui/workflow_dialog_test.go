@@ -157,7 +157,7 @@ func TestWorkflowDialog_ViewFitsAndShowsTheForm(t *testing.T) {
 		out := d.View()
 		plainOut := stripAnsi(out)
 		if size[1] >= 24 {
-			assertContains(t, plainOut, k.Title, k.Price, "lead opus", "Project", "/repo/prplmesh", "Target", "feature/steering",
+			assertContains(t, plainOut, k.Title, k.Price, "lead Opus 5.5 (xhigh)", "Project", "/repo/prplmesh", "Target", "feature/steering",
 				"Against", "origin/master", "Goal", "Review the band", "Done when", "every finding", "Enter start", "rough estimate")
 		}
 		if h := len(strings.Split(strings.TrimSuffix(out, "\n"), "\n")); h > size[1] {

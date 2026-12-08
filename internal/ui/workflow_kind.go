@@ -60,16 +60,23 @@ func workflowSelectedStep(v workflow.View, sel string) *workflow.Attempt {
 	return nil
 }
 
-// workflowStepLabel names a step: its session title, else its model, else
-// its tool.
+// workflowStepLabel names a step: its agent with model version and effort
+// ("Opus 5.5 (high)"), then its session title.
 func workflowStepLabel(a *workflow.Attempt) string {
-	switch {
-	case a.SessionTitle != "":
-		return a.SessionTitle
-	case a.Assignment.Model != "":
-		return a.Assignment.Model
+	agent := a.Assignment.Tool
+	if a.Assignment.Model != "" {
+		agent = workflow.ModelName(a.Assignment.Model)
 	}
-	return a.Assignment.Tool
+	if a.Assignment.Effort != "" {
+		agent += " (" + a.Assignment.Effort + ")"
+	}
+	switch {
+	case agent == "":
+		return a.SessionTitle
+	case a.SessionTitle == "":
+		return agent
+	}
+	return agent + " · " + a.SessionTitle
 }
 
 // workflowLeadTitle is the title of the lead's session, "" before it has one.

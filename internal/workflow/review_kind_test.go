@@ -162,7 +162,7 @@ func TestReview_LeadIsParentOfEveryOtherSession(t *testing.T) {
 	if lead.Parent != "" || lead.Group != session.GroupPathForProject(h.repo) || !strings.Contains(lead.Title, w.ID) {
 		t.Fatalf("lead launch %+v: want top level, in the repository's group, titled with the workflow id", lead)
 	}
-	if lead.Model != "claude-opus-5-5" || lead.Effort != "high" {
+	if lead.Model != "claude-opus-5-5" || lead.Effort != "xhigh" {
 		t.Fatalf("lead runs %s/%s", lead.Model, lead.Effort)
 	}
 	models := map[string]bool{}
@@ -523,6 +523,19 @@ func TestReview_RetryRefusesReassignment(t *testing.T) {
 	h.run(w.ID, 20)
 	if _, err := h.c.Retry(context.Background(), w.ID, RetryOptions{Assignment: &Assignment{Tool: "claude"}}); err == nil {
 		t.Fatal("a built-in workflow's step was reassigned")
+	}
+}
+
+func TestCatalog_AgentsShowModelVersionAndEffort(t *testing.T) {
+	want := map[string]string{
+		KindReview:     "lead Opus 5.5 (xhigh), review Sol 6.2 (xhigh), review Sonnet 5.5 (xhigh), checks Astra 6.2 (xhigh)",
+		KindReviewDeep: "lead Astra 6.2 (xhigh), review Sol 6.2 (xhigh), review Opus 5.5 (xhigh), checks Opus 5.5 (xhigh)",
+		KindCode:       "lead and code Opus 5.5 (xhigh), review Sol 6.2 (xhigh), checks by the agent-deck verifier",
+	}
+	for _, k := range Catalog() {
+		if got := k.Agents(); got != want[k.ID] {
+			t.Errorf("%s agents = %q, want %q", k.ID, got, want[k.ID])
+		}
 	}
 }
 
