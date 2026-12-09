@@ -286,3 +286,34 @@ func TestDriver_TestBinaryStartsNoProcess(t *testing.T) {
 		t.Fatal("ProcessStarter started the test binary as a driver")
 	}
 }
+
+// sh reports success even when the binary is gone; the starter must not, or
+// a TUI shows no reason and starts the missing driver again every pass.
+func TestDriver_MissingBinaryIsAnError(t *testing.T) {
+	h := newHarness(t)
+	w := h.create(goodCheck)
+	plain := filepath.Join(t.TempDir(), "agent-deck")
+	writeT(t, plain, "not a program")
+	for _, exe := range []string{filepath.Join(t.TempDir(), "gone"), plain} {
+		h.c.Exe, h.c.Profile = exe, "_test"
+		err := h.c.ProcessStarter()(w.ID)
+		if err == nil || !strings.Contains(err.Error(), "cannot run the agent-deck binary") {
+			t.Errorf("%s: %v, want a missing-binary error", exe, err)
+		}
+	}
+}
+
+// A finished workflow needs no driver, and status says so instead of
+// "not running".
+func TestDriver_FinishedWorkflowNeedsNone(t *testing.T) {
+	h := newHarness(t)
+	w := h.create(goodCheck)
+	setState(t, h.c, w.ID, StateCancelled)
+	got, err := h.c.Load(w.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := got.Driver; d.Running || !d.Done || d.String() != "not needed: the workflow is finished" {
+		t.Fatalf("driver of a cancelled workflow: %+v %q", d, d.String())
+	}
+}
