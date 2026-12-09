@@ -423,3 +423,47 @@ func TestCodeKind_DeletedLeadBlocksAStepThatRunsUnderIt(t *testing.T) {
 		t.Fatalf("cancel with the lead deleted: %v", err)
 	}
 }
+
+// The reviewer is under the lead and never waits for the user: a review that
+// ends without a report runs once more; a second one stops the workflow, and
+// an unfinished review never counts toward integration.
+func TestCodeKind_ReviewWithoutAReportRunsOnceMore(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		fails int
+		state WorkflowState
+	}{
+		{"once", 1, StateReady},
+		{"twice", 2, StateBlocked},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			h.f.agent = leadImplementer(t, h.c, "good\n")
+			pass := reviewer(t, h.c, 0)
+			n := 0
+			h.f.review = func(f *fakeSessions, s *fakeSession) {
+				if n++; n <= tc.fails {
+					s.info.Status, s.info.Substate = "waiting", "process-exited"
+					return
+				}
+				pass(f, s)
+			}
+			w := h.run(h.createCode().ID, 40)
+			if w.State != tc.state {
+				t.Fatalf("state %s (%s), want %s", w.State, w.Reason, tc.state)
+			}
+			reviews := 0
+			for _, l := range h.f.launches {
+				if strings.HasSuffix(l.Title, "-review") {
+					reviews++
+				}
+			}
+			if reviews != 2 {
+				t.Fatalf("%d review sessions, want the first and one more", reviews)
+			}
+			if tc.state == StateBlocked && (w.ResultCommit != "" || !strings.Contains(w.Reason, "did not finish twice")) {
+				t.Fatalf("result %q reason %q, want no result and the reason", w.ResultCommit, w.Reason)
+			}
+		})
+	}
+}

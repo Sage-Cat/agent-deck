@@ -25,7 +25,17 @@ type reviewCrew struct {
 	blockPeer string
 	// silent makes these labels write nothing.
 	silent map[string]bool
-	seen   []string // "<role>/<phase>" in the order the agents ran
+	// stuck makes the peer with this label stop without a report: "ended"
+	// (its process exits), "menu" (a prompt in its session), "limit" (a
+	// usage limit) or "garbage" (a report that is not JSON).
+	stuck map[string]string
+	// blockProbe makes the targeted checks report they could not run.
+	blockProbe bool
+	// leadQuestion makes the lead stop at its risk map to ask the user.
+	leadQuestion string
+	// silentLead makes the lead write nothing at its risk map.
+	silentLead bool
+	seen       []string // "<role>/<phase>" in the order the agents ran
 }
 
 func newReviewHarness(t *testing.T) (*harness, *reviewCrew) {
@@ -35,7 +45,7 @@ func newReviewHarness(t *testing.T) (*harness, *reviewCrew) {
 	writeT(t, filepath.Join(h.repo, "timer.c"), "void arm(void) {}\n")
 	gitT(t, h.repo, "add", "timer.c")
 	gitT(t, h.repo, "commit", "-q", "-m", "timer")
-	crew := &reviewCrew{t: t, c: h.c, silent: map[string]bool{}, findings: map[string][]PeerFinding{
+	crew := &reviewCrew{t: t, c: h.c, silent: map[string]bool{}, stuck: map[string]string{}, findings: map[string][]PeerFinding{
 		"sol":    {{Claim: "the timer is armed twice on retry", Location: "timer.c:1", Trigger: "retry after failure"}},
 		"sonnet": {{Claim: "arm() ignores the clear request", Location: "timer.c:1"}},
 	}}
@@ -94,6 +104,20 @@ func (r *reviewCrew) act(f *fakeSessions, s *fakeSession) {
 		if r.silent[label] {
 			return
 		}
+		switch r.stuck[label] {
+		case "ended":
+			s.info.Substate = "process-exited"
+			return
+		case "menu":
+			s.info.Substate = "interactive-menu"
+			return
+		case "limit":
+			s.info.Substate = "usage-limit"
+			return
+		case "garbage":
+			writeT(t, report, "{")
+			return
+		}
 		rep := PeerReport{SchemaVersion: 1, ReportType: "peer_review", WorkflowID: a.WorkflowID, AttemptID: a.ID, Status: "done",
 			Summary: "reviewed", Coverage: Coverage{Checked: "timer.c"}, Findings: r.findings[label]}
 		if label == r.blockPeer {
@@ -101,6 +125,14 @@ func (r *reviewCrew) act(f *fakeSessions, s *fakeSession) {
 		}
 		r.write(report, rep)
 	case a.Role == RoleLead && a.Phase == PhaseRiskmap:
+		if r.silentLead {
+			return
+		}
+		if r.leadQuestion != "" {
+			r.write(report, StepReport{SchemaVersion: 1, ReportType: "riskmap", WorkflowID: a.WorkflowID, AttemptID: a.ID,
+				Status: "blocked", Summary: r.leadQuestion})
+			return
+		}
 		writeT(t, filepath.Join(a.ArtifactsDir, "riskmap.md"), "- timer lifetime\n")
 		r.write(report, StepReport{SchemaVersion: 1, ReportType: "riskmap", WorkflowID: a.WorkflowID, AttemptID: a.ID, Status: "done"})
 	case a.Role == RoleLead && a.Phase == PhaseArbitrate:
@@ -117,6 +149,9 @@ func (r *reviewCrew) act(f *fakeSessions, s *fakeSession) {
 			writeT(t, r.c.ResultPath(&Workflow{ID: a.WorkflowID}), "1. Recommendation: fix F1\n")
 		}
 		r.write(report, rep)
+	case a.Role == RoleProbe && r.blockProbe:
+		r.write(report, ProbeReport{SchemaVersion: 1, ReportType: "probe", WorkflowID: a.WorkflowID, AttemptID: a.ID, Status: "blocked",
+			Summary: "the board is not reachable"})
 	case a.Role == RoleProbe:
 		r.write(report, ProbeReport{SchemaVersion: 1, ReportType: "probe", WorkflowID: a.WorkflowID, AttemptID: a.ID, Status: "done",
 			Results: []ProbeResult{{ID: "P1", Outcome: "confirmed", Answer: "armed twice"}}})
@@ -346,23 +381,110 @@ func TestReview_DeepKindUsesAstraAsLead(t *testing.T) {
 	}
 }
 
-func TestReview_BlockedReviewerHoldsTheWorkflowAndRetryRelaunchesIt(t *testing.T) {
+// A step under the lead never waits for the user: a reviewer that stops
+// without a usable review ends its step with the reason, and the lead rules
+// on what the others found.
+func TestReview_StuckReviewerEndsItsStepAndTheLeadRules(t *testing.T) {
+	for _, tc := range []struct {
+		name, stuck, reason string
+	}{
+		{"reports blocked", "blocked", "cannot read the checkout"},
+		{"stops silent", "silent", "stopped without writing its report"},
+		{"waits at a prompt", "menu", "stopped at a prompt"},
+		{"process exits", "ended", "session ended without a report"},
+		{"writes garbage", "garbage", "report is not valid"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, crew := newReviewHarness(t)
+			h.c.TurnGrace = time.Nanosecond
+			switch tc.stuck {
+			case "blocked":
+				crew.blockPeer = "sonnet"
+			case "silent":
+				crew.silent["sonnet"] = true
+			default:
+				crew.stuck["sonnet"] = tc.stuck
+			}
+			w := h.createReview(KindReview)
+			if got := h.run(w.ID, 30); got.State != StateReady {
+				t.Fatalf("state %s (%s), want ready without the user", got.State, got.Reason)
+			}
+			v, _ := h.c.Load(w.ID)
+			var peer, arb *Attempt
+			for _, a := range v.Attempts {
+				if a.Role == RolePeer && strings.HasSuffix(a.SessionTitle, "-review-sonnet") {
+					peer = a
+				}
+				if a.Role == RoleLead && a.Phase == PhaseArbitrate {
+					arb = a
+				}
+			}
+			if peer == nil || peer.ExecState != ExecFinished || peer.Verdict != AccInconclusive || !strings.Contains(peer.Reason, tc.reason) {
+				t.Fatalf("stuck reviewer %+v, want finished without a verdict because %q", peer, tc.reason)
+			}
+			var reg Register
+			if err := readJSONLoose(filepath.Join(arb.ArtifactsDir, "register.json"), &reg); err != nil {
+				t.Fatal(err)
+			}
+			missing := 0
+			for _, c := range reg.Coverage {
+				if !c.Complete && strings.Contains(c.NotChecked, tc.reason) {
+					missing++
+				}
+			}
+			if missing != 1 || len(reg.Findings) != 1 {
+				t.Fatalf("register %+v, want the other reviewer's finding and why this one is missing", reg)
+			}
+		})
+	}
+}
+
+// The lead hears when the targeted checks gave no answers, and the review
+// still ends.
+func TestReview_UnansweredChecksReachTheLead(t *testing.T) {
 	h, crew := newReviewHarness(t)
-	crew.blockPeer = "sonnet"
+	crew.probes = []Probe{{ID: "P1", Question: "is the timer armed twice?"}}
+	crew.blockProbe = true
 	w := h.createReview(KindReview)
-	got := h.run(w.ID, 20)
-	if got.State != StateBlocked || !strings.Contains(got.Reason, "cannot read the checkout") {
-		t.Fatalf("state %s (%s), want blocked by the reviewer", got.State, got.Reason)
+	if got := h.run(w.ID, 30); got.State != StateReady {
+		t.Fatalf("state %s (%s), want ready", got.State, got.Reason)
 	}
 	v, _ := h.c.Load(w.ID)
-	// The other reviewer and the risk map finished meanwhile; nothing moved on.
-	if lastFinished(v.Attempts, RoleLead, PhaseRiskmap) == nil || len(peerResults(mustKind(t, KindReview), v.Attempts)) != 1 {
-		t.Fatalf("parallel steps did not finish: %+v", v.Attempts)
+	final := lastFinished(v.Attempts, RoleLead, PhaseReport)
+	if final == nil {
+		t.Fatal("no final step")
 	}
+	prompt, err := os.ReadFile(filepath.Join(final.ArtifactsDir, PromptFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(prompt), "gave no answers") || !strings.Contains(string(prompt), "the board is not reachable") {
+		t.Fatalf("final prompt does not say the checks gave no answers:\n%s", prompt)
+	}
+}
+
+// Only the lead stops the workflow to ask the user, and a usage limit,
+// which only the user can clear, still stops it.
+func TestReview_OnlyTheLeadOrALimitStopsTheWorkflow(t *testing.T) {
+	h, crew := newReviewHarness(t)
+	crew.leadQuestion = "which version of the timer spec applies?"
+	w := h.createReview(KindReview)
+	if got := h.run(w.ID, 30); got.State != StateBlocked || !strings.Contains(got.Reason, crew.leadQuestion) {
+		t.Fatalf("state %s (%s), want blocked on the lead's question", got.State, got.Reason)
+	}
+
+	h, crew = newReviewHarness(t)
+	crew.stuck["sonnet"] = "limit"
+	w = h.createReview(KindReview)
+	got := h.run(w.ID, 20)
+	if got.State != StateBlocked || !strings.Contains(got.Reason, "usage-limit") {
+		t.Fatalf("state %s (%s), want blocked by the reviewer's usage limit", got.State, got.Reason)
+	}
+	v, _ := h.c.Load(w.ID)
 	if v.Workflow.Phase != PhaseReview || len(h.f.sends) != 0 {
 		t.Fatal("the rulings started without every review")
 	}
-	crew.blockPeer = ""
+	crew.stuck = map[string]string{}
 	next, err := h.c.Retry(context.Background(), w.ID, RetryOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -389,30 +511,42 @@ func mustKind(t *testing.T, id string) Kind {
 
 func TestReview_WaitingAndBlockedStepsDeriveTheWorkflowState(t *testing.T) {
 	h, crew := newReviewHarness(t)
-	crew.blockPeer = "sonnet"
-	crew.silent["sol"] = true
-	h.c.TurnGrace = time.Nanosecond // a turn that ends without a report needs the user at once
+	crew.stuck["sonnet"] = "limit"
+	crew.silentLead = true
+	h.c.TurnGrace = time.Nanosecond // a lead turn that ends without a report needs the user at once
 	w := h.createReview(KindReview)
 	got := h.run(w.ID, 20)
 	if got.State != StateBlocked {
-		t.Fatalf("state %s, want blocked (one reviewer blocked, one waiting)", got.State)
+		t.Fatalf("state %s, want blocked (one reviewer at its limit, the lead waiting)", got.State)
 	}
-	// Retrying the blocked one leaves the waiting one: the workflow still
+	// Retrying the blocked one leaves the waiting lead: the workflow still
 	// needs the user, it must not look active.
-	crew.blockPeer = ""
+	crew.stuck = map[string]string{}
 	if _, err := h.c.Retry(context.Background(), w.ID, RetryOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if got := h.run(w.ID, 20); got.State != StateWaitingInput {
-		t.Fatalf("state %s (%s), want waiting for the silent reviewer", got.State, got.Reason)
+		t.Fatalf("state %s (%s), want waiting for the silent lead", got.State, got.Reason)
 	}
 	// A step can be picked by id; a finished one cannot.
 	v, _ := h.c.Load(w.ID)
-	if _, err := h.c.Retry(context.Background(), w.ID, RetryOptions{Attempt: v.Attempts[0].ID}); err == nil {
+	var done, waiting *Attempt
+	for _, a := range v.Attempts {
+		switch a.ExecState {
+		case ExecFinished:
+			done = a
+		case ExecWaitingInput:
+			waiting = a
+		}
+	}
+	if done == nil || waiting == nil || waiting.Role != RoleLead {
+		t.Fatalf("attempts %+v, want a finished reviewer and the waiting lead", v.Attempts)
+	}
+	if _, err := h.c.Retry(context.Background(), w.ID, RetryOptions{Attempt: done.ID}); err == nil {
 		t.Fatal("retried a finished step")
 	}
-	next, err := h.c.Retry(context.Background(), w.ID, RetryOptions{Attempt: v.Attempts[1].ID})
-	if err != nil || next.PrevAttemptID != v.Attempts[1].ID {
+	next, err := h.c.Retry(context.Background(), w.ID, RetryOptions{Attempt: waiting.ID})
+	if err != nil || next.PrevAttemptID != waiting.ID {
 		t.Fatalf("retry by id: %+v, %v", next, err)
 	}
 }
@@ -577,7 +711,7 @@ func TestReview_CreateRefusesAnEmptyChange(t *testing.T) {
 
 func TestReview_RetryRefusesReassignment(t *testing.T) {
 	h, crew := newReviewHarness(t)
-	crew.blockPeer = "sol"
+	crew.stuck["sol"] = "limit"
 	w := h.createReview(KindReview)
 	h.run(w.ID, 20)
 	if _, err := h.c.Retry(context.Background(), w.ID, RetryOptions{Assignment: &Assignment{Tool: "claude"}}); err == nil {
@@ -641,5 +775,40 @@ func TestReview_ExportedReportPointsAtTheResultAndLeavesIt(t *testing.T) {
 	after, _ := os.ReadFile(h.c.ResultPath(w))
 	if string(after) != string(before) {
 		t.Fatal("exporting the report changed the lead's result")
+	}
+}
+
+// Every agent under the lead is told never to ask or wait; the lead is told
+// to decide alone and ask only about what it cannot settle.
+func TestPrompts_OnlyTheLeadAsksTheUser(t *testing.T) {
+	d := kindPromptData{WorkflowID: "wf", AttemptID: "wf-01", Kind: mustKind(t, KindReview), ReportPath: "/r", ScratchDir: "/s"}
+	for _, a := range []*Attempt{{Role: RolePeer}, {Role: RoleProbe}} {
+		p, err := renderKindPrompt(a, d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(p), "never ask the user or wait for an answer") {
+			t.Errorf("%s prompt lets the agent ask the user", a.Role)
+		}
+	}
+	p, err := renderKindPrompt(&Attempt{Role: RoleLead, Phase: PhaseRiskmap}, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(p), "Decide by yourself. Ask the user only about something important") {
+		t.Error("the lead's prompt does not keep questions to the important ones")
+	}
+	for role, want := range map[Role]string{
+		RoleReview: "Never ask in your session or wait for an answer",
+		RoleThink:  "Never ask in your session or wait for an answer",
+		RoleCode:   "Decide by yourself; nobody answers questions in your session",
+	} {
+		p, err := RenderPrompt(role, PromptData{WorkflowID: "wf", AttemptID: "wf-01"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(p), want) {
+			t.Errorf("%s prompt lacks %q", role, want)
+		}
 	}
 }
