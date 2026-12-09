@@ -82,6 +82,7 @@ func (h *Home) openWorkflowPanel() tea.Cmd {
 	p.SetCloseKey(h.actionKey(hotkeyWorkflows))
 	p.SetDriver(h.workflows.rt.Err())
 	p.SetRepoDefault(h.workflowRepoDefault())
+	p.SetGroupDefault(h.workflowGroupDefault())
 	var cmds []tea.Cmd
 	if h.workflows.loaded {
 		cmds = append(cmds, p.SetViews(h.workflows.views, nil))
@@ -95,6 +96,20 @@ func (h *Home) openWorkflowPanel() tea.Cmd {
 func (h *Home) workflowRepoDefault() string {
 	if sel := h.getSelectedSession(); sel != nil {
 		return sel.ProjectPath
+	}
+	return ""
+}
+
+// workflowGroupDefault is the group the user is in: the selected session's
+// or the selected group; "" when nothing is selected.
+func (h *Home) workflowGroupDefault() string {
+	if sel := h.getSelectedSession(); sel != nil {
+		return sel.GroupPath
+	}
+	if h.cursor < len(h.flatItems) {
+		if item := h.flatItems[h.cursor]; item.Type == session.ItemTypeGroup {
+			return item.Path
+		}
 	}
 	return ""
 }

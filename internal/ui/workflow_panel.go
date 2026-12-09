@@ -65,9 +65,11 @@ type WorkflowPanel struct {
 	diffLines  []string
 	diffScroll int
 
-	// The workflow form. repoDefault is the project it starts with.
-	dialog      *workflowDialog
-	repoDefault string
+	// The workflow form. repoDefault is the project it starts with,
+	// groupDefault the group its lead goes to.
+	dialog       *workflowDialog
+	repoDefault  string
+	groupDefault string
 	// fixLimit reads the [workflow] fix_limit a code workflow starts with;
 	// tests swap it.
 	fixLimit func() int
@@ -140,6 +142,14 @@ func NewWorkflowPanel(src workflowSource, ctx func() context.Context) *WorkflowP
 func (p *WorkflowPanel) SetRepoDefault(dir string) {
 	if p != nil {
 		p.repoDefault = dir
+	}
+}
+
+// SetGroupDefault sets the group a new workflow's lead goes to: the one
+// the user is in.
+func (p *WorkflowPanel) SetGroupDefault(group string) {
+	if p != nil {
+		p.groupDefault = group
 	}
 }
 
@@ -557,6 +567,7 @@ func (p *WorkflowPanel) openDialog(kind workflow.Kind) tea.Cmd {
 		return nil
 	}
 	d := newWorkflowDialog(kind, p.repoDefault)
+	d.group = p.groupDefault
 	d.setSize(p.width, p.height)
 	p.dialog, p.mode = d, workflowModeCreate
 	return d.branchCmd()

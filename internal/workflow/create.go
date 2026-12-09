@@ -10,6 +10,8 @@ import (
 	"strings"
 
 	"github.com/mattn/go-runewidth"
+
+	"github.com/asheshgoplani/agent-deck/internal/session"
 )
 
 // CreateOptions describe a new workflow.
@@ -34,6 +36,9 @@ type CreateOptions struct {
 	Preset      string // preset the roles came from, for the record
 	// FixLimit is the number of fix iterations allowed; nil means 2.
 	FixLimit *int
+	// Group is the agent-deck group the lead's session goes to: the one
+	// the workflow was created from. "" is the repository's group.
+	Group string
 }
 
 // TaskSpec is the frozen requirement of a task; its digest is part of every
@@ -44,6 +49,16 @@ type TaskSpec struct {
 	Kind     string `json:"kind"`
 	Head     string `json:"head,omitempty"`    // a review: the commit the agents check out
 	Against  string `json:"against,omitempty"` // a review of a change: the base it is compared with
+	Group    string `json:"group,omitempty"`   // where the lead goes; "" is the repository's group
+}
+
+// leadGroup is the agent-deck group of the workflow's lead: the group it
+// was created from, else the repository's group.
+func leadGroup(w *Workflow, t *Task) string {
+	if s, err := t.Spec(); err == nil && s.Group != "" {
+		return s.Group
+	}
+	return session.GroupPathForProject(w.RepoPath)
 }
 
 // Spec decodes the task's frozen requirement.
@@ -132,7 +147,7 @@ func (c *Controller) Create(ctx context.Context, o CreateOptions) (*Workflow, er
 	if o.Kind == "" {
 		o.Kind = "feature"
 	}
-	spec, err := json.Marshal(TaskSpec{Goal: o.Goal, DoneWhen: o.DoneWhen, Kind: o.Kind})
+	spec, err := json.Marshal(TaskSpec{Goal: o.Goal, DoneWhen: o.DoneWhen, Kind: o.Kind, Group: strings.TrimSpace(o.Group)})
 	if err != nil {
 		return nil, fmt.Errorf("encoding task spec: %w", err)
 	}

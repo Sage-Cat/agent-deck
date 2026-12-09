@@ -13,7 +13,6 @@ import (
 	"strings"
 
 	"github.com/asheshgoplani/agent-deck/internal/atomicfile"
-	"github.com/asheshgoplani/agent-deck/internal/session"
 )
 
 // A review workflow checks the change from a base commit to a head commit
@@ -115,7 +114,8 @@ func (c *Controller) createReview(ctx context.Context, o CreateOptions, k Kind) 
 	if err != nil {
 		return nil, err
 	}
-	spec, err := json.Marshal(TaskSpec{Goal: o.Goal, DoneWhen: o.DoneWhen, Kind: k.ID, Head: head, Against: scope.Against})
+	spec, err := json.Marshal(TaskSpec{Goal: o.Goal, DoneWhen: o.DoneWhen, Kind: k.ID, Head: head, Against: scope.Against,
+		Group: strings.TrimSpace(o.Group)})
 	if err != nil {
 		return nil, fmt.Errorf("encoding task spec: %w", err)
 	}
@@ -328,9 +328,9 @@ func (c *Controller) startKind(ctx context.Context, k Kind, w *Workflow, t *Task
 	spec := LaunchSpec{Path: a.Workspace, Tool: a.Assignment.Tool, Account: a.Assignment.Account, Model: a.Assignment.Model,
 		Effort: a.Assignment.Effort, MessageFile: path, Parent: lead}
 	if a.Role == RoleLead {
-		// The lead is the workflow's top-level session, next to the user's
-		// own sessions of the repository.
-		spec.Parent, spec.Group = "", session.GroupPathForProject(w.RepoPath)
+		// The lead is the workflow's top-level session, in the group the
+		// workflow was created from.
+		spec.Parent, spec.Group = "", leadGroup(w, t)
 	}
 	return c.dispatch(ctx, w, a, spec)
 }

@@ -23,6 +23,9 @@ type workflowDialog struct {
 	width, height int
 
 	kind workflow.Kind
+	// group is the agent-deck group the form was opened from; the lead
+	// goes there.
+	group string
 
 	project, target, check, done textinput.Model
 	// order is the fields in tab order; it depends on the kind.
@@ -204,7 +207,7 @@ func (d *workflowDialog) SetBranch(m workflowBranchMsg) {
 // left empty: for code the controller takes the project's current branch,
 // for a review it is the whole project.
 func (d *workflowDialog) options() (workflow.CreateOptions, error) {
-	o := workflow.CreateOptions{Kind: d.kind.ID}
+	o := workflow.CreateOptions{Kind: d.kind.ID, Group: d.group}
 	o.Goal = strings.TrimSpace(d.goal.Value())
 	if o.Goal == "" {
 		return o, fmt.Errorf("a workflow needs a goal")
@@ -356,6 +359,9 @@ func (d *workflowDialog) View() string {
 	head := []string{title + "  " + lipgloss.NewStyle().Foreground(ColorYellow).Render(d.kind.Price)}
 	for _, r := range wrapRows(d.kind.Agents(), inner) {
 		head = append(head, label.Render(r))
+	}
+	if d.group != "" {
+		head = append(head, label.Render(truncateDisplay("Group: "+d.group, inner, "…")))
 	}
 	head = append(head, "")
 	foot := []string{""}

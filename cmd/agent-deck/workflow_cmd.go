@@ -146,6 +146,7 @@ func workflowCreate(profile string, args []string) error {
 	code := fs.String("code", "", "Implementer: tool[:account[:model[:effort]]] (overrides the preset)")
 	review := fs.String("review", "", "Reviewer: tool[:account[:model[:effort]]] (overrides the preset)")
 	fixLimit := fs.Int("fix-limit", -1, "Fix iterations allowed after the first review (default: [workflow] fix_limit, else 2)")
+	group := fs.String("group", "", "Agent-deck group of the lead (default: the group of the session running this command, else the repository's)")
 	noDriver := fs.Bool("no-driver", false, "Do not start the workflow's driver; start it with `agent-deck workflow run <id>`")
 	jsonOut := fs.Bool("json", false, "Output as JSON")
 	var checks stringList
@@ -186,7 +187,7 @@ func workflowCreate(profile string, args []string) error {
 	}
 	k, builtIn := workflow.LookupKind(*kind)
 	if builtIn && !k.Code {
-		return workflowCreateKind(profile, k, *repo, *title, *target, *goal, *doneWhen, *noDriver, *jsonOut)
+		return workflowCreateKind(profile, k, *repo, *title, *target, *goal, *doneWhen, workflowGroup(profile, *group), *noDriver, *jsonOut)
 	}
 	cfg, err := session.LoadUserConfig()
 	if err != nil {
@@ -215,7 +216,8 @@ func workflowCreate(profile string, args []string) error {
 		return err
 	}
 	w, err := c.Create(context.Background(), workflow.CreateOptions{Title: *title, Repo: repoAbs, TargetRef: *target, Goal: *goal,
-		DoneWhen: *doneWhen, Kind: *kind, Profile: prof, ProfileName: prof.Name, Roles: roles, Preset: presetUsed, FixLimit: &limit})
+		DoneWhen: *doneWhen, Kind: *kind, Profile: prof, ProfileName: prof.Name, Roles: roles, Preset: presetUsed, FixLimit: &limit,
+		Group: workflowGroup(profile, *group)})
 	if err != nil {
 		return err
 	}
@@ -236,7 +238,7 @@ func workflowCreate(profile string, args []string) error {
 
 // workflowCreateKind creates a built-in workflow: its agents are fixed, so
 // it takes only the task and what to work on.
-func workflowCreateKind(profile string, k workflow.Kind, repo, title, target, goal, doneWhen string, noDriver, jsonOut bool) error {
+func workflowCreateKind(profile string, k workflow.Kind, repo, title, target, goal, doneWhen, group string, noDriver, jsonOut bool) error {
 	c, done, err := openWorkflowController(profile)
 	if err != nil {
 		return err
@@ -247,7 +249,7 @@ func workflowCreateKind(profile string, k workflow.Kind, repo, title, target, go
 		return err
 	}
 	w, err := c.Create(context.Background(), workflow.CreateOptions{Title: title, Repo: repoAbs, TargetRef: target,
-		Goal: goal, DoneWhen: doneWhen, Kind: k.ID})
+		Goal: goal, DoneWhen: doneWhen, Kind: k.ID, Group: group})
 	if err != nil {
 		return err
 	}
@@ -345,6 +347,30 @@ func workflowRun(profile string, args []string) error {
 		return nil
 	}
 	return err
+}
+
+// workflowGroup is the group a new workflow's lead goes to: the one given,
+// else the group of the agent-deck session running this command (an agent
+// that starts a workflow keeps it next to itself), else "" for the
+// repository's group.
+func workflowGroup(profile, given string) string {
+	if g := strings.TrimSpace(given); g != "" {
+		return g
+	}
+	id := strings.TrimSpace(os.Getenv("AGENTDECK_INSTANCE_ID"))
+	if id == "" {
+		return ""
+	}
+	_, instances, _, err := loadSessionData(profile)
+	if err != nil {
+		return ""
+	}
+	for _, inst := range instances {
+		if inst.ID == id {
+			return inst.GroupPath
+		}
+	}
+	return ""
 }
 
 // createdDriver starts a new workflow's driver unless noDriver.
