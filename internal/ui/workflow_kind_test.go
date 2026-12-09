@@ -709,3 +709,27 @@ func TestWorkflowKindRows_StateAndReasonSurviveALongTitle(t *testing.T) {
 		}
 	}
 }
+
+// The form opens with the group the user is in: the selected session's, or
+// the selected group row's.
+func TestHome_WorkflowGroupDefaultIsTheSelectedGroup(t *testing.T) {
+	h := newTestHomeWithItems(100, 30, nil)
+	defer h.cancel()
+	inst := &session.Instance{ID: "s1", Title: "work", GroupPath: "prpl", ProjectPath: "/repo"}
+	h.flatItems = []session.Item{
+		{Type: session.ItemTypeGroup, Path: "research"},
+		{Type: session.ItemTypeSession, Session: inst},
+	}
+	h.cursor = 1
+	if got := h.workflowGroupDefault(); got != "prpl" {
+		t.Errorf("on a session in prpl: %q", got)
+	}
+	h.cursor = 0
+	if got := h.workflowGroupDefault(); got != "research" {
+		t.Errorf("on the research group row: %q", got)
+	}
+	h.flatItems = nil
+	if got := h.workflowGroupDefault(); got != "" {
+		t.Errorf("with nothing selected: %q", got)
+	}
+}
