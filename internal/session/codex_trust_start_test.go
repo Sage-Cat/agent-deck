@@ -3,6 +3,7 @@ package session
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/BurntSushi/toml"
@@ -73,5 +74,27 @@ func TestPreAcceptCodexWorkspaceTrust_SkipsSandbox(t *testing.T) {
 	configPath := GetCodexConfigPath(filepath.Join(tmpHome, ".codex"))
 	if _, err := os.Stat(configPath); !os.IsNotExist(err) {
 		t.Fatalf("sandbox preAccept should not write host config, stat err=%v", err)
+	}
+}
+
+// Both spawn paths seed Codex workspace trust before they build the command.
+// StartWithMessage is the one launch -m and workflows use; without the seed a
+// Codex session stops on the trust dialog and its prompt, which rides the
+// command line, waits in the composer for a keypress.
+func TestCodexWorkspaceTrustSeededOnEverySpawnPath(t *testing.T) {
+	for _, fn := range []string{"Start", "StartWithMessage"} {
+		body := extractFuncBodyInstance(fn)
+		if body == "" {
+			t.Fatalf("%s body not found", fn)
+		}
+		seed := strings.Index(body, "i.preAcceptCodexWorkspaceTrust()")
+		build := strings.Index(body, "i.buildCodexCommand")
+		if seed < 0 {
+			t.Errorf("%s does not seed Codex workspace trust", fn)
+			continue
+		}
+		if build >= 0 && seed > build {
+			t.Errorf("%s seeds Codex workspace trust after building the command", fn)
+		}
 	}
 }
