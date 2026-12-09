@@ -79,6 +79,8 @@ Options:
     	Do not inject the agent-deck session identity block into the harness (global default: [launch] inject_identity)
   -no-parent
     	Disable automatic parent linking
+  -no-parent-dir
+    	Link the parent without giving the child its folder (Claude's --add-dir of the parent's path)
   -no-tag
     	Do not prefix the [agent-deck from:<id>] envelope a launch from inside its parent session gets by default ([send] tag_sends)
   -no-title-sync
