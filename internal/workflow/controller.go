@@ -1089,6 +1089,14 @@ func writeContextManifest(dir string, files []string, ind Independence) (string,
 
 func (c *Controller) observeReview(ctx context.Context, w *Workflow, t *Task, atts []*Attempt, a *Attempt) (bool, error) {
 	rep, err := ReadReviewReport(filepath.Join(a.ArtifactsDir, ReportFile), a)
+	if codeLeadMode(t) && err != nil {
+		// The reviewer is under the lead and never waits for the user.
+		redo := func(reason string) error { return c.redoReview(w, t, atts, a, reason) }
+		if errors.Is(err, ErrNoReport) {
+			return c.watchSubAgent(ctx, w, a, redo)
+		}
+		return true, redo("its report is not valid: " + err.Error())
+	}
 	if errors.Is(err, ErrNoReport) {
 		return c.watchAgent(ctx, w, a)
 	}
@@ -1136,6 +1144,39 @@ func (c *Controller) observeReview(ctx context.Context, w *Workflow, t *Task, at
 			return err
 		}
 		return c.requestFix(tx, w, t, atts, a, fmt.Sprintf("review found %d blocking finding(s)", rep.BlockingFindings()))
+	})
+}
+
+// redoReview handles a reviewer under the lead that gave no usable review:
+// the review runs once more in a new session. When that one gives none
+// either, the step stops the workflow with the reason: an unfinished review
+// never counts toward integration.
+func (c *Controller) redoReview(w *Workflow, t *Task, atts []*Attempt, a *Attempt, reason string) error {
+	for _, p := range atts {
+		if p.ID != a.ID && p.Role == RoleReview && p.Phase == a.Phase && p.CandidateCommit == a.CandidateCommit &&
+			p.ExecState == ExecFailed && p.Verdict == AccInconclusive {
+			return c.blockAttempt(w, a, ExecBlocked, "the independent review did not finish twice ("+reason+"); retry runs it again, or cancel")
+		}
+	}
+	return c.Store.Update(func(tx *Tx) error {
+		a.ExecState, a.Verdict, a.FinishedAt, a.Reason = ExecFailed, AccInconclusive, c.now(), "the review did not finish: "+reason
+		if err := tx.UpdateAttempt(a); err != nil {
+			return err
+		}
+		if err := tx.AddEvent(w.ID, a.ID, "closed_without_report", reason); err != nil {
+			return err
+		}
+		next := c.newAttempt(w, t, len(atts)+1, RoleReview, a.Phase)
+		next.SubjectAttemptID, next.BaseCommit = a.SubjectAttemptID, a.BaseCommit
+		next.CandidateCommit, next.CandidateTree = a.CandidateCommit, a.CandidateTree
+		next.Workspace = c.attemptWorkspace(w, next)
+		if w.State != StateActive {
+			w.State, w.Reason = StateActive, ""
+			if err := tx.UpdateWorkflow(w); err != nil {
+				return err
+			}
+		}
+		return tx.InsertAttempt(next)
 	})
 }
 

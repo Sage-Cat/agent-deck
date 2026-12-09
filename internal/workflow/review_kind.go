@@ -311,6 +311,10 @@ func (c *Controller) startKind(ctx context.Context, k Kind, w *Workflow, t *Task
 		}
 		d.ArbitrationPath = filepath.Join(arb.ArtifactsDir, ReportFile)
 		d.ProbeReportPath = filepath.Join(probe.ArtifactsDir, ReportFile)
+		if rep, err := ReadProbeReport(d.ProbeReportPath, probe); err != nil || rep.Status == "blocked" {
+			// closeSubStep ended the checks without answers.
+			d.ProbesUnanswered = probe.Reason
+		}
 	default:
 		return false, fmt.Errorf("no step for %s in phase %s", a.Role, a.Phase)
 	}
@@ -469,12 +473,16 @@ func (c *Controller) buildRegister(w *Workflow, k Kind, atts []*Attempt, a *Atte
 	var items []item
 	sources := map[string]source{}
 	for i, p := range peers {
-		rep, err := ReadPeerReport(filepath.Join(p.ArtifactsDir, ReportFile), p)
-		if err != nil {
-			return "", fmt.Errorf("reading review %s: %w", p.ID, err)
-		}
 		src := source{Reviewer: fmt.Sprintf("R%d", i+1), Attempt: p.ID, Label: k.slotOf(p).Label, Model: p.Assignment.Model}
 		sources[src.Reviewer] = src
+		rep, err := ReadPeerReport(filepath.Join(p.ArtifactsDir, ReportFile), p)
+		if err != nil || rep.Status == "blocked" {
+			// The step ended without a review (closeSubStep): the lead sees
+			// why instead of findings.
+			reg.Coverage = append(reg.Coverage, RegisterCoverage{Reviewer: src.Reviewer,
+				Coverage: Coverage{NotChecked: "everything: this reviewer did not finish (" + p.Reason + ")"}})
+			continue
+		}
 		reg.Coverage = append(reg.Coverage, RegisterCoverage{Reviewer: src.Reviewer, Complete: rep.Status == "done",
 			Coverage: rep.Coverage})
 		for _, f := range rep.Findings {
@@ -571,6 +579,18 @@ func (c *Controller) observeKind(ctx context.Context, k Kind, w *Workflow, t *Ta
 			if why := c.checkStepFiles(w, a); why != "" {
 				return c.setWaiting(w, a, why)
 			}
+		}
+	}
+	if a.Role != RoleLead {
+		// Only the lead asks the user: whatever stops a step under it ends
+		// the step, and the lead reads why in its materials.
+		switch {
+		case errors.Is(err, ErrNoReport):
+			return c.watchSubAgent(ctx, w, a, func(reason string) error { return c.closeSubStep(w, a, reason) })
+		case err != nil:
+			return true, c.closeSubStep(w, a, "its report is not valid: "+err.Error())
+		case status == "blocked":
+			return true, c.closeSubStep(w, a, "it could not go on: "+summary)
 		}
 	}
 	switch {
@@ -700,6 +720,62 @@ func (c *Controller) advanceReview(ctx context.Context, k Kind, w *Workflow, t *
 		return c.reviewReady(w, t, final)
 	}
 	return false, nil
+}
+
+// watchSubAgent follows a step under the lead that has no report yet. It
+// never waits for the user: a session that ended, or that stays stopped, at
+// a prompt or in an error past the turn grace, ends the step through end.
+// Only a usage limit or a failed account still stops the workflow, since
+// nobody but the user can clear it.
+func (c *Controller) watchSubAgent(ctx context.Context, w *Workflow, a *Attempt, end func(reason string) error) (bool, error) {
+	info, err := c.Sessions.Info(ctx, a.SessionID)
+	if err != nil {
+		return false, err
+	}
+	if blockingSubstate(info.Substate) {
+		return c.watchAgent(ctx, w, a)
+	}
+	late := c.now().Sub(a.DispatchAt) > c.turnGrace()
+	switch {
+	case sessionEnded(info):
+		return true, end("its session ended without a report")
+	case late && sessionErrored(info):
+		return true, end("its session shows an error and it wrote no report")
+	case late && info.Substate == "interactive-menu":
+		return true, end("it stopped at a prompt in its session and wrote no report")
+	case late && sessionTurnOver(info):
+		return true, end("it stopped without writing its report")
+	}
+	if a.ExecState == ExecWaitingInput {
+		// A step that waited for the user under an older build goes on.
+		return true, c.Store.Update(func(tx *Tx) error {
+			a.ExecState, a.Reason = ExecRunning, ""
+			if err := tx.UpdateAttempt(a); err != nil {
+				return err
+			}
+			w.State, w.Reason = StateActive, ""
+			return tx.UpdateWorkflow(w)
+		})
+	}
+	return false, nil
+}
+
+// closeSubStep ends a step under the lead that produced no usable report:
+// finished, without a verdict, with the reason the lead will read.
+func (c *Controller) closeSubStep(w *Workflow, a *Attempt, reason string) error {
+	return c.Store.Update(func(tx *Tx) error {
+		a.ExecState, a.Verdict, a.FinishedAt, a.Reason = ExecFinished, AccInconclusive, c.now(), reason
+		if err := tx.UpdateAttempt(a); err != nil {
+			return err
+		}
+		if w.State == StateWaitingInput || w.State == StateBlocked {
+			w.State, w.Reason = StateActive, ""
+			if err := tx.UpdateWorkflow(w); err != nil {
+				return err
+			}
+		}
+		return tx.AddEvent(w.ID, a.ID, "closed_without_report", reason)
+	})
 }
 
 // reviewReady ends a review workflow with its written result. The lead's

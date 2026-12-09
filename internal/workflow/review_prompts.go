@@ -8,7 +8,7 @@ import (
 
 // reviewPromptVersion is recorded with every review workflow, so a result
 // can be traced to the prompts that produced it.
-const reviewPromptVersion = 2
+const reviewPromptVersion = 3
 
 type kindPromptData struct {
 	WorkflowID, AttemptID string
@@ -24,6 +24,8 @@ type kindPromptData struct {
 	ProbesPath                string
 	ArbitrationPath           string
 	ProbeReportPath           string
+	// ProbesUnanswered is why the targeted checks gave no answers.
+	ProbesUnanswered string
 }
 
 var kindPrompts = template.Must(template.New("kinds").Parse(`
@@ -66,6 +68,7 @@ Every reviewer checks the fit to the requirements, reachable faulty scenarios, r
 
 - {{template "readonly" .}} You may run builds and tests; put reproducers and scratch files under {{.ScratchDir}}.
 - Do not read other sessions' files and do not contact other sessions.
+- Nobody reads your session while you work: never ask the user or wait for an answer. Decide by yourself; if something stops you, write your report with status "blocked" and what you need in "summary", and the lead decides.
 - Report a finding only when you can say what goes wrong and where. Say in the claim whether it is a confirmed defect or a suspicion.
 - Zero findings is a valid result; do not pad the list.
 - A required fix must be tied to a concrete requirement, a reachable scenario and a significant consequence. Style preferences and possible future improvements are not defects.
@@ -102,6 +105,7 @@ The steps:
 
 - {{template "readonly" .}} You may read anything in the repository and run builds and tests.
 - Do not look for the reviewers' reports, sessions or files: the workflow hands you their findings in step 2. Do not contact other sessions and do not start agents yourself.
+- Decide by yourself. Ask the user only about something important you cannot settle alone, such as a missing requirement or a choice only the user can make: write the step's report with status "blocked" and the question in "summary", then end your turn.
 
 ## Step 1: risk map ({{.AttemptID}})
 
@@ -157,6 +161,7 @@ The questions: {{.ProbesPath}}
 
 - {{template "readonly" .}} Put tests and reproducers under {{.ScratchDir}}.
 - Do not read other sessions' files and do not contact other sessions.
+- Nobody reads your session while you work: never ask the user or wait for an answer. Decide by yourself; if something stops you, write your report with status "blocked" and what you need in "summary", and the lead decides.
 
 ## When you finish
 
@@ -171,8 +176,11 @@ Use "blocked" only when you could not check anything, with the reason in "summar
 
 {{define "final"}}# Step 3: final result — workflow {{.WorkflowID}}, attempt {{.AttemptID}}
 
-The targeted checks are done: {{.ProbeReportPath}}. Your rulings: {{.ArbitrationPath}}.
+{{if .ProbesUnanswered}}The targeted checks gave no answers: {{.ProbesUnanswered}}. Your rulings: {{.ArbitrationPath}}.
+Settle what you can yourself, mark the rest unconfirmed, then write the final result to {{.ResultPath}}. No more checks can be asked for.
+{{- else}}The targeted checks are done: {{.ProbeReportPath}}. Your rulings: {{.ArbitrationPath}}.
 Update the rulings their answers affect, then write the final result to {{.ResultPath}}. No more checks can be asked for.
+{{- end}}
 
 {{template "result" .}}
 
