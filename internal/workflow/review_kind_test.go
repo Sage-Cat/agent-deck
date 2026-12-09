@@ -159,8 +159,8 @@ func TestReview_LeadIsParentOfEveryOtherSession(t *testing.T) {
 		t.Fatalf("%d launches, want the lead and two reviewers: %+v", len(launches), launches)
 	}
 	lead := launches[0]
-	if lead.Parent != "" || lead.Group != session.GroupPathForProject(h.repo) || !strings.Contains(lead.Title, w.ID) {
-		t.Fatalf("lead launch %+v: want top level, in the repository's group, titled with the workflow id", lead)
+	if lead.Parent != "" || lead.Group != session.GroupPathForProject(h.repo) || lead.Title != "Review - "+w.Title {
+		t.Fatalf("lead launch %+v: want top level, in the repository's group, titled after the kind and the workflow", lead)
 	}
 	if lead.Model != "claude-opus-5-5" || lead.Effort != "xhigh" {
 		t.Fatalf("lead runs %s/%s", lead.Model, lead.Effort)
@@ -189,6 +189,52 @@ func TestReview_LeadIsParentOfEveryOtherSession(t *testing.T) {
 	// The lead stays open for questions about the result.
 	if info, _ := h.f.Info(context.Background(), v.LeadSessionID); sessionEnded(info) {
 		t.Fatal("the lead's session was stopped at ready")
+	}
+}
+
+// The lead is "Deep_review - <title>": short, and still unique, since
+// dispatch adopts a session by its title. A second workflow of the same
+// title, or a session that already has the lead's title, moves the new
+// title on to " (2)"; every lead step keeps the one title.
+func TestReview_LeadTitleIsShortAndUnique(t *testing.T) {
+	h, _ := newReviewHarness(t)
+	create := func(title string) *Workflow {
+		t.Helper()
+		w, err := h.c.Create(context.Background(), CreateOptions{Repo: h.repo, Kind: KindReviewDeep, TargetRef: "topic",
+			Title: title, Goal: "review the timer change"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return w
+	}
+	first, second := create("timer"), create("timer")
+	if first.Title != "timer" || second.Title != "timer (2)" {
+		t.Fatalf("titles %q and %q, want timer and timer (2)", first.Title, second.Title)
+	}
+	h.f.mu.Lock()
+	h.f.byTitle["Deep_review - mine"] = "someone-elses"
+	h.f.mu.Unlock()
+	if w := create("mine"); w.Title != "mine (2)" {
+		t.Fatalf("title %q next to a session named Deep_review - mine, want mine (2)", w.Title)
+	}
+	if got := h.run(first.ID, 20); got.State != StateReady {
+		t.Fatalf("state %s (%s), want ready", got.State, got.Reason)
+	}
+	v, err := h.c.Load(first.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leads := 0
+	for _, a := range v.Attempts {
+		if a.Role == RoleLead {
+			leads++
+			if a.SessionTitle != "Deep_review - timer" || a.SessionID != v.LeadSessionID {
+				t.Fatalf("lead step %s: session %q (%s), want Deep_review - timer (%s)", a.ID, a.SessionTitle, a.SessionID, v.LeadSessionID)
+			}
+		}
+	}
+	if leads < 2 {
+		t.Fatalf("%d lead steps, want the risk map and the rulings", leads)
 	}
 }
 

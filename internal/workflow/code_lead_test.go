@@ -17,11 +17,22 @@ import (
 // every message it implements the workflow's newest implementer attempt.
 func leadImplementer(t *testing.T, c *Controller, content string) func(*fakeSessions, *fakeSession) {
 	return func(f *fakeSessions, s *fakeSession) {
-		open, close := strings.LastIndex(s.title, "("), strings.LastIndex(s.title, ")")
-		if open < 0 || close < open {
+		views, err := c.List()
+		if err != nil {
+			t.Fatal(err)
+		}
+		id := ""
+		for _, v := range views {
+			for _, x := range v.Attempts {
+				if x.Role == RoleCode && x.SessionTitle == s.title {
+					id = v.Workflow.ID
+				}
+			}
+		}
+		if id == "" {
 			t.Fatalf("session %q is not a lead", s.title)
 		}
-		_, _, atts, err := c.load(s.title[open+1 : close])
+		_, _, atts, err := c.load(id)
 		if err != nil {
 			t.Fatal(err)
 		}
