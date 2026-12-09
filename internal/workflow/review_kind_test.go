@@ -940,6 +940,8 @@ func TestCatalog_AgentsShowModelVersionAndEffort(t *testing.T) {
 		KindReview:     "lead Opus 5.5 (xhigh), review Sol 6.2 (xhigh), review Sonnet 5.5 (xhigh), checks Astra 6.2 (xhigh)",
 		KindReviewDeep: "lead Astra 6.2 (xhigh), review Sol 6.2 (xhigh), review Opus 5.5 (xhigh), checks Opus 5.5 (xhigh)",
 		KindCode:       "lead and code Opus 5.5 (xhigh), review Sol 6.2 (xhigh), checks by the agent-deck verifier",
+		KindWriting: "lead: writer and integrator Opus 5.5 (xhigh, own account), evidence Sol 6.2 (xhigh), science review Astra 6.2 (xhigh), " +
+			"claims review Sol 6.2 (xhigh), editing review Sonnet 5.5 (xhigh, own account), validation Astra 6.2 (xhigh)",
 	}
 	for _, k := range Catalog() {
 		if got := k.Agents(); got != want[k.ID] {
@@ -953,8 +955,12 @@ func TestCatalog_KindsHaveOneLeadAndAPrice(t *testing.T) {
 		if k.Lead.Assignment.Tool == "" || len(k.Peers) == 0 || k.Price == "" || k.Title == "" {
 			t.Fatalf("kind %s is incomplete: %+v", k.ID, k)
 		}
-		if IsReviewKind(k.ID) == k.Code || (!k.Code && k.Probe.Assignment.Tool == "") {
-			t.Fatalf("kind %s: a review needs a probe, code is not a review", k.ID)
+		review := !k.Code && !k.Writing
+		if IsReviewKind(k.ID) != review || IsWritingKind(k.ID) != k.Writing || (review && k.Probe.Assignment.Tool == "") {
+			t.Fatalf("kind %s: a review needs a probe, code and writing are not reviews", k.ID)
+		}
+		if k.Writing && (k.Evidence.Assignment.Tool == "" || k.Validator.Assignment.Tool == "") {
+			t.Fatalf("kind %s: writing needs an evidence builder and a validator", k.ID)
 		}
 		if !IsCatalogKind(k.ID) || IsCatalogKind("feature") {
 			t.Fatal("catalog lookup")
@@ -1025,6 +1031,32 @@ func TestPrompts_OnlyTheLeadAsksTheUser(t *testing.T) {
 		}
 		if !strings.Contains(string(p), want) {
 			t.Errorf("%s prompt lacks %q", role, want)
+		}
+	}
+}
+
+// Every agent of every built-in kind runs at xhigh on a full model id; the
+// writing workflow's Claude agents run on accounts the configuration names.
+func TestCatalog_EveryAgentRunsXhighOnAFullModelID(t *testing.T) {
+	for _, k := range Catalog() {
+		slots := append([]Slot{k.Lead, k.Probe, k.Evidence, k.Validator}, k.Peers...)
+		for _, s := range slots {
+			a := s.Assignment
+			if a.Tool == "" {
+				continue
+			}
+			if a.Effort != "xhigh" || !strings.Contains(a.Model, "-") || ModelName(a.Model) == a.Model {
+				t.Errorf("kind %s slot %s: %+v, want xhigh on a known full model id", k.ID, s.Label, a)
+			}
+		}
+	}
+	k := mustKind(t, KindWriting)
+	if !k.Lead.OwnAccount || k.Lead.Assignment.Model != "claude-opus-5-5" {
+		t.Errorf("writing lead %+v, want Opus on its own account", k.Lead)
+	}
+	for _, p := range k.Peers {
+		if p.Assignment.Tool == "claude" && (!p.OwnAccount || p.Assignment.Model != "claude-sonnet-5-5") {
+			t.Errorf("writing reviewer %+v, want Sonnet on its own account", p)
 		}
 	}
 }
