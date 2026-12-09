@@ -38,6 +38,10 @@ type Controller struct {
 	// before it keeps the verifier's leases (default 15s).
 	CancelWait time.Duration
 	Now        func() time.Time
+	// Exe and Profile start workflow drivers: the agent-deck binary and the
+	// resolved profile (see ProcessStarter).
+	Exe     string
+	Profile string
 }
 
 var wfLog = logging.ForComponent(logging.CompWorkflow)
@@ -61,7 +65,9 @@ func (c *Controller) group(w *Workflow) string {
 // one tick without a runaway loop.
 const maxStepsPerTick = 8
 
-// Tick advances every live workflow as far as it can go without waiting.
+// Tick advances every live workflow as far as it can go without waiting,
+// in this process and without driver locks: for tests and one-off passes.
+// A workflow is normally run by its own driver (RunWorkflow).
 func (c *Controller) Tick(ctx context.Context) error {
 	wfs, err := c.Store.View().Workflows()
 	if err != nil {
@@ -72,18 +78,28 @@ func (c *Controller) Tick(ctx context.Context) error {
 		if w.State == StateCancelled || w.State == StateFailed {
 			continue
 		}
-		for i := 0; i < maxStepsPerTick; i++ {
-			progressed, err := c.lockedStep(ctx, w.ID)
-			if err != nil {
-				errs = append(errs, fmt.Errorf("workflow %s: %w", w.ID, err))
-				break
-			}
-			if !progressed {
-				break
-			}
+		if _, err := c.tickWorkflow(ctx, w.ID); err != nil {
+			errs = append(errs, err)
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// tickWorkflow advances one workflow as far as it can go without waiting
+// and reports whether it changed anything.
+func (c *Controller) tickWorkflow(ctx context.Context, id string) (bool, error) {
+	moved := false
+	for i := 0; i < maxStepsPerTick; i++ {
+		progressed, err := c.lockedStep(ctx, id)
+		if err != nil {
+			return moved, fmt.Errorf("workflow %s: %w", id, err)
+		}
+		if !progressed {
+			break
+		}
+		moved = true
+	}
+	return moved, nil
 }
 
 // load reads a workflow with its single task and the task's attempts.

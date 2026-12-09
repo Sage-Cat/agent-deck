@@ -323,7 +323,7 @@ func workflowBlockLines(v workflow.View, d workflowDetail, width int) []string {
 // workflowBlockLinesFor is workflowBlockLines with step, the attempt a
 // built-in workflow's retry would act on, marked.
 func workflowBlockLinesFor(v workflow.View, d workflowDetail, step string, width int) []string {
-	out := workflowBlockRows(v, d, step, width)
+	out := append(workflowDriverRows(v, width), workflowBlockRows(v, d, step, width)...)
 	for i, row := range out {
 		out[i] = truncateDisplay(row, width, "…")
 	}
@@ -447,4 +447,30 @@ func workflowReadyLines(v workflow.View, d workflowDetail, width int) []string {
 		add(lipgloss.NewStyle().Foreground(ColorRed).Render("evidence unavailable: " + d.Err))
 	}
 	return out
+}
+
+// workflowStalled reports whether a workflow that is not finished has no
+// driver running its steps.
+func workflowStalled(v workflow.View) bool {
+	if v.Workflow == nil || !v.Driver.Checked {
+		return false
+	}
+	switch v.Workflow.State {
+	case workflow.StateReady, workflow.StateCancelled, workflow.StateFailed:
+		return false
+	}
+	return !v.Driver.Running && !v.Driver.Started
+}
+
+// workflowDriverRows says, in yellow, that nothing runs an unfinished
+// workflow's steps and why; nothing while its driver runs.
+func workflowDriverRows(v workflow.View, width int) []string {
+	if !workflowStalled(v) {
+		return nil
+	}
+	rows := wrapRows(lipgloss.NewStyle().Foreground(ColorYellow).Render("driver "+v.Driver.String()), max(width-2, 1))
+	for i := range rows {
+		rows[i] = "  " + rows[i]
+	}
+	return rows
 }
