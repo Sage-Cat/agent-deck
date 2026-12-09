@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "rules": [
+    {"id": "R1", "level": "hard", "scope": "all", "text": "no first person", "forbid": ["\\bWe\\b"]},
+    {"id": "R2", "level": "soft", "scope": "Results", "text": "state the unit", "require": ["0\\.91"]}
+  ],
+  "terms": [{"use": "model", "avoid": ["modelling"]}]
+}
