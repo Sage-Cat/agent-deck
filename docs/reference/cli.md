@@ -337,6 +337,7 @@ Commands:
   (none)           Start the TUI
   add <path>       Add a new session
   launch [path]    Add, start, and optionally send a message in one step
+  workflow         Run a multi-agent workflow (code, review, review-deep): a lead session with its agents under it
   accounts         List configured named account slots
   harness          Installed harnesses, login and hook state: harness list|status <name> [--json]
   limits           Claude 5h/7d and Codex weekly usage per account [--json] ([macapp] plugins)
@@ -2151,6 +2152,8 @@ Options:
     	Do not inject the agent-deck session identity block into the harness (global default: [launch] inject_identity)
   -no-parent
     	Disable automatic parent linking
+  -no-parent-dir
+    	Link the parent without giving the child its folder (Claude's --add-dir of the parent's path)
   -no-tag
     	Do not prefix the [agent-deck from:<id>] envelope a launch from inside its parent session gets by default ([send] tag_sends)
   -no-title-sync
