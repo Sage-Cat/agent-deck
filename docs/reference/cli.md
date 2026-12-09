@@ -3682,19 +3682,24 @@ unset or "default".
 ## agent-deck remove
 
 ```text
-Usage: agent-deck remove <id|title> [--force]
+Usage: agent-deck remove <id|title> [--force] [--keep-children]
 
 Remove a session by ID or title: kills its process, removes its
 worktree (unless another session still uses it) and deletes it from
-the registry. A session whose process is still alive (and that is not
-stopped or errored) is refused (exit 1) unless --force is given, the
-same guard as 'session remove'.
+the registry. Its sub-sessions, at any depth, are removed with it,
+each the same way; --keep-children keeps them and makes them
+top-level sessions. A session whose process is still alive (and that
+is not stopped or errored) is refused (exit 1) unless --force is
+given, the same guard as 'session remove'; it applies to the
+sub-sessions too, and nothing is removed when one is refused.
 
 Options:
   -force
     	Kill and remove a session whose process is still alive (destructive)
   -json
     	Output as JSON
+  -keep-children
+    	Keep the session's sub-sessions and make them top-level instead of removing them too
   -q	Minimal output (short)
   -quiet
     	Minimal output
@@ -3702,6 +3707,7 @@ Options:
 Examples:
   agent-deck remove abc12345
   agent-deck remove "My Project" --force   # also when it is running
+  agent-deck remove abc12345 --keep-children   # sub-sessions stay, top-level
   agent-deck -p work remove abc12345   # Remove from 'work' profile
 ```
 
@@ -3721,19 +3727,24 @@ Examples:
 ## agent-deck rm
 
 ```text
-Usage: agent-deck remove <id|title> [--force]
+Usage: agent-deck remove <id|title> [--force] [--keep-children]
 
 Remove a session by ID or title: kills its process, removes its
 worktree (unless another session still uses it) and deletes it from
-the registry. A session whose process is still alive (and that is not
-stopped or errored) is refused (exit 1) unless --force is given, the
-same guard as 'session remove'.
+the registry. Its sub-sessions, at any depth, are removed with it,
+each the same way; --keep-children keeps them and makes them
+top-level sessions. A session whose process is still alive (and that
+is not stopped or errored) is refused (exit 1) unless --force is
+given, the same guard as 'session remove'; it applies to the
+sub-sessions too, and nothing is removed when one is refused.
 
 Options:
   -force
     	Kill and remove a session whose process is still alive (destructive)
   -json
     	Output as JSON
+  -keep-children
+    	Keep the session's sub-sessions and make them top-level instead of removing them too
   -q	Minimal output (short)
   -quiet
     	Minimal output
@@ -3741,6 +3752,7 @@ Options:
 Examples:
   agent-deck remove abc12345
   agent-deck remove "My Project" --force   # also when it is running
+  agent-deck remove abc12345 --keep-children   # sub-sessions stay, top-level
   agent-deck -p work remove abc12345   # Remove from 'work' profile
 ```
 
@@ -4656,6 +4668,12 @@ alive (and that is not stopped or errored) is refused (exit 1) unless
 --force is given; a row with no live process is removed. 'remove'
 uses the same guard.
 
+The session's sub-sessions, at any depth, are removed with it, each the
+same way; --keep-children keeps them and makes them top-level sessions.
+The running guard applies to the sub-sessions too, and nothing is
+removed when one is refused. --all-errored removes only the errored
+sessions themselves.
+
 Removal stops sessions this profile owns. For a recovered copy
 owned by another profile, it only deletes the local registry row.
 Claude transcripts under ~/.claude/projects/ are preserved.
@@ -4668,6 +4686,8 @@ Options:
     	Remove even when the session is running/waiting/idle; with --all-errored, also include pinned sessions; with --prune-worktree, also remove a worktree when other profiles that cannot be read might use it (reported as profiles_unchecked in --json) (destructive)
   -json
     	Output as JSON
+  -keep-children
+    	Keep the session's sub-sessions and make them top-level instead of removing them too
   -prune-worktree
     	Also remove the git worktree if no other session uses it (destructive)
   -q	Minimal output (short)
