@@ -6391,6 +6391,9 @@ evidence.
 Commands:
   kinds        List the built-in workflows with their agents and rough price
   create       Create a workflow and start its driver;
+               --kind scientific-writing --target <manuscript> --goal <text>
+               [--rules <file>] [--materials <paths>] writes or edits a text
+               (a paper, a report, a thesis chapter) from research materials;
                --kind review|review-deep --target <what> reviews a branch's
                change since its base (main, master or the branch it was
                rebased onto), or anything else --target names (files, logs,
@@ -6465,7 +6468,9 @@ Usage of workflow create:
   -json
     	Output as JSON
   -kind workflow kinds
-    	A built-in workflow (code, review, review-deep; see workflow kinds), or feature, bugfix, refactor or docs for an implementation workflow with chosen roles (default "feature")
+    	A built-in workflow (code, review, review-deep, scientific-writing; see workflow kinds), or feature, bugfix, refactor or docs for an implementation workflow with chosen roles (default "feature")
+  -materials value
+    	Writing only: research materials, paths in the repository; repeatable or comma-separated (default: the whole repository)
   -no-driver agent-deck workflow run <id>
     	Do not start the workflow's driver; start it with agent-deck workflow run <id>
   -preset string
@@ -6478,8 +6483,10 @@ Usage of workflow create:
     	Repository (any directory inside it) (default ".")
   -review string
     	Reviewer: tool[:account[:model[:effort]]] (overrides the preset)
+  -rules string
+    	Writing only: file with the writing rules (default: the goal states them)
   -target string
-    	Code: the branch the result is for (default: the repository's current branch). Review: what to review, a branch (compared with its base: main, master or the branch it was rebased onto) or any text naming files, logs, artifacts or a pipeline (default: the whole project)
+    	Code: the branch the result is for (default: the repository's current branch). Review: what to review, a branch (compared with its base: main, master or the branch it was rebased onto) or any text naming files, logs, artifacts or a pipeline (default: the whole project). Writing: the manuscript, a path in the repository (required; created when missing)
   -think string
     	Planner: tool[:account[:model[:effort]]], or none (overrides the preset)
   -title string
@@ -6615,6 +6622,9 @@ evidence.
 Commands:
   kinds        List the built-in workflows with their agents and rough price
   create       Create a workflow and start its driver;
+               --kind scientific-writing --target <manuscript> --goal <text>
+               [--rules <file>] [--materials <paths>] writes or edits a text
+               (a paper, a report, a thesis chapter) from research materials;
                --kind review|review-deep --target <what> reviews a branch's
                change since its base (main, master or the branch it was
                rebased onto), or anything else --target names (files, logs,
@@ -6689,7 +6699,9 @@ Usage of workflow create:
   -json
     	Output as JSON
   -kind workflow kinds
-    	A built-in workflow (code, review, review-deep; see workflow kinds), or feature, bugfix, refactor or docs for an implementation workflow with chosen roles (default "feature")
+    	A built-in workflow (code, review, review-deep, scientific-writing; see workflow kinds), or feature, bugfix, refactor or docs for an implementation workflow with chosen roles (default "feature")
+  -materials value
+    	Writing only: research materials, paths in the repository; repeatable or comma-separated (default: the whole repository)
   -no-driver agent-deck workflow run <id>
     	Do not start the workflow's driver; start it with agent-deck workflow run <id>
   -preset string
@@ -6702,8 +6714,10 @@ Usage of workflow create:
     	Repository (any directory inside it) (default ".")
   -review string
     	Reviewer: tool[:account[:model[:effort]]] (overrides the preset)
+  -rules string
+    	Writing only: file with the writing rules (default: the goal states them)
   -target string
-    	Code: the branch the result is for (default: the repository's current branch). Review: what to review, a branch (compared with its base: main, master or the branch it was rebased onto) or any text naming files, logs, artifacts or a pipeline (default: the whole project)
+    	Code: the branch the result is for (default: the repository's current branch). Review: what to review, a branch (compared with its base: main, master or the branch it was rebased onto) or any text naming files, logs, artifacts or a pipeline (default: the whole project). Writing: the manuscript, a path in the repository (required; created when missing)
   -think string
     	Planner: tool[:account[:model[:effort]]], or none (overrides the preset)
   -title string
