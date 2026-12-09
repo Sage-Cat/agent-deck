@@ -50,10 +50,8 @@ type WorkflowPanel struct {
 	// retry acts on; "" means the first.
 	stepSel string
 
-	// driver says who runs the workflows' steps: busy is another process,
-	// ctlErr a controller that stopped here.
-	busy   bool
-	ctlErr string
+	// driverErr is why this TUI could not start a workflow's driver.
+	driverErr string
 
 	status    string
 	statusErr bool
@@ -180,14 +178,15 @@ func (p *WorkflowPanel) SetCloseKey(key string) {
 	}
 }
 
-// SetDriver records who runs the workflows' steps (see WorkflowPanel.busy).
-func (p *WorkflowPanel) SetDriver(busy bool, ctlErr error) {
+// SetDriver records why this TUI could not start a workflow's driver, nil
+// when it could.
+func (p *WorkflowPanel) SetDriver(err error) {
 	if p == nil {
 		return
 	}
-	p.busy, p.ctlErr = busy, ""
-	if ctlErr != nil {
-		p.ctlErr = ctlErr.Error()
+	p.driverErr = ""
+	if err != nil {
+		p.driverErr = err.Error()
 	}
 }
 
@@ -761,11 +760,17 @@ func (p *WorkflowPanel) titleLine(width int) string {
 	if needs > 0 {
 		summary += fmt.Sprintf(" · %d need you", needs)
 	}
+	stalled := 0
+	for _, v := range p.views {
+		if workflowStalled(v) {
+			stalled++
+		}
+	}
 	switch {
-	case p.ctlErr != "":
-		summary += " · controller stopped: " + p.ctlErr
-	case p.busy:
-		summary += " · another process runs the steps"
+	case p.driverErr != "":
+		summary += " · cannot start a driver: " + p.driverErr
+	case stalled > 0:
+		summary += fmt.Sprintf(" · %d not running", stalled)
 	}
 	title := lipgloss.NewStyle().Bold(true).Foreground(ColorAccent).Render("WORKFLOWS")
 	return title + "  " + lipgloss.NewStyle().Foreground(ColorTextDim).Render(truncateDisplay(summary, max(width-12, 10), "…"))

@@ -6378,13 +6378,15 @@ evidence.
 
 Commands:
   kinds        List the built-in workflows with their agents and rough price
-  create       Create a workflow (it starts when the controller runs);
+  create       Create a workflow and start its driver;
                --kind review|review-deep --target <what> reviews a branch's
                change since its base (main, master or the branch it was
                rebased onto), or anything else --target names (files, logs,
                artifacts, a pipeline; empty: the whole project) as it is;
                --kind code --goal <text> --check NAME=CMD implements it
-  run          Run the controller: advance every workflow until interrupted (--once: one pass)
+  run [<id>]   Run a workflow's driver in the foreground until the workflow
+               finishes (--once: one pass); without an id, start in the
+               background the driver of every workflow that needs one
   list         List workflows
   status <id>  Show one workflow: phase, attempts, evidence, reason
   pause <id>   Stop new steps (running ones continue)
@@ -6450,6 +6452,8 @@ Usage of workflow create:
     	Output as JSON
   -kind workflow kinds
     	A built-in workflow (code, review, review-deep; see workflow kinds), or feature, bugfix, refactor or docs for an implementation workflow with chosen roles (default "feature")
+  -no-driver agent-deck workflow run <id>
+    	Do not start the workflow's driver; start it with agent-deck workflow run <id>
   -preset string
     	Role preset from [workflow.presets] (default: [workflow] default_preset)
   -profile string
@@ -6596,13 +6600,15 @@ evidence.
 
 Commands:
   kinds        List the built-in workflows with their agents and rough price
-  create       Create a workflow (it starts when the controller runs);
+  create       Create a workflow and start its driver;
                --kind review|review-deep --target <what> reviews a branch's
                change since its base (main, master or the branch it was
                rebased onto), or anything else --target names (files, logs,
                artifacts, a pipeline; empty: the whole project) as it is;
                --kind code --goal <text> --check NAME=CMD implements it
-  run          Run the controller: advance every workflow until interrupted (--once: one pass)
+  run [<id>]   Run a workflow's driver in the foreground until the workflow
+               finishes (--once: one pass); without an id, start in the
+               background the driver of every workflow that needs one
   list         List workflows
   status <id>  Show one workflow: phase, attempts, evidence, reason
   pause <id>   Stop new steps (running ones continue)
@@ -6668,6 +6674,8 @@ Usage of workflow create:
     	Output as JSON
   -kind workflow kinds
     	A built-in workflow (code, review, review-deep; see workflow kinds), or feature, bugfix, refactor or docs for an implementation workflow with chosen roles (default "feature")
+  -no-driver agent-deck workflow run <id>
+    	Do not start the workflow's driver; start it with agent-deck workflow run <id>
   -preset string
     	Role preset from [workflow.presets] (default: [workflow] default_preset)
   -profile string

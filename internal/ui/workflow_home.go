@@ -31,8 +31,8 @@ type workflowHome struct {
 	leads map[string]bool
 }
 
-// startWorkflows starts the controller for the TUI and the loop that reads
-// the workflows. It does nothing for a headless Home (no TUI keeps it alive),
+// startWorkflows starts the supervisor of the workflows' drivers and the
+// loop that reads the workflows. It does nothing for a headless Home (no TUI keeps it alive),
 // in tests that disable background workers, or without a state database.
 func (h *Home) startWorkflows() tea.Cmd {
 	if h.headless || !homeBackgroundWorkersEnabled || h.workflows.rt != nil {
@@ -45,15 +45,16 @@ func (h *Home) startWorkflows() tea.Cmd {
 		}
 		return nil
 	}
-	h.workflows.rt = startWorkflowRuntime(c, workflowTickInterval)
+	h.workflows.rt = startWorkflowRuntime(processSupervisor{c: c, start: c.ProcessStarter()}, workflowTickInterval)
 	h.workflows.src = controllerSource{c: c}
 	return h.workflowPollCmd()
 }
 
-// stopWorkflows joins the controller goroutine started by startWorkflows.
+// stopWorkflows joins the supervisor goroutine started by startWorkflows;
+// the drivers keep running.
 func (h *Home) stopWorkflows(wait time.Duration) {
 	if !h.workflows.rt.Stop(wait) {
-		uiLog.Warn("workflow_controller_stop_timeout")
+		uiLog.Warn("workflow_supervisor_stop_timeout")
 	}
 }
 
@@ -79,7 +80,7 @@ func (h *Home) openWorkflowPanel() tea.Cmd {
 	p.Show()
 	p.SetSize(h.width, h.height)
 	p.SetCloseKey(h.actionKey(hotkeyWorkflows))
-	p.SetDriver(h.workflows.rt.Busy(), h.workflows.rt.Err())
+	p.SetDriver(h.workflows.rt.Err())
 	p.SetRepoDefault(h.workflowRepoDefault())
 	var cmds []tea.Cmd
 	if h.workflows.loaded {
@@ -151,7 +152,7 @@ func (h *Home) handleWorkflowMsg(msg tea.Msg) tea.Cmd {
 			h.workflows.leads = workflowLeads(m.views)
 		}
 		if p := h.workflows.panel; p != nil {
-			p.SetDriver(h.workflows.rt.Busy(), h.workflows.rt.Err())
+			p.SetDriver(h.workflows.rt.Err())
 			if m.detail != nil {
 				p.SetDetail(*m.detail)
 			}

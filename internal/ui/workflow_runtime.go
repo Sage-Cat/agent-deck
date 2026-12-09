@@ -15,31 +15,39 @@ import (
 	"github.com/asheshgoplani/agent-deck/internal/workflow"
 )
 
-// The TUI drives the profile's workflows while it is open: a workflow
-// controller runs in a goroutine and ticks every workflowTickInterval. Only
-// one process drives a profile at a time (a lock under the profile's
-// workflows directory); when another TUI or `agent-deck workflow run` holds
-// it, this TUI still lists the workflows and still takes user actions
-// (pause, cancel, retry, ...), which are safe across processes, but starts
-// no steps itself.
+// Each workflow runs in its own driver process (`agent-deck workflow run
+// <id>`), which keeps running after the TUI quits. The TUI only looks
+// after them: every workflowTickInterval it starts the driver of each
+// workflow that needs one and has none, as after a reboot or a crash. Any
+// number of TUIs can do that at once; a workflow's lock lets one driver
+// run. User actions (pause, cancel, retry, ...) run in the TUI itself and
+// are safe across processes.
 
 const (
-	// workflowTickInterval paces the controller.
+	// workflowTickInterval paces the supervisor.
 	workflowTickInterval = 5 * time.Second
-	// workflowStopWait bounds the wait for the controller at quit: its last
-	// tick has to see the cancelled context and end its steps.
+	// workflowStopWait bounds the wait for the supervisor at quit.
 	workflowStopWait = 10 * time.Second
 )
 
 var errWorkflowNoState = errors.New("workflow state is not available (no state database)")
 
-// workflowRunner is the controller loop as the runtime needs it.
-// *workflow.Controller implements it.
-type workflowRunner interface {
-	Run(ctx context.Context, interval time.Duration, once bool) error
+// workflowSupervisor starts the drivers workflows need.
+type workflowSupervisor interface {
+	EnsureDrivers() (map[string]workflow.Driver, error)
 }
 
-// workflowRuntime owns the controller goroutine. Whoever calls
+// processSupervisor starts drivers as background agent-deck processes.
+type processSupervisor struct {
+	c     *workflow.Controller
+	start workflow.DriverStarter
+}
+
+func (s processSupervisor) EnsureDrivers() (map[string]workflow.Driver, error) {
+	return s.c.EnsureDrivers(s.start)
+}
+
+// workflowRuntime owns the supervisor goroutine. Whoever calls
 // startWorkflowRuntime owns the runtime and must call Stop, which joins the
 // goroutine; for the TUI that is Home.performFinalShutdown.
 type workflowRuntime struct {
@@ -47,27 +55,32 @@ type workflowRuntime struct {
 	cancel context.CancelFunc
 	done   chan struct{}
 
-	mu   sync.Mutex
-	busy bool  // another process holds the controller lock
-	err  error // why the loop ended, other than busy or a clean stop
+	mu  sync.Mutex
+	err error // why the last pass could not start a driver
 }
 
-// startWorkflowRuntime starts run's controller loop in a goroutine.
-func startWorkflowRuntime(run workflowRunner, interval time.Duration) *workflowRuntime {
+// startWorkflowRuntime starts sup's loop in a goroutine.
+func startWorkflowRuntime(sup workflowSupervisor, interval time.Duration) *workflowRuntime {
 	ctx, cancel := context.WithCancel(context.Background())
 	rt := &workflowRuntime{ctx: ctx, cancel: cancel, done: make(chan struct{})}
-	safego.Go(uiLog, "workflow_controller", func() {
+	safego.Go(uiLog, "workflow_supervisor", func() {
 		defer close(rt.done)
-		err := run.Run(ctx, interval, false)
-		rt.mu.Lock()
-		defer rt.mu.Unlock()
-		switch {
-		case err == nil, errors.Is(err, context.Canceled):
-		case errors.Is(err, workflow.ErrControllerBusy):
-			rt.busy = true
-		default:
+		timer := time.NewTimer(0)
+		defer timer.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-timer.C:
+			}
+			_, err := sup.EnsureDrivers()
+			rt.mu.Lock()
+			if err != nil && (rt.err == nil || rt.err.Error() != err.Error()) {
+				uiLog.Warn("workflow_driver_start_failed", slog.String("error", err.Error()))
+			}
 			rt.err = err
-			uiLog.Warn("workflow_controller_stopped", slog.String("error", err.Error()))
+			rt.mu.Unlock()
+			timer.Reset(interval)
 		}
 	})
 	return rt
@@ -82,18 +95,7 @@ func (rt *workflowRuntime) Context() context.Context {
 	return rt.ctx
 }
 
-// Busy reports that another process drives the workflows of this profile.
-func (rt *workflowRuntime) Busy() bool {
-	if rt == nil {
-		return false
-	}
-	rt.mu.Lock()
-	defer rt.mu.Unlock()
-	return rt.busy
-}
-
-// Err is the failure that ended the controller loop, nil when it runs, is
-// busy or stopped cleanly.
+// Err is why the last pass could not start a driver, nil when it could.
 func (rt *workflowRuntime) Err() error {
 	if rt == nil {
 		return nil
@@ -103,9 +105,9 @@ func (rt *workflowRuntime) Err() error {
 	return rt.err
 }
 
-// Stop cancels the controller and waits up to wait for it to finish its last
-// tick. It reports whether the goroutine ended. Stop is idempotent and safe
-// on a nil runtime.
+// Stop cancels the supervisor and waits up to wait for it to end. It
+// reports whether the goroutine ended. Drivers keep running. Stop is
+// idempotent and safe on a nil runtime.
 func (rt *workflowRuntime) Stop(wait time.Duration) bool {
 	if rt == nil {
 		return true
@@ -121,7 +123,7 @@ func (rt *workflowRuntime) Stop(wait time.Duration) bool {
 
 // newWorkflowController builds a controller on the TUI's own state database
 // for the resolved profile, the same directory `agent-deck workflow` uses, so
-// the controller lock excludes a second driver in either process.
+// the driver locks are shared with it.
 func newWorkflowController(profile string) (*workflow.Controller, error) {
 	db := statedb.GetGlobal()
 	if db == nil {

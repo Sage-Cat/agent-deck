@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sort"
 	"strings"
 	"syscall"
 	"text/tabwriter"
@@ -29,13 +30,15 @@ evidence.
 
 Commands:
   kinds        List the built-in workflows with their agents and rough price
-  create       Create a workflow (it starts when the controller runs);
+  create       Create a workflow and start its driver;
                --kind review|review-deep --target <what> reviews a branch's
                change since its base (main, master or the branch it was
                rebased onto), or anything else --target names (files, logs,
                artifacts, a pipeline; empty: the whole project) as it is;
                --kind code --goal <text> --check NAME=CMD implements it
-  run          Run the controller: advance every workflow until interrupted (--once: one pass)
+  run [<id>]   Run a workflow's driver in the foreground until the workflow
+               finishes (--once: one pass); without an id, start in the
+               background the driver of every workflow that needs one
   list         List workflows
   status <id>  Show one workflow: phase, attempts, evidence, reason
   pause <id>   Stop new steps (running ones continue)
@@ -58,6 +61,7 @@ Role assignments are tool[:account[:model[:effort]]], for example
 }
 
 func handleWorkflow(profile string, args []string) {
+	workflow.BuildVersion = Version
 	if len(args) == 0 || args[0] == "help" || args[0] == "-h" || args[0] == "--help" {
 		printWorkflowHelp()
 		return
@@ -138,6 +142,7 @@ func workflowCreate(profile string, args []string) error {
 	code := fs.String("code", "", "Implementer: tool[:account[:model[:effort]]] (overrides the preset)")
 	review := fs.String("review", "", "Reviewer: tool[:account[:model[:effort]]] (overrides the preset)")
 	fixLimit := fs.Int("fix-limit", -1, "Fix iterations allowed after the first review (default: [workflow] fix_limit, else 2)")
+	noDriver := fs.Bool("no-driver", false, "Do not start the workflow's driver; start it with `agent-deck workflow run <id>`")
 	jsonOut := fs.Bool("json", false, "Output as JSON")
 	var checks stringList
 	fs.Var(&checks, "check", "Extra check NAME=SHELL-COMMAND, run by the verifier (repeatable)")
@@ -177,7 +182,7 @@ func workflowCreate(profile string, args []string) error {
 	}
 	k, builtIn := workflow.LookupKind(*kind)
 	if builtIn && !k.Code {
-		return workflowCreateKind(profile, k, *repo, *title, *target, *goal, *doneWhen, *jsonOut)
+		return workflowCreateKind(profile, k, *repo, *title, *target, *goal, *doneWhen, *noDriver, *jsonOut)
 	}
 	cfg, err := session.LoadUserConfig()
 	if err != nil {
@@ -211,20 +216,23 @@ func workflowCreate(profile string, args []string) error {
 		return err
 	}
 	if *jsonOut {
+		d, derr := createdDriver(c, w.ID, *noDriver)
 		return printWorkflowJSON(map[string]any{"success": true, "id": w.ID, "title": w.Title, "repo": w.RepoPath,
-			"target": w.TargetRef, "base_commit": w.BaseCommit, "state": w.State, "preset": presetUsed, "roles": w.Roles})
+			"target": w.TargetRef, "base_commit": w.BaseCommit, "state": w.State, "preset": presetUsed, "roles": w.Roles,
+			"driver": driverJSON(d, derr)})
 	}
 	fmt.Printf("Created workflow %s (%s) on %s at %.12s\n", w.ID, w.Title, w.TargetRef, w.BaseCommit)
 	if w.Roles.Think != nil {
 		fmt.Printf("  think:  %s\n", w.Roles.Think)
 	}
-	fmt.Printf("  code:   %s\n  review: %s\nRun `agent-deck workflow run` to start it.\n", w.Roles.Code, w.Roles.Review)
+	fmt.Printf("  code:   %s\n  review: %s\n", w.Roles.Code, w.Roles.Review)
+	printDriverStarted(c, w.ID, *noDriver)
 	return nil
 }
 
 // workflowCreateKind creates a built-in workflow: its agents are fixed, so
 // it takes only the task and what to work on.
-func workflowCreateKind(profile string, k workflow.Kind, repo, title, target, goal, doneWhen string, jsonOut bool) error {
+func workflowCreateKind(profile string, k workflow.Kind, repo, title, target, goal, doneWhen string, noDriver, jsonOut bool) error {
 	c, done, err := openWorkflowController(profile)
 	if err != nil {
 		return err
@@ -244,9 +252,10 @@ func workflowCreateKind(profile string, k workflow.Kind, repo, title, target, go
 		spec, _ = v.Task.Spec()
 	}
 	if jsonOut {
+		d, derr := createdDriver(c, w.ID, noDriver)
 		return printWorkflowJSON(map[string]any{"success": true, "id": w.ID, "kind": k.ID, "title": w.Title, "repo": w.RepoPath,
 			"target": w.TargetRef, "base_ref": spec.Against, "head": spec.Head, "base_commit": w.BaseCommit, "state": w.State,
-			"agents": k.Agents(), "result": c.ResultPath(w)})
+			"agents": k.Agents(), "result": c.ResultPath(w), "driver": driverJSON(d, derr)})
 	}
 	if w.BaseCommit != "" {
 		fmt.Printf("Created %s workflow %s (%s): %s since its base %s (merge base %.12s)\n", k.Title, w.ID, w.Title, w.TargetRef, spec.Against, w.BaseCommit)
@@ -254,7 +263,8 @@ func workflowCreateKind(profile string, k workflow.Kind, repo, title, target, go
 		fmt.Printf("Created %s workflow %s (%s): %s, reviewed as it is at %.12s (no diff)\n", k.Title, w.ID, w.Title,
 			workflow.ReviewSubject(w.TargetRef), spec.Head)
 	}
-	fmt.Printf("  agents: %s\n  result: %s\nRun `agent-deck workflow run` to start it.\n", k.Agents(), c.ResultPath(w))
+	fmt.Printf("  agents: %s\n  result: %s\n", k.Agents(), c.ResultPath(w))
+	printDriverStarted(c, w.ID, noDriver)
 	return nil
 }
 
@@ -286,23 +296,94 @@ func printWorkflowJSON(v any) error {
 	return enc.Encode(v)
 }
 
-// workflowRun runs the controller loop under an exclusive per-profile lock:
-// a second controller exits at once instead of racing the first.
+// workflowRun runs one workflow's driver in the foreground, under the
+// workflow's own lock: a second driver of the same workflow exits at once.
+// Without an id it starts the driver of every workflow that needs one.
 func workflowRun(profile string, args []string) error {
 	fs := flag.NewFlagSet("workflow run", flag.ContinueOnError)
 	once := fs.Bool("once", false, "Run one pass and exit")
 	interval := fs.Duration("interval", 5*time.Second, "Time between passes")
-	if err := fs.Parse(args); err != nil {
+	if err := fs.Parse(reorderPositionalLast(fs, args)); err != nil {
 		return err
+	}
+	if fs.NArg() > 1 {
+		return fmt.Errorf("usage: agent-deck workflow run [<id>] [--once] [--interval <duration>]")
 	}
 	c, done, err := openWorkflowController(profile)
 	if err != nil {
 		return err
 	}
 	defer done()
+	if fs.NArg() == 0 {
+		if *once {
+			return fmt.Errorf("--once runs one pass of one workflow: give its id")
+		}
+		drivers, err := c.EnsureDrivers(c.ProcessStarter())
+		ids := make([]string, 0, len(drivers))
+		for id := range drivers {
+			ids = append(ids, id)
+		}
+		sort.Strings(ids)
+		for _, id := range ids {
+			fmt.Printf("%s  driver %s\n", id, drivers[id])
+		}
+		if len(ids) == 0 {
+			fmt.Println("No workflow needs a driver.")
+		}
+		return err
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	return c.Run(ctx, *interval, *once)
+	return c.RunWorkflow(ctx, fs.Arg(0), *interval, *once)
+}
+
+// createdDriver starts a new workflow's driver unless noDriver.
+func createdDriver(c *workflow.Controller, id string, noDriver bool) (workflow.Driver, error) {
+	if noDriver {
+		w, t, err := c.WorkflowAndTask(id)
+		if err != nil {
+			return workflow.Driver{}, err
+		}
+		return c.DriverOf(w, t), nil
+	}
+	return c.EnsureDriver(id, c.ProcessStarter())
+}
+
+// printDriverStarted starts a new workflow's driver unless noDriver, and
+// says what runs it.
+func printDriverStarted(c *workflow.Controller, id string, noDriver bool) {
+	if noDriver {
+		fmt.Printf("Start its driver with `agent-deck workflow run %s`.\n", id)
+		return
+	}
+	d, err := c.EnsureDriver(id, c.ProcessStarter())
+	if err != nil {
+		fmt.Printf("Its driver did not start (%v): run `agent-deck workflow run %s`.\n", err, id)
+		return
+	}
+	fmt.Printf("  driver: %s, log %s\n", d, filepath.Join(c.Root, id, "driver.log"))
+}
+
+// ensureDriverAfter starts a workflow's driver again after an action that
+// gives it work, such as a retry of a failed workflow.
+func ensureDriverAfter(c *workflow.Controller, id string) {
+	if _, err := c.EnsureDriver(id, c.ProcessStarter()); err != nil {
+		fmt.Fprintf(os.Stderr, "Its driver did not start (%v): run `agent-deck workflow run %s`.\n", err, id)
+	}
+}
+
+func driverJSON(d workflow.Driver, err error) map[string]any {
+	out := map[string]any{"running": d.Running, "started": d.Started, "state": d.String()}
+	if d.PID > 0 {
+		out["pid"], out["version"] = d.PID, d.Version
+	}
+	if d.Blocked != "" {
+		out["blocked"] = d.Blocked
+	}
+	if err != nil {
+		out["error"] = err.Error()
+	}
+	return out
 }
 
 func workflowList(profile string, args []string) error {
@@ -404,6 +485,7 @@ func workflowStatus(profile string, args []string) error {
 		if len(tasks) > 0 {
 			out["task"] = map[string]any{"id": tasks[0].ID, "phase": tasks[0].Phase, "exec_state": tasks[0].ExecState,
 				"acceptance": tasks[0].Acceptance, "fix_iterations": tasks[0].FixIterations}
+			out["driver"] = driverJSON(c.DriverOf(w, tasks[0]), nil)
 		}
 		return printWorkflowJSON(out)
 	}
@@ -426,6 +508,9 @@ func workflowStatus(profile string, args []string) error {
 		state += ", paused"
 	}
 	fmt.Printf("  state    %s, phase %s\n", state, w.Phase)
+	if len(tasks) > 0 {
+		fmt.Printf("  driver   %s\n", c.DriverOf(w, tasks[0]))
+	}
 	if w.Reason != "" {
 		fmt.Printf("  reason   %s\n", w.Reason)
 	}
@@ -550,6 +635,9 @@ func workflowOneID(profile, verb string, args []string) error {
 	}
 	if err == nil {
 		fmt.Printf("%s: %sd\n", args[0], verb)
+		if verb == "resume" {
+			ensureDriverAfter(c, args[0])
+		}
 	}
 	return err
 }
@@ -621,6 +709,7 @@ func workflowRetry(profile string, args []string) error {
 		return err
 	}
 	fmt.Printf("%s: new attempt %s (%s, %s) queued\n", fs.Arg(0), a.ID, a.Role, a.Phase)
+	ensureDriverAfter(c, fs.Arg(0))
 	return nil
 }
 
@@ -646,6 +735,7 @@ func workflowAssign(profile string, args []string) error {
 		return err
 	}
 	fmt.Printf("%s: %s is now %s\n", fs.Arg(0), *role, fs.Arg(1))
+	ensureDriverAfter(c, fs.Arg(0))
 	return nil
 }
 

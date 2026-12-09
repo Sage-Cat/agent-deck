@@ -465,7 +465,7 @@ func TestWorkflowPanel_OneActionAtATime(t *testing.T) {
 func TestWorkflowPanel_CancelAsksFirstAndUsesTheRuntimeContext(t *testing.T) {
 	run, _ := runningWorkflowView()
 	src := &fakeWorkflowSource{views: []workflow.View{run}}
-	rt := startWorkflowRuntime(newFakeWorkflowRunner(nil), 0)
+	rt := startWorkflowRuntime(newFakeWorkflowSupervisor(nil), time.Hour)
 	t.Cleanup(func() { rt.Stop(time.Second) })
 	p := NewWorkflowPanel(src, rt.Context)
 	p.Show()
@@ -616,9 +616,9 @@ func TestWorkflowPanel_EmptyLoadingAndUnreadable(t *testing.T) {
 	assertContains(t, stripAnsi(p.View()), "loading…")
 	p.SetViews(nil, nil)
 	assertContains(t, stripAnsi(p.View()), "No workflows yet. Pick one above")
-	p.SetDriver(true, nil)
+	p.SetDriver(errors.New("exec failed"))
 	p.SetViews(nil, nil)
-	assertContains(t, stripAnsi(p.View()), "another process runs the steps")
+	assertContains(t, stripAnsi(p.View()), "cannot start a driver: exec failed")
 
 	// Never read: the error is the body.
 	fresh := NewWorkflowPanel(&fakeWorkflowSource{}, nil)

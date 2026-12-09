@@ -1,48 +1,5 @@
 package workflow
 
-import (
-	"context"
-	"errors"
-	"log/slog"
-	"time"
-)
-
-// ErrControllerBusy means another process already drives this profile's
-// workflows.
-var ErrControllerBusy = errors.New("another workflow controller (a TUI or workflow run) is running for this profile")
-
-// Run drives the profile's workflows until ctx ends: it takes the
-// profile's controller lock (ErrControllerBusy when another process holds
-// it) and ticks every interval. once makes a single pass. It returns only
-// after its last tick has finished, so a caller that cancels ctx and waits
-// for Run has joined it.
-func (c *Controller) Run(ctx context.Context, interval time.Duration, once bool) error {
-	release, ok, err := TryControllerLock(c.Root)
-	if err != nil {
-		return err
-	}
-	if !ok {
-		return ErrControllerBusy
-	}
-	defer release()
-	timer := time.NewTimer(0)
-	defer timer.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-timer.C:
-		}
-		if err := c.Tick(ctx); err != nil && !errors.Is(err, context.Canceled) {
-			wfLog.Warn("workflow_tick_failed", slog.String("error", err.Error()))
-		}
-		if once {
-			return nil
-		}
-		timer.Reset(interval)
-	}
-}
-
 // View is a workflow as the UI shows it: the rows, the step that runs or
 // waits, and the leases it holds.
 type View struct {
@@ -64,6 +21,8 @@ type View struct {
 	// ResultPath is where a built-in review writes its result; "" for code,
 	// whose result is the integration commit.
 	ResultPath string
+	// Driver says who runs the workflow's steps.
+	Driver Driver
 }
 
 // NeedsUser reports whether the workflow waits for the user: an answer, a
@@ -82,7 +41,7 @@ func (c *Controller) Load(id string) (View, error) {
 	if err != nil {
 		return View{}, err
 	}
-	v := View{Workflow: w, Task: t, Attempts: atts, Live: live(atts)}
+	v := View{Workflow: w, Task: t, Attempts: atts, Live: live(atts), Driver: c.DriverOf(w, t)}
 	for _, a := range atts {
 		if !a.ExecState.Terminal() {
 			v.Running = append(v.Running, a)

@@ -138,7 +138,7 @@ func (w *workflowE2E) git(args ...string) string {
 // create makes a workflow and returns its id.
 func (w *workflowE2E) create(args ...string) string {
 	w.t.Helper()
-	out := w.mustRun(append([]string{"workflow", "create", "--repo", w.repo, "--json"}, args...)...)
+	out := w.mustRun(append([]string{"workflow", "create", "--repo", w.repo, "--no-driver", "--json"}, args...)...)
 	var created struct {
 		ID string `json:"id"`
 	}
@@ -148,11 +148,11 @@ func (w *workflowE2E) create(args ...string) string {
 	return created.ID
 }
 
-// controller starts `workflow run` with extra environment; it is killed at
-// cleanup. The returned builder holds its output.
-func (w *workflowE2E) controller(extraEnv ...string) *strings.Builder {
+// driver starts `workflow run <id>` with extra environment; it is killed
+// at cleanup. The returned builder holds its output.
+func (w *workflowE2E) driver(id string, extraEnv ...string) *strings.Builder {
 	w.t.Helper()
-	run := exec.Command(w.bin, "-p", deliveryE2EProfile, "workflow", "run", "--interval", "1s")
+	run := exec.Command(w.bin, "-p", deliveryE2EProfile, "workflow", "run", id, "--interval", "1s")
 	run.Env = append(append([]string{}, w.env...), extraEnv...)
 	var log strings.Builder
 	run.Stdout, run.Stderr = &log, &log
@@ -173,7 +173,7 @@ func TestWorkflowE2E_OneTaskToReadyWithExplicitAccounts(t *testing.T) {
 
 	// The controller runs as if inside a coordinator session on the other
 	// account: the roles must still get exactly the accounts assigned.
-	runLog := e.controller("AGENTDECK_ACCOUNT=work", "CLAUDE_CONFIG_DIR="+work)
+	runLog := e.driver(id, "AGENTDECK_ACCOUNT=work", "CLAUDE_CONFIG_DIR="+work)
 	var st struct {
 		State        string `json:"state"`
 		Reason       string `json:"reason"`
@@ -280,7 +280,7 @@ name = "long"
 argv = ["sleep", "307"]
 resources = ["dut:e2e"]
 `))
-	log := e.controller()
+	log := e.driver(id)
 	deadline := time.Now().Add(90 * time.Second)
 	for len(procsWithCmdline("sleep", "307")) == 0 {
 		if time.Now().After(deadline) {

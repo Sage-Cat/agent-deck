@@ -43,6 +43,8 @@ func NewController(db *statedb.StateDB, profileDir, profile, exe string) *Contro
 	return &Controller{
 		Store:    NewStore(db),
 		Sessions: &AgentDeckSessions{Exe: exe, Profile: profile},
+		Exe:      exe,
+		Profile:  profile,
 		Root:     filepath.Join(profileDir, "workflows"),
 		RunnerCommand: func(spec string) string {
 			return ShellQuote(exe) + " workflow exec-check --spec " + ShellQuote(spec)
