@@ -319,6 +319,34 @@ var goodCheck = Check{Name: "content", Argv: []string{"sh", "-c", "grep -qx good
 
 // --- tests ------------------------------------------------------------------
 
+// An implementer that writes its report before it commits is judged once
+// its turn is over, not sent to the user while it is still committing.
+func TestController_ReportIsJudgedWhenTheTurnIsOver(t *testing.T) {
+	h := newHarness(t)
+	var busy *fakeSession
+	h.f.code = func(f *fakeSessions, s *fakeSession) {
+		a := attemptOf(t, h.c, s)
+		writeReport(t, a, ImplementationReport{SchemaVersion: 1, ReportType: "implementation", WorkflowID: a.WorkflowID,
+			TaskID: a.TaskID, AttemptID: a.ID, Status: "done", Summary: "added feature.txt"})
+		writeT(t, filepath.Join(a.Workspace, "feature.txt"), "good\n")
+		busy = s
+	}
+	h.f.review = reviewer(t, h.c, 0)
+	w := h.create(goodCheck)
+	if got := h.run(w.ID, 10); got.State != StateActive {
+		t.Fatalf("state %s (%s) while the implementer is committing, want active", got.State, got.Reason)
+	}
+	a := attemptOf(t, h.c, busy)
+	gitT(t, a.Workspace, "add", "feature.txt")
+	gitT(t, a.Workspace, "commit", "-q", "-m", "feature")
+	h.f.mu.Lock()
+	busy.info.Status = "waiting"
+	h.f.mu.Unlock()
+	if got := h.run(w.ID, 30); got.State != StateReady {
+		t.Fatalf("state %s (%s) after the turn, want ready", got.State, got.Reason)
+	}
+}
+
 func TestController_HappyPathReachesReadyWithoutTouchingTarget(t *testing.T) {
 	h := newHarness(t)
 	h.f.code = implementer(t, h.c, "good\n")
@@ -477,6 +505,7 @@ func TestController_ReportOfAnotherAttemptIsRejected(t *testing.T) {
 		a := attemptOf(t, h.c, s)
 		writeReport(t, a, ImplementationReport{SchemaVersion: 1, ReportType: "implementation", WorkflowID: a.WorkflowID,
 			TaskID: a.TaskID, AttemptID: a.WorkflowID + "-99", Status: "done", Summary: "stale"})
+		s.info.Status = "waiting"
 	}
 	w := h.create(goodCheck)
 	w = h.run(w.ID, 10)

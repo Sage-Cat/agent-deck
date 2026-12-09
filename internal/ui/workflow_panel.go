@@ -65,9 +65,11 @@ type WorkflowPanel struct {
 	diffLines  []string
 	diffScroll int
 
-	// The workflow form. repoDefault is the project it starts with.
-	dialog      *workflowDialog
-	repoDefault string
+	// The workflow form. repoDefault is the project it starts with,
+	// groupDefault the group its lead goes to.
+	dialog       *workflowDialog
+	repoDefault  string
+	groupDefault string
 	// fixLimit reads the [workflow] fix_limit a code workflow starts with;
 	// tests swap it.
 	fixLimit func() int
@@ -143,6 +145,14 @@ func (p *WorkflowPanel) SetRepoDefault(dir string) {
 	}
 }
 
+// SetGroupDefault sets the group a new workflow's lead goes to: the one
+// the user is in.
+func (p *WorkflowPanel) SetGroupDefault(group string) {
+	if p != nil {
+		p.groupDefault = group
+	}
+}
+
 func (p *WorkflowPanel) Show() {
 	if p == nil {
 		return
@@ -186,7 +196,8 @@ func (p *WorkflowPanel) SetDriver(err error) {
 	}
 	p.driverErr = ""
 	if err != nil {
-		p.driverErr = err.Error()
+		// One line in the summary, even for several joined errors.
+		p.driverErr = strings.Join(strings.Fields(err.Error()), " ")
 	}
 }
 
@@ -466,7 +477,7 @@ func (p *WorkflowPanel) pauseResumeCmd(v workflow.View) tea.Cmd {
 
 func (p *WorkflowPanel) retryCmd(v workflow.View) tea.Cmd {
 	attempt := "" // a code workflow lets the controller pick the step
-	if workflow.IsReviewKind(v.Kind) {
+	if workflowBuiltIn(v.Kind) {
 		step := workflowSelectedStep(v, p.stepSel)
 		if step == nil {
 			p.setStatus("no step waits for you; nothing to retry", true)
@@ -556,6 +567,7 @@ func (p *WorkflowPanel) openDialog(kind workflow.Kind) tea.Cmd {
 		return nil
 	}
 	d := newWorkflowDialog(kind, p.repoDefault)
+	d.group = p.groupDefault
 	d.setSize(p.width, p.height)
 	p.dialog, p.mode = d, workflowModeCreate
 	return d.branchCmd()
@@ -820,10 +832,11 @@ func (p *WorkflowPanel) hints(v *workflow.View, width int) string {
 		if v != nil && v.Workflow.Paused {
 			pause = "p resume"
 		}
-		kind := v != nil && workflow.IsReviewKind(v.Kind)
+		kind := v != nil && workflowBuiltIn(v.Kind)
+		diff := v != nil && !workflow.IsReviewKind(v.Kind)
 		steps := v != nil && len(workflowStuckSteps(*v)) > 1
 		have := v != nil
-		all = []hint{{"e export", have}, {"r retry", have}, {"d diff", have && !kind}, {"o open", have}, {"↑/↓ move", true},
+		all = []hint{{"e export", have}, {"r retry", have}, {"d diff", have && diff}, {"o open", have}, {"↑/↓ move", true},
 			{pause, have}, {"x cancel", have}, {"tab catalog", true}, {"←/→ step", have && kind && steps}, {"esc close", true}}
 		// Display order: movement and the per-workflow keys first, esc last.
 		order = []int{4, 8, 3, 2, 5, 6, 1, 0, 7, 9}

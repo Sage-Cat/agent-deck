@@ -10,6 +10,8 @@ import (
 	"strings"
 
 	"github.com/mattn/go-runewidth"
+
+	"github.com/asheshgoplani/agent-deck/internal/session"
 )
 
 // CreateOptions describe a new workflow.
@@ -34,6 +36,20 @@ type CreateOptions struct {
 	Preset      string // preset the roles came from, for the record
 	// FixLimit is the number of fix iterations allowed; nil means 2.
 	FixLimit *int
+	// Group is the agent-deck group the lead's session goes to: the one
+	// the workflow was created from. "" is the repository's group.
+	Group string
+	// Rules and Materials are inputs of a writing workflow, as paths in
+	// the repository: the file with the writing rules ("" when the goal
+	// states them) and the research materials (empty: the whole
+	// repository). Its TargetRef is the manuscript: the file to edit, or
+	// to create when it does not exist.
+	Rules     string
+	Materials []string
+	// Accounts names the account slot of each agent of a built-in kind
+	// that runs on its own account, by the agent's label
+	// ([workflow.accounts.<kind>] in config.toml).
+	Accounts map[string]string
 }
 
 // TaskSpec is the frozen requirement of a task; its digest is part of every
@@ -44,6 +60,24 @@ type TaskSpec struct {
 	Kind     string `json:"kind"`
 	Head     string `json:"head,omitempty"`    // a review: the commit the agents check out
 	Against  string `json:"against,omitempty"` // a review of a change: the base it is compared with
+	Group    string `json:"group,omitempty"`   // where the lead goes; "" is the repository's group
+	// A writing workflow: the manuscript, rules and materials as paths in
+	// the repository at the base commit.
+	Manuscript string   `json:"manuscript,omitempty"`
+	Rules      string   `json:"rules,omitempty"`
+	Materials  []string `json:"materials,omitempty"`
+	// Accounts is the account slot of each agent that runs on its own
+	// account, by label, frozen at creation so reruns use the same one.
+	Accounts map[string]string `json:"accounts,omitempty"`
+}
+
+// leadGroup is the agent-deck group of the workflow's lead: the group it
+// was created from, else the repository's group.
+func leadGroup(w *Workflow, t *Task) string {
+	if s, err := t.Spec(); err == nil && s.Group != "" {
+		return s.Group
+	}
+	return session.GroupPathForProject(w.RepoPath)
 }
 
 // Spec decodes the task's frozen requirement.
@@ -74,7 +108,9 @@ func SessionTitle(a *Attempt) string { return fmt.Sprintf("%s-%s", a.ID, a.Role)
 // Create validates the options and stores a new workflow with its task and
 // first attempt, queued. It touches nothing in the user's checkout.
 func (c *Controller) Create(ctx context.Context, o CreateOptions) (*Workflow, error) {
-	if k, ok := LookupKind(o.Kind); ok && !k.Code {
+	if k, ok := LookupKind(o.Kind); ok && k.Writing {
+		return c.createWriting(ctx, o, k)
+	} else if ok && !k.Code {
 		return c.createReview(ctx, o, k)
 	} else if ok {
 		if o.Roles.Code.Tool != "" || o.Roles.Review.Tool != "" || o.Roles.Think != nil || o.Preset != "" {
@@ -132,7 +168,7 @@ func (c *Controller) Create(ctx context.Context, o CreateOptions) (*Workflow, er
 	if o.Kind == "" {
 		o.Kind = "feature"
 	}
-	spec, err := json.Marshal(TaskSpec{Goal: o.Goal, DoneWhen: o.DoneWhen, Kind: o.Kind})
+	spec, err := json.Marshal(TaskSpec{Goal: o.Goal, DoneWhen: o.DoneWhen, Kind: o.Kind, Group: strings.TrimSpace(o.Group)})
 	if err != nil {
 		return nil, fmt.Errorf("encoding task spec: %w", err)
 	}
@@ -149,6 +185,12 @@ func (c *Controller) Create(ctx context.Context, o CreateOptions) (*Workflow, er
 	}
 	if o.Title == "" {
 		o.Title = firstLine(o.Goal, 60)
+	}
+	if k, ok := LookupKind(o.Kind); ok {
+		// The lead's session is named after the title.
+		if o.Title, err = c.uniqueTitle(ctx, o.Title, k); err != nil {
+			return nil, err
+		}
 	}
 	w := &Workflow{
 		ID: id, Title: o.Title, RepoPath: repo, RepoIdentity: identity, TargetRef: o.TargetRef, BaseCommit: base,
@@ -169,6 +211,11 @@ func (c *Controller) Create(ctx context.Context, o CreateOptions) (*Workflow, er
 		first = c.newCodeAttempt(w, task, 1)
 	}
 	err = c.Store.Update(func(tx *Tx) error {
+		if _, ok := LookupKind(o.Kind); ok {
+			if err := titleStillUnique(tx, w); err != nil {
+				return err
+			}
+		}
 		if err := tx.InsertWorkflow(w); err != nil {
 			return err
 		}

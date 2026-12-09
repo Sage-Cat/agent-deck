@@ -17,11 +17,22 @@ import (
 // every message it implements the workflow's newest implementer attempt.
 func leadImplementer(t *testing.T, c *Controller, content string) func(*fakeSessions, *fakeSession) {
 	return func(f *fakeSessions, s *fakeSession) {
-		open, close := strings.LastIndex(s.title, "("), strings.LastIndex(s.title, ")")
-		if open < 0 || close < open {
+		views, err := c.List()
+		if err != nil {
+			t.Fatal(err)
+		}
+		id := ""
+		for _, v := range views {
+			for _, x := range v.Attempts {
+				if x.Role == RoleCode && x.SessionTitle == s.title {
+					id = v.Workflow.ID
+				}
+			}
+		}
+		if id == "" {
 			t.Fatalf("session %q is not a lead", s.title)
 		}
-		_, _, atts, err := c.load(s.title[open+1 : close])
+		_, _, atts, err := c.load(id)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -410,5 +421,65 @@ func TestCodeKind_DeletedLeadBlocksAStepThatRunsUnderIt(t *testing.T) {
 	}
 	if _, err := h.c.Cancel(context.Background(), w.ID); err != nil {
 		t.Fatalf("cancel with the lead deleted: %v", err)
+	}
+}
+
+// The reviewer is under the lead and never waits for the user: a review that
+// ends without a report runs once more; a second one stops the workflow, and
+// an unfinished review never counts toward integration.
+func TestCodeKind_ReviewWithoutAReportRunsOnceMore(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		fails int
+		state WorkflowState
+	}{
+		{"once", 1, StateReady},
+		{"twice", 2, StateBlocked},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			h.f.agent = leadImplementer(t, h.c, "good\n")
+			pass := reviewer(t, h.c, 0)
+			n := 0
+			h.f.review = func(f *fakeSessions, s *fakeSession) {
+				if n++; n <= tc.fails {
+					s.info.Status, s.info.Substate = "waiting", "process-exited"
+					return
+				}
+				pass(f, s)
+			}
+			w := h.run(h.createCode().ID, 40)
+			if w.State != tc.state {
+				t.Fatalf("state %s (%s), want %s", w.State, w.Reason, tc.state)
+			}
+			reviews := 0
+			for _, l := range h.f.launches {
+				if strings.HasSuffix(l.Title, "-review") {
+					reviews++
+				}
+			}
+			if reviews != 2 {
+				t.Fatalf("%d review sessions, want the first and one more", reviews)
+			}
+			if tc.state == StateBlocked && (w.ResultCommit != "" || !strings.Contains(w.Reason, "did not finish twice")) {
+				t.Fatalf("result %q reason %q, want no result and the reason", w.ResultCommit, w.Reason)
+			}
+		})
+	}
+}
+
+// A code workflow's lead goes to the group it was created from.
+func TestCodeKind_LeadGoesToTheGroupItWasCreatedFrom(t *testing.T) {
+	h := newHarness(t)
+	h.f.agent = leadImplementer(t, h.c, "good\n")
+	h.f.review = reviewer(t, h.c, 0)
+	w, err := h.c.Create(context.Background(), CreateOptions{Kind: KindCode, Repo: h.repo, Goal: "add feature.txt saying good",
+		Profile: Profile{Name: "test", Checks: []Check{goodCheck}}, Group: "prpl"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.run(w.ID, 5)
+	if lead := h.f.launches[0]; lead.Title != codeLeadTitle(w) || lead.Group != "prpl" || lead.Parent != "" {
+		t.Fatalf("lead launched as %+v, want top-level in prpl", lead)
 	}
 }

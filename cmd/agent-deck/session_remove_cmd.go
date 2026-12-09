@@ -28,6 +28,7 @@ func handleSessionRemove(profile string, args []string) {
 	force := fs.Bool("force", false, "Remove even when the session is running/waiting/idle; with --all-errored, also include pinned sessions; with --prune-worktree, also remove a worktree when other profiles that cannot be read might use it (reported as profiles_unchecked in --json) (destructive)")
 	allErrored := fs.Bool("all-errored", false, "Remove every unpinned session currently in the 'error' state (bulk); pinned sessions are skipped unless --force is given")
 	pruneWorktree := fs.Bool("prune-worktree", false, "Also remove the git worktree if no other session uses it (destructive)")
+	keepChildren := fs.Bool("keep-children", false, "Keep the session's sub-sessions and make them top-level instead of removing them too")
 
 	fs.Usage = func() {
 		fmt.Println("Usage: agent-deck session remove <id|title> [options]")
@@ -37,6 +38,12 @@ func handleSessionRemove(profile string, args []string) {
 		fmt.Println("alive (and that is not stopped or errored) is refused (exit 1) unless")
 		fmt.Println("--force is given; a row with no live process is removed. 'remove'")
 		fmt.Println("uses the same guard.")
+		fmt.Println()
+		fmt.Println("The session's sub-sessions, at any depth, are removed with it, each the")
+		fmt.Println("same way; --keep-children keeps them and makes them top-level sessions.")
+		fmt.Println("The running guard applies to the sub-sessions too, and nothing is")
+		fmt.Println("removed when one is refused. --all-errored removes only the errored")
+		fmt.Println("sessions themselves.")
 		fmt.Println()
 		fmt.Println("Removal stops sessions this profile owns. For a recovered copy")
 		fmt.Println("owned by another profile, it only deletes the local registry row.")
@@ -107,6 +114,12 @@ func handleSessionRemove(profile string, args []string) {
 	refreshLiveStatus([]*session.Instance{inst})
 	refuseRunningRemoval(out, inst, *force)
 
+	// Sub-sessions go first (or are kept as top-level sessions); the parent
+	// is then removed below against the registry without them.
+	familyGuard := newWorktreeRemovalGuard(profile)
+	familyPlan := planFamilyRemoval(out, storage, inst, instances, groups, *keepChildren, *force)
+	instances, removedChildren := removeFamilySubSessions(out, storage, familyPlan, instances, groups, *pruneWorktree, familyGuard, *force)
+
 	// Always kill the tmux scope + its process tree before deleting the
 	// registry row (issue #59, v1.7.68). Previously Kill() was only
 	// called inside pruneSessionWorktree, so `session remove --force`
@@ -143,10 +156,12 @@ func handleSessionRemove(profile string, args []string) {
 	session.CleanupRemovedSession(storage.Profile(), inst.ID)
 
 	result := map[string]interface{}{
-		"success":       true,
-		"id":            inst.ID,
-		"title":         inst.Title,
-		"worktree_kept": worktreeKept, // another session still uses it
+		"success":           true,
+		"id":                inst.ID,
+		"title":             inst.Title,
+		"worktree_kept":     worktreeKept, // another session still uses it
+		"removed_children":  removedChildren,
+		"promoted_children": familyPlan.promotedIDs(),
 	}
 	if len(profilesUnchecked) > 0 {
 		// --force removed the worktree without reading these profiles.

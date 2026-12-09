@@ -48,7 +48,7 @@ func (c *Controller) Load(id string) (View, error) {
 		}
 	}
 	switch {
-	case IsReviewKind(t.Kind):
+	case IsReviewKind(t.Kind), IsWritingKind(t.Kind):
 		v.Kind, v.LeadSessionID, v.ResultPath = t.Kind, leadSession(atts), c.ResultPath(w)
 	case codeLeadMode(t):
 		v.Kind, v.LeadSessionID = t.Kind, codeLead(atts)

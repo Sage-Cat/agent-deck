@@ -53,10 +53,13 @@ func (s *AgentDeckSessions) run(ctx context.Context, args ...string) ([]byte, []
 	return stdout.Bytes(), stderr.Bytes(), err
 }
 
-func (s *AgentDeckSessions) Launch(ctx context.Context, spec LaunchSpec) (LaunchResult, error) {
+// LaunchArgs is the agent-deck command line that launches spec, without
+// the binary and the profile.
+func LaunchArgs(spec LaunchSpec) []string {
 	args := []string{"launch", spec.Path, "-t", spec.Title, "--json"}
 	if spec.Parent != "" {
-		args = append(args, "--parent", spec.Parent, "--inherit-group", "--no-transition-notify", "--no-tag")
+		// --no-parent-dir: a step sees only its own checkout, never the lead's.
+		args = append(args, "--parent", spec.Parent, "--no-parent-dir", "--inherit-group", "--no-transition-notify", "--no-tag")
 	} else {
 		args = append(args, "-g", spec.Group, "--no-parent")
 	}
@@ -77,7 +80,11 @@ func (s *AgentDeckSessions) Launch(ctx context.Context, spec LaunchSpec) (Launch
 			args = append(args, "--message-file", spec.MessageFile, "--no-assert-done")
 		}
 	}
-	stdout, stderr, err := s.run(ctx, args...)
+	return args
+}
+
+func (s *AgentDeckSessions) Launch(ctx context.Context, spec LaunchSpec) (LaunchResult, error) {
+	stdout, stderr, err := s.run(ctx, LaunchArgs(spec)...)
 	var res struct {
 		Success        bool   `json:"success"`
 		ID             string `json:"id"`

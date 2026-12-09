@@ -7,13 +7,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/asheshgoplani/agent-deck/internal/atomicfile"
-	"github.com/asheshgoplani/agent-deck/internal/session"
 )
 
 // A review workflow checks the change from a base commit to a head commit
@@ -36,13 +37,62 @@ func (c *Controller) reviewContextDir(w *Workflow) string {
 	return filepath.Join(c.Root, w.ID, "context")
 }
 
-// leadTitle is the title of the lead's session: readable, and unique
-// through the workflow id, since dispatch adopts a session by its title.
 // errLeadDeleted: a review's later steps build on the lead's conversation,
 // so a deleted lead cannot be replaced.
 var errLeadDeleted = errors.New("the lead's session was deleted; the review cannot go on without it: cancel and create it again")
 
-func leadTitle(w *Workflow, k Kind) string { return fmt.Sprintf("%s: %s (%s)", k.Title, w.Title, w.ID) }
+// leadTitle is the title of the lead's session: the kind's short name and
+// the workflow's title, "Deep_review - R4 TS master". Dispatch adopts a
+// session by its title, so a new workflow's title is made unique first
+// (uniqueTitle).
+func leadTitle(w *Workflow, k Kind) string {
+	return strings.ReplaceAll(k.Title, " ", "_") + " - " + w.Title
+}
+
+// uniqueTitle is title, or title with " (2)", " (3)"… when another workflow
+// of the profile has it or a session already carries the lead title it
+// would give: the lead of a new workflow must never adopt someone else's
+// session.
+func (c *Controller) uniqueTitle(ctx context.Context, title string, k Kind) (string, error) {
+	all, err := c.Store.View().Workflows()
+	if err != nil {
+		return "", err
+	}
+	taken := map[string]bool{}
+	for _, w := range all {
+		taken[w.Title] = true
+	}
+	for n := 1; ; n++ {
+		t := title
+		if n > 1 {
+			t = fmt.Sprintf("%s (%d)", title, n)
+		}
+		if taken[t] {
+			continue
+		}
+		lead := leadTitle(&Workflow{Title: t}, k)
+		if _, found, err := c.Sessions.Find(ctx, lead); err != nil {
+			return "", fmt.Errorf("looking for session %s: %w", lead, err)
+		} else if !found {
+			return t, nil
+		}
+	}
+}
+
+// titleStillUnique fails a create that lost a race to another create of
+// the same title.
+func titleStillUnique(tx *Tx, w *Workflow) error {
+	all, err := tx.Workflows()
+	if err != nil {
+		return err
+	}
+	for _, o := range all {
+		if o.ID != w.ID && o.Title == w.Title {
+			return fmt.Errorf("a workflow titled %q was created at the same time; create this one again", w.Title)
+		}
+	}
+	return nil
+}
 
 func (c *Controller) createReview(ctx context.Context, o CreateOptions, k Kind) (*Workflow, error) {
 	if strings.TrimSpace(o.Goal) == "" {
@@ -66,7 +116,8 @@ func (c *Controller) createReview(ctx context.Context, o CreateOptions, k Kind) 
 	if err != nil {
 		return nil, err
 	}
-	spec, err := json.Marshal(TaskSpec{Goal: o.Goal, DoneWhen: o.DoneWhen, Kind: k.ID, Head: head, Against: scope.Against})
+	spec, err := json.Marshal(TaskSpec{Goal: o.Goal, DoneWhen: o.DoneWhen, Kind: k.ID, Head: head, Against: scope.Against,
+		Group: strings.TrimSpace(o.Group)})
 	if err != nil {
 		return nil, fmt.Errorf("encoding task spec: %w", err)
 	}
@@ -76,6 +127,9 @@ func (c *Controller) createReview(ctx context.Context, o CreateOptions, k Kind) 
 	}
 	if o.Title == "" {
 		o.Title = firstLine(o.Goal, 60)
+	}
+	if o.Title, err = c.uniqueTitle(ctx, o.Title, k); err != nil {
+		return nil, err
 	}
 	w := &Workflow{
 		ID: id, Title: o.Title, RepoPath: repo, RepoIdentity: identity, TargetRef: o.TargetRef, BaseCommit: base,
@@ -91,6 +145,9 @@ func (c *Controller) createReview(ctx context.Context, o CreateOptions, k Kind) 
 		atts = append(atts, c.newKindAttempt(w, task, k, i+2, RolePeer, PhaseReview, p, head))
 	}
 	err = c.Store.Update(func(tx *Tx) error {
+		if err := titleStillUnique(tx, w); err != nil {
+			return err
+		}
 		if err := tx.InsertWorkflow(w); err != nil {
 			return err
 		}
@@ -117,6 +174,11 @@ func (c *Controller) createReview(ctx context.Context, o CreateOptions, k Kind) 
 func (c *Controller) newKindAttempt(w *Workflow, t *Task, k Kind, seq int, role Role, phase Phase, s Slot, head string) *Attempt {
 	a := c.newAttempt(w, t, seq, role, phase)
 	a.Assignment = s.Assignment
+	if s.OwnAccount {
+		if spec, err := t.Spec(); err == nil {
+			a.Assignment.Account = spec.Accounts[s.Label]
+		}
+	}
 	a.BaseCommit, a.CandidateCommit = w.BaseCommit, head
 	switch role {
 	case RoleLead:
@@ -125,6 +187,12 @@ func (c *Controller) newKindAttempt(w *Workflow, t *Task, k Kind, seq int, role 
 	case RoleProbe:
 		a.Workspace = c.attemptWorkspace(w, a)
 		a.SessionTitle = fmt.Sprintf("%s-check-%s", a.ID, s.Label)
+	case RoleEvidence:
+		a.Workspace = c.attemptWorkspace(w, a)
+		a.SessionTitle = fmt.Sprintf("%s-evidence-%s", a.ID, s.Label)
+	case RoleValidator:
+		a.Workspace = c.attemptWorkspace(w, a)
+		a.SessionTitle = fmt.Sprintf("%s-validate-%s", a.ID, s.Label)
 	default:
 		a.Workspace = c.attemptWorkspace(w, a)
 		a.SessionTitle = fmt.Sprintf("%s-review-%s", a.ID, s.Label)
@@ -256,6 +324,10 @@ func (c *Controller) startKind(ctx context.Context, k Kind, w *Workflow, t *Task
 		}
 		d.ArbitrationPath = filepath.Join(arb.ArtifactsDir, ReportFile)
 		d.ProbeReportPath = filepath.Join(probe.ArtifactsDir, ReportFile)
+		if rep, err := ReadProbeReport(d.ProbeReportPath, probe); err != nil || rep.Status == "blocked" {
+			// closeSubStep ended the checks without answers.
+			d.ProbesUnanswered = probe.Reason
+		}
 	default:
 		return false, fmt.Errorf("no step for %s in phase %s", a.Role, a.Phase)
 	}
@@ -273,9 +345,9 @@ func (c *Controller) startKind(ctx context.Context, k Kind, w *Workflow, t *Task
 	spec := LaunchSpec{Path: a.Workspace, Tool: a.Assignment.Tool, Account: a.Assignment.Account, Model: a.Assignment.Model,
 		Effort: a.Assignment.Effort, MessageFile: path, Parent: lead}
 	if a.Role == RoleLead {
-		// The lead is the workflow's top-level session, next to the user's
-		// own sessions of the repository.
-		spec.Parent, spec.Group = "", session.GroupPathForProject(w.RepoPath)
+		// The lead is the workflow's top-level session, in the group the
+		// workflow was created from.
+		spec.Parent, spec.Group = "", leadGroup(w, t)
 	}
 	return c.dispatch(ctx, w, a, spec)
 }
@@ -385,7 +457,7 @@ func peerResults(k Kind, atts []*Attempt) []*Attempt {
 	for _, p := range k.Peers {
 		for i := len(atts) - 1; i >= 0; i-- {
 			a := atts[i]
-			if a.Role == RolePeer && a.ExecState == ExecFinished && a.Assignment == p.Assignment {
+			if a.Role == RolePeer && a.ExecState == ExecFinished && p.runs(a) {
 				out = append(out, a)
 				break
 			}
@@ -414,12 +486,16 @@ func (c *Controller) buildRegister(w *Workflow, k Kind, atts []*Attempt, a *Atte
 	var items []item
 	sources := map[string]source{}
 	for i, p := range peers {
-		rep, err := ReadPeerReport(filepath.Join(p.ArtifactsDir, ReportFile), p)
-		if err != nil {
-			return "", fmt.Errorf("reading review %s: %w", p.ID, err)
-		}
 		src := source{Reviewer: fmt.Sprintf("R%d", i+1), Attempt: p.ID, Label: k.slotOf(p).Label, Model: p.Assignment.Model}
 		sources[src.Reviewer] = src
+		rep, err := ReadPeerReport(filepath.Join(p.ArtifactsDir, ReportFile), p)
+		if err != nil || rep.Status == "blocked" {
+			// The step ended without a review (closeSubStep): the lead sees
+			// why instead of findings.
+			reg.Coverage = append(reg.Coverage, RegisterCoverage{Reviewer: src.Reviewer,
+				Coverage: Coverage{NotChecked: "everything: this reviewer did not finish (" + p.Reason + ")"}})
+			continue
+		}
 		reg.Coverage = append(reg.Coverage, RegisterCoverage{Reviewer: src.Reviewer, Complete: rep.Status == "done",
 			Coverage: rep.Coverage})
 		for _, f := range rep.Findings {
@@ -483,6 +559,9 @@ func (c *Controller) writeProbes(atts []*Attempt, a *Attempt) (string, error) {
 }
 
 func (c *Controller) observeKind(ctx context.Context, k Kind, w *Workflow, t *Task, atts []*Attempt, a *Attempt) (bool, error) {
+	if settling, err := c.reportSettling(ctx, a); err != nil || settling {
+		return false, err
+	}
 	path := filepath.Join(a.ArtifactsDir, ReportFile)
 	var status, summary string
 	var err error
@@ -518,13 +597,26 @@ func (c *Controller) observeKind(ctx context.Context, k Kind, w *Workflow, t *Ta
 			}
 		}
 	}
+	if a.Role != RoleLead {
+		// Only the lead asks the user: whatever stops a step under it ends
+		// the step, and the lead reads why in its materials.
+		switch {
+		case errors.Is(err, ErrNoReport):
+			return c.watchSubAgent(ctx, w, a, func(reason string) error { return c.closeSubStep(ctx, k, w, t, atts, a, reason) })
+		case err != nil:
+			return true, c.closeSubStep(ctx, k, w, t, atts, a, "its report is not valid: "+err.Error())
+		case status == "blocked":
+			return true, c.closeSubStep(ctx, k, w, t, atts, a, "it could not go on: "+summary)
+		}
+	}
 	switch {
 	case errors.Is(err, ErrNoReport):
 		return c.watchAgent(ctx, w, a)
 	case err != nil:
 		return c.setWaiting(w, a, "the report is not valid: "+err.Error())
 	case status == "blocked":
-		return true, c.blockAttempt(w, a, ExecBlocked, "the agent reports it cannot go on: "+summary)
+		// Only the lead gets here: it asks the user.
+		return true, c.blockAttempt(w, a, ExecBlocked, "the lead asks: "+summary+"; answer in its session, then retry")
 	}
 	return true, c.Store.Update(func(tx *Tx) error {
 		a.ExecState, a.Verdict, a.FinishedAt, a.Reason = ExecFinished, verdict, c.now(), ""
@@ -647,6 +739,141 @@ func (c *Controller) advanceReview(ctx context.Context, k Kind, w *Workflow, t *
 	return false, nil
 }
 
+// watchSubAgent follows a step under the lead that has no report yet. It
+// never waits for the user: a session that ended, or that has stayed
+// stopped, at a prompt or in an error for the turn grace, ends the step
+// through end. The grace runs from the first pass that saw it stopped, so a
+// pause between two turns of a long step does not end it. Only a usage
+// limit or a failed account still stops the workflow, since nobody but the
+// user can clear it.
+func (c *Controller) watchSubAgent(ctx context.Context, w *Workflow, a *Attempt, end func(reason string) error) (bool, error) {
+	info, err := c.Sessions.Info(ctx, a.SessionID)
+	if err != nil {
+		return false, err
+	}
+	if blockingSubstate(info.Substate) {
+		c.stopSeen.Delete(a.ID)
+		return c.watchAgent(ctx, w, a)
+	}
+	var reason string
+	switch {
+	case sessionEnded(info):
+		reason = "its session ended without a report"
+	case sessionErrored(info):
+		reason = "its session shows an error and it wrote no report"
+	case info.Substate == "interactive-menu":
+		reason = "it stopped at a prompt in its session and wrote no report"
+	case sessionTurnOver(info):
+		reason = "it stopped without writing its report"
+	}
+	if reason == "" {
+		c.stopSeen.Delete(a.ID)
+		if a.ExecState != ExecWaitingInput {
+			return false, nil
+		}
+		// A step that waited for the user under an older build goes on.
+		return true, c.Store.Update(func(tx *Tx) error {
+			a.ExecState, a.Reason = ExecRunning, ""
+			if err := tx.UpdateAttempt(a); err != nil {
+				return err
+			}
+			w.State, w.Reason = StateActive, ""
+			return tx.UpdateWorkflow(w)
+		})
+	}
+	if !sessionEnded(info) {
+		first, _ := c.stopSeen.LoadOrStore(a.ID, c.now())
+		if c.now().Sub(first.(time.Time)) <= c.turnGrace() {
+			return false, nil
+		}
+	}
+	if _, err := os.Stat(filepath.Join(a.ArtifactsDir, ReportFile)); err == nil {
+		return false, nil // written since this pass read it: the next pass takes it
+	}
+	c.stopSeen.Delete(a.ID)
+	return true, end(reason)
+}
+
+// closeSubStep ends a step under the lead that gave no usable report, and
+// stops its session so that it does not sit in the tree waiting for the
+// user. The first time, the step runs once more in a new session. The
+// second time, it ends without a verdict and the lead reads why; but when
+// no reviewer gave a usable review, it stops the workflow instead: a review
+// without any independent review is not one.
+func (c *Controller) closeSubStep(ctx context.Context, k Kind, w *Workflow, t *Task, atts []*Attempt, a *Attempt, reason string) error {
+	if a.SessionID != "" {
+		if err := c.Sessions.Stop(ctx, a.SessionID); err != nil {
+			wfLog.Warn("workflow_substep_stop_failed", slog.String("attempt", a.ID), slog.String("error", err.Error()))
+		}
+	}
+	if !ranTwice(k, atts, a) {
+		next := c.newKindAttempt(w, t, k, len(atts)+1, a.Role, a.Phase, k.slotOf(a), a.CandidateCommit)
+		next.PrevAttemptID = a.ID
+		return c.Store.Update(func(tx *Tx) error {
+			a.ExecState, a.Verdict, a.FinishedAt, a.Reason = ExecFailed, AccInconclusive, c.now(), "runs once more: "+reason
+			if err := tx.UpdateAttempt(a); err != nil {
+				return err
+			}
+			if err := tx.InsertAttempt(next); err != nil {
+				return err
+			}
+			return tx.AddEvent(w.ID, next.ID, "rerun", map[string]any{"of": a.ID, "reason": reason})
+		})
+	}
+	if a.Role == RolePeer && noUsableReview(k, atts, a) {
+		return c.blockAttempt(w, a, ExecBlocked, "no reviewer gave a usable review (this one: "+reason+"); retry runs it again, or cancel")
+	}
+	return c.Store.Update(func(tx *Tx) error {
+		a.ExecState, a.Verdict, a.FinishedAt, a.Reason = ExecFinished, AccInconclusive, c.now(), reason
+		if err := tx.UpdateAttempt(a); err != nil {
+			return err
+		}
+		if w.State == StateWaitingInput || w.State == StateBlocked {
+			w.State, w.Reason = StateActive, ""
+			if err := tx.UpdateWorkflow(w); err != nil {
+				return err
+			}
+		}
+		return tx.AddEvent(w.ID, a.ID, "closed_without_report", reason)
+	})
+}
+
+// ranTwice says whether a's step already ran once more after a failure.
+func ranTwice(k Kind, atts []*Attempt, a *Attempt) bool {
+	for _, p := range atts {
+		if p.ID != a.ID && p.Role == a.Role && p.Phase == a.Phase && p.Assignment == a.Assignment &&
+			p.CandidateCommit == a.CandidateCommit && p.ExecState == ExecFailed && p.Verdict == AccInconclusive {
+			return true
+		}
+	}
+	return false
+}
+
+// noUsableReview says whether, with a giving none, no reviewer has given or
+// can still give a usable review.
+func noUsableReview(k Kind, atts []*Attempt, a *Attempt) bool {
+	for _, slot := range k.Peers {
+		var last *Attempt
+		for _, p := range atts {
+			if p.Role == RolePeer && slot.runs(p) {
+				last = p
+			}
+		}
+		if last == nil || last.ID == a.ID {
+			continue
+		}
+		if !last.ExecState.Terminal() {
+			return false
+		}
+		if last.ExecState == ExecFinished {
+			if rep, err := ReadPeerReport(filepath.Join(last.ArtifactsDir, ReportFile), last); err == nil && rep.Status != "blocked" {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // reviewReady ends a review workflow with its written result. The lead's
 // session stays open so the user can ask it about the result.
 func (c *Controller) reviewReady(w *Workflow, t *Task, last *Attempt) (bool, error) {
@@ -704,7 +931,7 @@ func (c *Controller) retryKind(ctx context.Context, w *Workflow, t *Task, atts [
 	next := c.newKindAttempt(w, t, k, len(atts)+1, old.Role, old.Phase, k.slotOf(old), old.CandidateCommit)
 	next.PrevAttemptID = old.ID
 	if old.Role == RoleLead {
-		next.Workspace = old.Workspace
+		next.Workspace, next.Branch = old.Workspace, old.Branch
 	}
 	err := c.Store.Update(func(tx *Tx) error {
 		old.ExecState, old.FinishedAt = ExecFailed, c.now()

@@ -61,6 +61,7 @@ type ConfirmDialog struct {
 	mcpCount       int  // Number of running MCPs (for quit confirmation)
 	sandboxed      bool // Whether the session uses a Docker sandbox.
 	worktree       bool // Whether the session has an associated git worktree.
+	subSessions    int  // Sub-sessions that a delete removes together with the session.
 	hookEvents     []string
 	hookInstallErr string
 
@@ -129,8 +130,15 @@ func (c *ConfirmDialog) ShowDeleteSession(sessionID string, sessionName string, 
 	c.targetName = sessionName
 	c.sandboxed = sandboxed
 	c.worktree = worktree
+	c.subSessions = 0
 	c.buttonCount = 2
 	c.focusedButton = 1 // default to Cancel
+}
+
+// SetDeleteSubSessions names how many sub-sessions the delete being confirmed
+// removes along with the session. Call it after ShowDeleteSession.
+func (c *ConfirmDialog) SetDeleteSubSessions(n int) {
+	c.subSessions = n
 }
 
 // ShowKillWindow shows confirmation for killing a tmux window (sub-tab)
@@ -601,6 +609,7 @@ func (c *ConfirmDialog) Hide() {
 	c.targetID = ""
 	c.targetName = ""
 	c.sandboxed = false
+	c.subSessions = 0
 	c.remoteName = ""
 	c.noticeTitle = ""
 	c.noticeBody = ""
@@ -711,6 +720,9 @@ func (c *ConfirmDialog) View() string {
 		title = "⚠  Delete Session?"
 		warning = fmt.Sprintf("This will delete the session:\n\n  \"%s\"", c.targetName)
 		details = "• The tmux session will be terminated\n• Any running processes will be killed\n• Terminal history will be lost"
+		if c.subSessions > 0 {
+			warning += fmt.Sprintf("\n\n  and %d sub-session(s) below it", c.subSessions)
+		}
 		if c.worktree {
 			details += "\n• The git worktree directory will be removed"
 		}

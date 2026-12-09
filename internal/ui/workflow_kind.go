@@ -24,6 +24,13 @@ func workflowKindTitle(id string) string {
 	return id
 }
 
+// workflowBuiltIn reports whether a task kind is a built-in workflow run by a
+// lead (a review or a writing workflow): its steps are the controller's
+// unfinished attempts and a retry names one of them.
+func workflowBuiltIn(kind string) bool {
+	return workflow.IsReviewKind(kind) || workflow.IsWritingKind(kind)
+}
+
 // workflowStuck reports whether the step waits for the user.
 func workflowStuck(a *workflow.Attempt) bool {
 	return a.ExecState == workflow.ExecBlocked || a.ExecState == workflow.ExecWaitingInput
@@ -103,6 +110,18 @@ func workflowKindRows(v workflow.View, sel string, width int) []string {
 	yellow := lipgloss.NewStyle().Foreground(ColorYellow)
 	if w.State == workflow.StateReady {
 		add("  ", "result: "+v.ResultPath)
+		if workflow.IsWritingKind(v.Kind) {
+			if w.ResultCommit != "" {
+				text := "commit " + shortHash(w.ResultCommit)
+				if w.ResultBranch != "" {
+					text += " on " + w.ResultBranch
+				}
+				add("  ", text)
+			}
+			if w.Reason != "" && !strings.HasPrefix(w.Reason, "completed") {
+				add("  ", yellow.Render(w.Reason))
+			}
+		}
 		add("  ", lipgloss.NewStyle().Foreground(ColorTextDim).Render("o opens the lead session"))
 		return out
 	}

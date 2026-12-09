@@ -337,6 +337,7 @@ Commands:
   (none)           Start the TUI
   add <path>       Add a new session
   launch [path]    Add, start, and optionally send a message in one step
+  workflow         Run a multi-agent workflow (code, review, review-deep): a lead session with its agents under it
   accounts         List configured named account slots
   harness          Installed harnesses, login and hook state: harness list|status <name> [--json]
   limits           Claude 5h/7d and Codex weekly usage per account [--json] ([macapp] plugins)
@@ -2151,6 +2152,8 @@ Options:
     	Do not inject the agent-deck session identity block into the harness (global default: [launch] inject_identity)
   -no-parent
     	Disable automatic parent linking
+  -no-parent-dir
+    	Link the parent without giving the child its folder (Claude's --add-dir of the parent's path)
   -no-tag
     	Do not prefix the [agent-deck from:<id>] envelope a launch from inside its parent session gets by default ([send] tag_sends)
   -no-title-sync
@@ -3682,19 +3685,24 @@ unset or "default".
 ## agent-deck remove
 
 ```text
-Usage: agent-deck remove <id|title> [--force]
+Usage: agent-deck remove <id|title> [--force] [--keep-children]
 
 Remove a session by ID or title: kills its process, removes its
 worktree (unless another session still uses it) and deletes it from
-the registry. A session whose process is still alive (and that is not
-stopped or errored) is refused (exit 1) unless --force is given, the
-same guard as 'session remove'.
+the registry. Its sub-sessions, at any depth, are removed with it,
+each the same way; --keep-children keeps them and makes them
+top-level sessions. A session whose process is still alive (and that
+is not stopped or errored) is refused (exit 1) unless --force is
+given, the same guard as 'session remove'; it applies to the
+sub-sessions too, and nothing is removed when one is refused.
 
 Options:
   -force
     	Kill and remove a session whose process is still alive (destructive)
   -json
     	Output as JSON
+  -keep-children
+    	Keep the session's sub-sessions and make them top-level instead of removing them too
   -q	Minimal output (short)
   -quiet
     	Minimal output
@@ -3702,6 +3710,7 @@ Options:
 Examples:
   agent-deck remove abc12345
   agent-deck remove "My Project" --force   # also when it is running
+  agent-deck remove abc12345 --keep-children   # sub-sessions stay, top-level
   agent-deck -p work remove abc12345   # Remove from 'work' profile
 ```
 
@@ -3721,19 +3730,24 @@ Examples:
 ## agent-deck rm
 
 ```text
-Usage: agent-deck remove <id|title> [--force]
+Usage: agent-deck remove <id|title> [--force] [--keep-children]
 
 Remove a session by ID or title: kills its process, removes its
 worktree (unless another session still uses it) and deletes it from
-the registry. A session whose process is still alive (and that is not
-stopped or errored) is refused (exit 1) unless --force is given, the
-same guard as 'session remove'.
+the registry. Its sub-sessions, at any depth, are removed with it,
+each the same way; --keep-children keeps them and makes them
+top-level sessions. A session whose process is still alive (and that
+is not stopped or errored) is refused (exit 1) unless --force is
+given, the same guard as 'session remove'; it applies to the
+sub-sessions too, and nothing is removed when one is refused.
 
 Options:
   -force
     	Kill and remove a session whose process is still alive (destructive)
   -json
     	Output as JSON
+  -keep-children
+    	Keep the session's sub-sessions and make them top-level instead of removing them too
   -q	Minimal output (short)
   -quiet
     	Minimal output
@@ -3741,6 +3755,7 @@ Options:
 Examples:
   agent-deck remove abc12345
   agent-deck remove "My Project" --force   # also when it is running
+  agent-deck remove abc12345 --keep-children   # sub-sessions stay, top-level
   agent-deck -p work remove abc12345   # Remove from 'work' profile
 ```
 
@@ -4656,6 +4671,12 @@ alive (and that is not stopped or errored) is refused (exit 1) unless
 --force is given; a row with no live process is removed. 'remove'
 uses the same guard.
 
+The session's sub-sessions, at any depth, are removed with it, each the
+same way; --keep-children keeps them and makes them top-level sessions.
+The running guard applies to the sub-sessions too, and nothing is
+removed when one is refused. --all-errored removes only the errored
+sessions themselves.
+
 Removal stops sessions this profile owns. For a recovered copy
 owned by another profile, it only deletes the local registry row.
 Claude transcripts under ~/.claude/projects/ are preserved.
@@ -4668,6 +4689,8 @@ Options:
     	Remove even when the session is running/waiting/idle; with --all-errored, also include pinned sessions; with --prune-worktree, also remove a worktree when other profiles that cannot be read might use it (reported as profiles_unchecked in --json) (destructive)
   -json
     	Output as JSON
+  -keep-children
+    	Keep the session's sub-sessions and make them top-level instead of removing them too
   -prune-worktree
     	Also remove the git worktree if no other session uses it (destructive)
   -q	Minimal output (short)
@@ -6379,6 +6402,9 @@ evidence.
 Commands:
   kinds        List the built-in workflows with their agents and rough price
   create       Create a workflow and start its driver;
+               --kind scientific-writing --target <manuscript> --goal <text>
+               [--rules <file>] [--materials <paths>] writes or edits a text
+               (a paper, a report, a thesis chapter) from research materials;
                --kind review|review-deep --target <what> reviews a branch's
                change since its base (main, master or the branch it was
                rebased onto), or anything else --target names (files, logs,
@@ -6448,10 +6474,14 @@ Usage of workflow create:
     	What to achieve
   -goal-file string
     	Read the goal from a file
+  -group string
+    	Agent-deck group of the lead (default: the group of the session running this command, else the repository's)
   -json
     	Output as JSON
   -kind workflow kinds
-    	A built-in workflow (code, review, review-deep; see workflow kinds), or feature, bugfix, refactor or docs for an implementation workflow with chosen roles (default "feature")
+    	A built-in workflow (code, review, review-deep, scientific-writing; see workflow kinds), or feature, bugfix, refactor or docs for an implementation workflow with chosen roles (default "feature")
+  -materials value
+    	Writing only: research materials, paths in the repository; repeatable or comma-separated (default: the whole repository)
   -no-driver agent-deck workflow run <id>
     	Do not start the workflow's driver; start it with agent-deck workflow run <id>
   -preset string
@@ -6464,8 +6494,10 @@ Usage of workflow create:
     	Repository (any directory inside it) (default ".")
   -review string
     	Reviewer: tool[:account[:model[:effort]]] (overrides the preset)
+  -rules string
+    	Writing only: file with the writing rules (default: the goal states them)
   -target string
-    	Code: the branch the result is for (default: the repository's current branch). Review: what to review, a branch (compared with its base: main, master or the branch it was rebased onto) or any text naming files, logs, artifacts or a pipeline (default: the whole project)
+    	Code: the branch the result is for (default: the repository's current branch). Review: what to review, a branch (compared with its base: main, master or the branch it was rebased onto) or any text naming files, logs, artifacts or a pipeline (default: the whole project). Writing: the manuscript, a path in the repository (required; created when missing)
   -think string
     	Planner: tool[:account[:model[:effort]]], or none (overrides the preset)
   -title string
@@ -6601,6 +6633,9 @@ evidence.
 Commands:
   kinds        List the built-in workflows with their agents and rough price
   create       Create a workflow and start its driver;
+               --kind scientific-writing --target <manuscript> --goal <text>
+               [--rules <file>] [--materials <paths>] writes or edits a text
+               (a paper, a report, a thesis chapter) from research materials;
                --kind review|review-deep --target <what> reviews a branch's
                change since its base (main, master or the branch it was
                rebased onto), or anything else --target names (files, logs,
@@ -6670,10 +6705,14 @@ Usage of workflow create:
     	What to achieve
   -goal-file string
     	Read the goal from a file
+  -group string
+    	Agent-deck group of the lead (default: the group of the session running this command, else the repository's)
   -json
     	Output as JSON
   -kind workflow kinds
-    	A built-in workflow (code, review, review-deep; see workflow kinds), or feature, bugfix, refactor or docs for an implementation workflow with chosen roles (default "feature")
+    	A built-in workflow (code, review, review-deep, scientific-writing; see workflow kinds), or feature, bugfix, refactor or docs for an implementation workflow with chosen roles (default "feature")
+  -materials value
+    	Writing only: research materials, paths in the repository; repeatable or comma-separated (default: the whole repository)
   -no-driver agent-deck workflow run <id>
     	Do not start the workflow's driver; start it with agent-deck workflow run <id>
   -preset string
@@ -6686,8 +6725,10 @@ Usage of workflow create:
     	Repository (any directory inside it) (default ".")
   -review string
     	Reviewer: tool[:account[:model[:effort]]] (overrides the preset)
+  -rules string
+    	Writing only: file with the writing rules (default: the goal states them)
   -target string
-    	Code: the branch the result is for (default: the repository's current branch). Review: what to review, a branch (compared with its base: main, master or the branch it was rebased onto) or any text naming files, logs, artifacts or a pipeline (default: the whole project)
+    	Code: the branch the result is for (default: the repository's current branch). Review: what to review, a branch (compared with its base: main, master or the branch it was rebased onto) or any text naming files, logs, artifacts or a pipeline (default: the whole project). Writing: the manuscript, a path in the repository (required; created when missing)
   -think string
     	Planner: tool[:account[:model[:effort]]], or none (overrides the preset)
   -title string

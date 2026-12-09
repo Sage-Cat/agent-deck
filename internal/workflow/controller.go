@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/asheshgoplani/agent-deck/internal/atomicfile"
@@ -42,6 +44,10 @@ type Controller struct {
 	// resolved profile (see ProcessStarter).
 	Exe     string
 	Profile string
+
+	// stopSeen is when a pass first saw a step's session stopped without a
+	// report, by attempt id (see watchSubAgent).
+	stopSeen sync.Map
 }
 
 var wfLog = logging.ForComponent(logging.CompWorkflow)
@@ -164,6 +170,9 @@ func (c *Controller) step(ctx context.Context, id string) (bool, error) {
 	if IsReviewKind(t.Kind) {
 		return c.stepReview(ctx, w, t, atts)
 	}
+	if IsWritingKind(t.Kind) {
+		return c.stepWriting(ctx, w, t, atts)
+	}
 	a := live(atts)
 	if a == nil {
 		return false, nil
@@ -205,6 +214,11 @@ func (c *Controller) start(ctx context.Context, w *Workflow, t *Task, atts []*At
 
 // observe checks a running or waiting attempt.
 func (c *Controller) observe(ctx context.Context, w *Workflow, t *Task, atts []*Attempt, a *Attempt) (bool, error) {
+	if a.Role != RoleVerify {
+		if settling, err := c.reportSettling(ctx, a); err != nil || settling {
+			return false, err
+		}
+	}
 	switch a.Role {
 	case RoleThink:
 		return c.observeThink(ctx, w, t, atts, a)
@@ -216,6 +230,31 @@ func (c *Controller) observe(ctx context.Context, w *Workflow, t *Task, atts []*
 		return c.observeReview(ctx, w, t, atts, a)
 	}
 	return false, nil
+}
+
+// reportSettle is how long a report may stay untouched while its agent's
+// turn goes on before it is judged anyway.
+const reportSettle = 5 * time.Minute
+
+// reportSettling reports whether an agent's report must wait before it is
+// judged: the agent wrote it but its turn goes on, so the report, or the
+// files and commits it points at, may still change. A report untouched for
+// reportSettle is judged anyway, so a session whose status never settles
+// cannot hold the workflow.
+func (c *Controller) reportSettling(ctx context.Context, a *Attempt) (bool, error) {
+	if a.SessionID == "" {
+		return false, nil
+	}
+	fi, err := os.Stat(filepath.Join(a.ArtifactsDir, ReportFile))
+	if err != nil || time.Since(fi.ModTime()) >= reportSettle {
+		return false, nil
+	}
+	info, err := c.Sessions.Info(ctx, a.SessionID)
+	if err != nil {
+		return false, err
+	}
+	return info.Exists && !sessionEnded(info) && !sessionTurnOver(info) && !sessionErrored(info) &&
+		info.Substate != "interactive-menu" && !blockingSubstate(info.Substate), nil
 }
 
 // --- dispatch ---------------------------------------------------------------
@@ -1089,6 +1128,14 @@ func writeContextManifest(dir string, files []string, ind Independence) (string,
 
 func (c *Controller) observeReview(ctx context.Context, w *Workflow, t *Task, atts []*Attempt, a *Attempt) (bool, error) {
 	rep, err := ReadReviewReport(filepath.Join(a.ArtifactsDir, ReportFile), a)
+	if codeLeadMode(t) && err != nil {
+		// The reviewer is under the lead and never waits for the user.
+		redo := func(reason string) error { return c.redoReview(ctx, w, t, atts, a, reason) }
+		if errors.Is(err, ErrNoReport) {
+			return c.watchSubAgent(ctx, w, a, redo)
+		}
+		return true, redo("its report is not valid: " + err.Error())
+	}
 	if errors.Is(err, ErrNoReport) {
 		return c.watchAgent(ctx, w, a)
 	}
@@ -1136,6 +1183,44 @@ func (c *Controller) observeReview(ctx context.Context, w *Workflow, t *Task, at
 			return err
 		}
 		return c.requestFix(tx, w, t, atts, a, fmt.Sprintf("review found %d blocking finding(s)", rep.BlockingFindings()))
+	})
+}
+
+// redoReview handles a reviewer under the lead that gave no usable review:
+// the review runs once more in a new session. When that one gives none
+// either, the step stops the workflow with the reason: an unfinished review
+// never counts toward integration.
+func (c *Controller) redoReview(ctx context.Context, w *Workflow, t *Task, atts []*Attempt, a *Attempt, reason string) error {
+	if a.SessionID != "" {
+		if err := c.Sessions.Stop(ctx, a.SessionID); err != nil {
+			wfLog.Warn("workflow_substep_stop_failed", slog.String("attempt", a.ID), slog.String("error", err.Error()))
+		}
+	}
+	for _, p := range atts {
+		if p.ID != a.ID && p.Role == RoleReview && p.Phase == a.Phase && p.CandidateCommit == a.CandidateCommit &&
+			p.ExecState == ExecFailed && p.Verdict == AccInconclusive {
+			return c.blockAttempt(w, a, ExecBlocked, "the independent review did not finish twice ("+reason+"); retry runs it again, or cancel")
+		}
+	}
+	return c.Store.Update(func(tx *Tx) error {
+		a.ExecState, a.Verdict, a.FinishedAt, a.Reason = ExecFailed, AccInconclusive, c.now(), "the review did not finish: "+reason
+		if err := tx.UpdateAttempt(a); err != nil {
+			return err
+		}
+		if err := tx.AddEvent(w.ID, a.ID, "closed_without_report", reason); err != nil {
+			return err
+		}
+		next := c.newAttempt(w, t, len(atts)+1, RoleReview, a.Phase)
+		next.SubjectAttemptID, next.BaseCommit = a.SubjectAttemptID, a.BaseCommit
+		next.CandidateCommit, next.CandidateTree = a.CandidateCommit, a.CandidateTree
+		next.Workspace = c.attemptWorkspace(w, next)
+		if w.State != StateActive {
+			w.State, w.Reason = StateActive, ""
+			if err := tx.UpdateWorkflow(w); err != nil {
+				return err
+			}
+		}
+		return tx.InsertAttempt(next)
 	})
 }
 

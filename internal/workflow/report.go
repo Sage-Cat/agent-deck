@@ -83,7 +83,7 @@ func (c *Controller) BuildReport(id string) (Report, error) {
 	if IsCatalogKind(t.Kind) {
 		r.Kind = t.Kind
 	}
-	if IsReviewKind(t.Kind) {
+	if IsReviewKind(t.Kind) || IsWritingKind(t.Kind) {
 		r.ResultFile = c.ResultPath(w)
 	}
 	for _, a := range atts {

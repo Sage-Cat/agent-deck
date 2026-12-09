@@ -16,8 +16,10 @@ type fakeWorkflowSupervisor struct {
 	err    error
 	passes int
 	pass   chan struct{}
-	// block, when set, holds every pass until it is closed.
-	block chan struct{}
+	// block, when set, holds every pass until it is closed; entered says
+	// a pass has started.
+	block   chan struct{}
+	entered chan struct{}
 }
 
 func newFakeWorkflowSupervisor(err error) *fakeWorkflowSupervisor {
@@ -26,6 +28,7 @@ func newFakeWorkflowSupervisor(err error) *fakeWorkflowSupervisor {
 
 func (f *fakeWorkflowSupervisor) EnsureDrivers() (map[string]workflow.Driver, error) {
 	if f.block != nil {
+		f.entered <- struct{}{}
 		<-f.block
 	}
 	f.mu.Lock()
@@ -99,8 +102,11 @@ func TestWorkflowRuntime_ErrIsTheLastPass(t *testing.T) {
 
 func TestWorkflowRuntime_StopTimesOutOnAStuckSupervisor(t *testing.T) {
 	sup := newFakeWorkflowSupervisor(nil)
-	sup.block = make(chan struct{})
+	sup.block, sup.entered = make(chan struct{}), make(chan struct{}, 100)
 	rt := startWorkflowRuntime(sup, time.Second)
+	// A Stop before the first pass joins at once; the supervisor must be
+	// stuck inside a pass first.
+	<-sup.entered
 	if rt.Stop(30 * time.Millisecond) {
 		t.Error("Stop claimed a join while the supervisor was stuck")
 	}

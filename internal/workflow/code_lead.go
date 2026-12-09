@@ -4,12 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-
-	"github.com/asheshgoplani/agent-deck/internal/session"
 )
 
 // A code workflow of kind "code" has a lead: the implementer's one session,
-// top-level in the repository's group. The first implementer attempt
+// top-level in the group the workflow was created from. The first implementer attempt
 // launches it; every later one (a fix, a retry) is a new message to it. The
 // verifier and the reviewers are its sub-sessions. Workflows of the older
 // kinds (feature, bugfix, refactor, docs) keep a session per attempt in a
@@ -79,7 +77,7 @@ func (c *Controller) markLaunch(a *Attempt) error {
 var errCodeLeadDeleted = errors.New("the lead's session was deleted and this step runs under it: cancel the workflow and create it again")
 
 // placement is where dispatch puts a session that does not say: in a lead
-// workflow the lead is top-level in the repository's group and every other
+// workflow the lead is top-level in the group it was created from and every other
 // session is its sub-session; otherwise every session goes to the
 // workflow's own group.
 func (c *Controller) placement(ctx context.Context, w *Workflow, a *Attempt) (parent, group string, err error) {
@@ -91,7 +89,7 @@ func (c *Controller) placement(ctx context.Context, w *Workflow, a *Attempt) (pa
 		return "", c.group(w), nil
 	}
 	if a.Role == RoleCode {
-		return "", session.GroupPathForProject(w.RepoPath), nil
+		return "", leadGroup(w, t), nil
 	}
 	lead := codeLead(atts)
 	if lead == "" {

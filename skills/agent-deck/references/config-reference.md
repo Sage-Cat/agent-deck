@@ -1652,6 +1652,8 @@ review = { tool = "claude", account = "personal" }
 [workflow.presets.codex-writes]
 code   = { tool = "codex" }
 review = { tool = "claude", account = "personal" }
+
+[workflow.accounts.scientific-writing]  # opus = "<account>", sonnet = "<account>": agents on their own account
 ```
 
 | Key | Type | Default | Description |
@@ -1665,6 +1667,7 @@ review = { tool = "claude", account = "personal" }
 | `presets.<name>.<role>.account` | string | tool default | Account slot (`[profiles.<name>]`) the role runs on. Never taken from the environment of the process that runs the workflow. |
 | `presets.<name>.<role>.model` | string | tool default | Model of the role. |
 | `presets.<name>.<role>.effort` | string | tool default | Reasoning effort of the role. |
+| `accounts` | table | none | Per built-in workflow (`[workflow.accounts.<kind>]`), the account slot (`[profiles.<name>]`) of each agent that runs on its own account, keyed by the agent's label in `workflow kinds` (`opus` and `sonnet` of `scientific-writing`). Such a workflow refuses to start while one of its agents has no entry or names a slot that is not configured; it never falls back to a default account. |
 
 Flags of `workflow create` (`--think`, `--code`, `--review`, each `tool[:account[:model[:effort]]]`, `--think none`) override one role of the preset. A quota, auth or model error of a role blocks the step; the workflow never switches account, model or billing on its own.
 

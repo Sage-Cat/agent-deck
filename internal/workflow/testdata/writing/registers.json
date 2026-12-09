@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "sources": [{"id": "S1", "kind": "paper", "citation": "Synthetic one", "key": "alpha2020", "origin": "none", "read": true}],
+  "claims": [
+    {"id": "C1", "type": "own_result", "statement": "The score improves by 12.5%", "evidence": [{"source_id": "S1", "locator": "table 1", "supports": "full"}], "status": "verified", "location": "manuscript.md:5"},
+    {"id": "C2", "type": "literature", "statement": "Nobody saw this", "evidence": [], "status": "missing_source", "location": "manuscript.md:6"},
+    {"id": "C3", "type": "hypothesis", "statement": "Not yet written", "evidence": [], "status": "missing_source"}
+  ],
+  "links": [{"id": "L1", "aim": "a", "method": "m", "result": "r", "claims": ["C1"], "conclusion": "c"}],
+  "gaps": []
+}

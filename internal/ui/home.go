@@ -860,6 +860,9 @@ type Home struct {
 	// lock, since only that goroutine writes.
 	undoStack []deletedSessionEntry
 	undoMu    sync.Mutex
+	// undoFamilySeq numbers the deletes that took a parent and its
+	// sub-sessions together, so one ctrl+z can restore them as a group.
+	undoFamilySeq uint64
 
 	// Pending title changes: survives reload races.
 	// When a rename save is skipped (isReloading=true), the title change is
@@ -3199,6 +3202,7 @@ func (h *Home) updateInner(msg tea.Msg) (tea.Model, tea.Cmd) {
 			h.undoMu.Lock()
 			h.undoStack[len(h.undoStack)-1].cleanupDone = cleanupDone
 			h.undoStack[len(h.undoStack)-1].prev = msg.prev
+			h.undoStack[len(h.undoStack)-1].family = msg.family
 			h.undoMu.Unlock()
 			// Save to recent sessions for quick re-creation
 			if err := h.storage.SaveRecentSession(deletedInstance); err != nil {
@@ -3261,6 +3265,25 @@ func (h *Home) updateInner(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 		return h, tea.Batch(hookCleanupCmd(cleanup, cleanupDone), evictSweep)
+
+	case sessionsDeletedMsg:
+		// A parent and its sub-sessions: each goes through the single-delete
+		// path (undo entry, storage, cleanup), sub-sessions first.
+		cmds := make([]tea.Cmd, 0, len(msg.items))
+		for _, item := range msg.items {
+			_, cmd := h.Update(item)
+			cmds = append(cmds, cmd)
+		}
+		if n := len(msg.items) - 1; n > 0 {
+			if last := msg.items[n]; h.undoStackHasFamily(last.family) {
+				if undoKey := h.actionKey(hotkeyUndoDelete); undoKey != "" {
+					h.setNotice("deleted a session and %d sub-session(s). %s to undo", n, undoKey)
+				} else {
+					h.setNotice("deleted a session and %d sub-session(s)", n)
+				}
+			}
+		}
+		return h, tea.Batch(cmds...)
 
 	case sessionClosedMsg:
 		// Keep session metadata, just reflect runtime termination state.
@@ -3377,6 +3400,19 @@ func (h *Home) updateInner(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// The row is back: the delete has nothing left to sweep, so its
 		// pending record goes (off the Update loop).
 		return h, tea.Batch(h.fetchPreview(msg.instance, msg.instance.ID, -1), h.clearPendingSweepCmd(msg.instance.ID))
+
+	case sessionsRestoredMsg:
+		// Parent first (the order popUndoFamily returned), so each
+		// sub-session lands under a parent that is already back.
+		cmds := make([]tea.Cmd, 0, len(msg.items))
+		for _, item := range msg.items {
+			_, cmd := h.Update(item)
+			cmds = append(cmds, cmd)
+		}
+		if n := len(msg.items) - 1; n > 0 && msg.items[0].err == nil && msg.items[0].instance != nil {
+			h.setNotice("restored '%s' and %d sub-session(s)", msg.items[0].instance.Title, n)
+		}
+		return h, tea.Batch(cmds...)
 
 	case openCodeDetectionCompleteMsg:
 		if msg.sessionID == "" {
@@ -6706,6 +6742,9 @@ func (h *Home) handleMainKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			item := h.flatItems[h.cursor]
 			if item.Type == session.ItemTypeSession && item.Session != nil {
 				h.confirmDialog.ShowDeleteSession(item.Session.ID, item.Session.Title, item.Session.IsSandboxed(), item.Session.IsWorktree())
+				h.instancesMu.RLock()
+				h.confirmDialog.SetDeleteSubSessions(len(session.DescendantsOf(h.instances, item.Session.ID)))
+				h.instancesMu.RUnlock()
 			} else if item.Type == session.ItemTypeWindow {
 				// The dialog names exactly the row the user is looking at:
 				// id and name come from the same cached WindowInfo, never a
@@ -7283,35 +7322,22 @@ func (h *Home) handleMainKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return h, nil
 
 	case "ctrl+z":
-		// Undo last session delete (Chrome-style: restores in reverse order)
-		if len(h.undoStack) == 0 {
+		// Undo last session delete (Chrome-style: restores in reverse order).
+		// A parent deleted with its sub-sessions comes back as one group.
+		entries := h.popUndoFamily()
+		if len(entries) == 0 {
 			h.setError(fmt.Errorf("nothing to undo"))
 			return h, nil
 		}
-		h.undoMu.Lock()
-		entry := h.undoStack[len(h.undoStack)-1]
-		h.undoStack = h.undoStack[:len(h.undoStack)-1]
-		h.undoMu.Unlock()
-		inst := entry.instance
+		if len(entries) == 1 {
+			return h, func() tea.Msg { return restoreDeletedEntry(entries[0]) }
+		}
 		return h, func() tea.Msg {
-			// Restart reuses the ID and can write anchors before the registry row
-			// is restored. Finish deleting old artifacts before creating new ones.
-			if entry.cleanupDone != nil {
-				<-entry.cleanupDone
+			items := make([]sessionRestoredMsg, 0, len(entries))
+			for _, entry := range entries {
+				items = append(items, restoreDeletedEntry(entry))
 			}
-			// TUI-7: bring the session back as it was; only one that was
-			// active when it was deleted is started again.
-			restarted, err := restoreForUndo(inst, entry.prev)
-			warning := ""
-			if restarted {
-				warning = inst.ConsumeCodexRestartWarning()
-			}
-			return sessionRestoredMsg{
-				instance:  inst,
-				err:       err,
-				warning:   warning,
-				restarted: restarted,
-			}
+			return sessionsRestoredMsg{items: items}
 		}
 
 	case "ctrl+r":

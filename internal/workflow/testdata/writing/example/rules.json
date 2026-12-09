@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "rules": [
+    {"id": "R1", "level": "hard", "scope": "all", "text": "no first person plural", "forbid": ["(?i)\\b(we|our|us)\\b"]},
+    {"id": "R2", "level": "soft", "scope": "all", "text": "write edge caching without a hyphen", "forbid": ["edge-caching"]}
+  ],
+  "terms": [{"use": "edge caching", "avoid": ["edge-caching"]}]
+}

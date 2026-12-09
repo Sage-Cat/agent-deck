@@ -214,7 +214,7 @@ func (c *Controller) Retry(ctx context.Context, id string, o RetryOptions) (*Att
 	if w.State == StateCancelled || w.State == StateReady {
 		return nil, fmt.Errorf("workflow %s is %s", id, w.State)
 	}
-	if IsReviewKind(t.Kind) {
+	if IsReviewKind(t.Kind) || IsWritingKind(t.Kind) {
 		return c.retryKind(ctx, w, t, atts, o)
 	}
 	lead := ""

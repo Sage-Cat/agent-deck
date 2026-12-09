@@ -57,6 +57,7 @@ Read {{.FixEvidence}} and fix every blocking item. Explain in your report what y
 - Do not push, merge, rebase onto another branch, switch branches or touch other worktrees.
 - Change nothing outside this checkout except the report file below.
 - The workflow runs the build and the tests itself after you finish; your own runs are welcome but are not evidence.
+- Decide by yourself; nobody answers questions in your session. Stop only for something important you cannot settle alone, such as a missing requirement or a choice only the user can make: then write the report below with status "blocked" and the question in "summary".
 
 ## When you finish
 
@@ -87,6 +88,7 @@ You are an independent reviewer in a local agent-deck workflow. You have not see
 - If you need a reproducer, put it under {{.ScratchDir}} and name it in the finding's evidence.
 - Report a finding only with its location, the condition that triggers it, the expected and the actual behaviour, and your evidence. Keep confirmed defects, suspicions and recommendations apart.
 - Mark a finding "blocking" only when the candidate must not be accepted with it.
+- Never ask in your session or wait for an answer: nobody reads it while you work. Review what you can and say in the summary what you could not check.
 {{- if .Focus}}
 - Look first at {{.Focus}}; the rest of the change still counts.
 {{- end}}
@@ -122,6 +124,7 @@ You are the planner in a local agent-deck workflow. Another agent will implement
 - Do not modify, commit or stage anything in the checkout. Read code, history and docs as much as you need.
 - Write the plan for the implementer: which files and functions change and how, the order of steps, the tests to add (and which must fail before the change), the risks and what must not change.
 - Say what you could not determine instead of guessing.
+- Never ask in your session or wait for an answer: nobody reads it while you work.
 
 ## When you finish
 

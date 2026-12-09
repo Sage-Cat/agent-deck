@@ -54,6 +54,7 @@ func TestParkedStatesAreQuiet(t *testing.T) {
 				a := attemptOf(t, h.c, s)
 				writeReport(t, a, ImplementationReport{SchemaVersion: 1, ReportType: "implementation", WorkflowID: a.WorkflowID,
 					TaskID: a.TaskID, AttemptID: "someone-else", Status: "done"})
+				s.info.Status = "waiting"
 			}
 			return h.create(goodCheck)
 		}, StateWaitingInput},

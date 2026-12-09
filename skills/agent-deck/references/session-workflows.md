@@ -205,3 +205,70 @@ agent-deck session set <session> account <account>
 - Unknown account names error and list the configured ones.
 
 **Make a whole group/conductor use the account going forward:** set `[groups.<name>.claude].config_dir` / `[conductors.<name>.claude].config_dir` to the same dir in config.toml — new sessions there spawn on that account; `switch-account` is what carries existing conversations over.
+
+## Writing publication (`workflow create --kind scientific-writing`)
+
+**Use when:** an article, report or thesis chapter has to be written or revised from research
+materials, with every significant claim checked against its source. Shown as "Writing
+publication" in the TUI workflow catalog (`agent-deck workflow kinds` lists the price).
+
+```bash
+agent-deck workflow create --kind scientific-writing --repo <repo> \
+  --target paper/main.tex --rules docs/style.md --materials data/,notes/review.md \
+  --goal "Journal article, English, for network researchers: ..." --done-when "..."
+agent-deck workflow status <id>            # state, report path, text commit, summary
+```
+
+**Agents** (fixed; `agent-deck workflow kinds` shows them): the lead is Opus 5.5, the writer and the
+integrator. Evidence by Sol 6.2. Three reviewers: Astra 6.2 for science, Sol 6.2 for claims,
+Sonnet 5.5 for editing. Validation by Astra 6.2 in a fresh session. All run at xhigh effort.
+Opus and Sonnet run on the accounts named in `[workflow.accounts."scientific-writing"]`
+(`opus = ...`, `sonnet = ...`, each the name of an account slot from `[profiles.<name>.claude]`);
+without them the workflow refuses to start.
+
+**Inputs:**
+- `--target`: the manuscript, a path in the repository (relative to `--repo`); required.
+  Edited when it exists, created otherwise. It must be a text file (LaTeX, Markdown, plain
+  text; a `.docx` or PDF is refused: give its text source) committed as it is: the workflow
+  works from the commit.
+- `--rules`: file with the writing rules, kept as given; empty: the goal states them.
+- `--materials`: research materials, files or directories (relative to `--repo`, or
+  absolute); repeat the flag or separate with commas; empty: the whole repository. Their
+  files are hashed at creation, and a change while the workflow runs is reported.
+- `--goal`: document type, language, audience, topic, aim, size. `--rules` and `--materials`
+  are refused with any other kind.
+
+**Course:**
+1. The lead's intake (brief, rules) and the evidence step (sources and claims registers) run in parallel.
+2. The lead drafts the text.
+3. Three reviewers read the same version in parallel while programmatic checks run on it.
+4. The lead integrates the findings.
+5. A fresh validator checks the final text against its sources.
+Problems an edit can fix that remain after validation go back to the lead and to a fresh
+validation again, at most twice.
+
+Every version is a commit of the lead on the workflow's branch that changes only the
+manuscript. The lead may set where a claim stands in the text, weaken a claim's status or add
+an unverified claim, but never add sources or evidence, raise a status, remove a claim or
+change the rules the intake set: such a version, an integration that does not decide every
+finding exactly once, or a report that does not hold goes back to the lead once, then waits
+for the user. A commit added to the branch outside a step is held to the same and blocks the
+workflow when it breaks them. Only the lead asks the user; a reviewer, the evidence
+builder or the validator that gives no usable report runs once more, then its step ends (the
+evidence and the validation cannot be skipped: the workflow blocks). The gate judges the
+branch head: the validation of exactly that commit and the programmatic checks (hard rules,
+terms, citations against the `.bib` files, stated claims without a source) run on its
+committed text.
+
+**Result:** the final text is committed on the branch `wf/<id>-writing` (`result_commit`;
+the manuscript's own branch is left alone). `result.md` is the report, `result.json` the
+machine-readable form with every decision and its reason and the reviews that are missing
+(`not_reviewed`); `writing/` in the workflow
+directory holds the diff (`diff.patch`), the final text, the final registers (sources, claims,
+links, gaps) and the checks. `workflow status --json` adds `kind`, `result`, `manuscript`,
+`rules`, `materials` and, when ready, `summary`.
+
+**Summary** (first word of the reason of a ready workflow): `completed`; `evidence_gaps`
+(claims left without a source); `rule_conflict` (rules that disagree or contradict the goal);
+`needs_decisions` (questions only the author can answer); `fix_rounds_exhausted` (findings
+left after the last round). Anything but `completed` is shown in the TUI next to the result.

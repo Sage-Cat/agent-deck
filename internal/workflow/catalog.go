@@ -25,6 +25,13 @@ type Kind struct {
 	// the verifier and the reviewer are its sub-sessions; the result is a
 	// local integration commit. It needs at least one check command.
 	Code bool
+	// Writing marks a scientific-writing workflow: the lead writes and
+	// later integrates the text on the workflow's branch; Evidence builds
+	// the registers first; the Peers review one fixed version in parallel;
+	// a fresh Validator checks every version the lead finishes.
+	Writing   bool
+	Evidence  Slot
+	Validator Slot
 }
 
 // Slot is one agent of a kind.
@@ -33,6 +40,12 @@ type Slot struct {
 	Assignment Assignment
 	// Focus is the reviewer's extra focus on top of the shared checklist.
 	Focus string
+	// Duty names a writing reviewer's prompt: science, claims or editing.
+	Duty string
+	// OwnAccount marks an agent that runs on the account named for it in
+	// [workflow.accounts.<kind>] (by label), never on a default: without
+	// one the workflow refuses to start.
+	OwnAccount bool
 }
 
 // Model ids of the built-in kinds. An empty account means the tool's
@@ -42,6 +55,13 @@ var (
 	agentAstra  = Assignment{Tool: "codex", Model: "gpt-6.2-astra", Effort: "xhigh"}
 	agentSonnet = Assignment{Tool: "claude", Model: "claude-sonnet-5-5", Effort: "xhigh"}
 	agentOpus   = Assignment{Tool: "claude", Model: "claude-opus-5-5", Effort: "xhigh"}
+)
+
+// Duties of the writing reviewers.
+const (
+	DutyScience = "science" // scientific correctness, method, numbers, citations, novelty, missed problems
+	DutyClaims  = "claims"  // overclaiming and needless weakening
+	DutyEditing = "editing" // readability, coherence, terms, repetition, the rules
 )
 
 const (
@@ -54,6 +74,7 @@ const (
 	KindReview     = "review"
 	KindReviewDeep = "review-deep"
 	KindCode       = "code"
+	KindWriting    = "scientific-writing"
 )
 
 // Catalog lists the built-in kinds in menu order.
@@ -92,6 +113,24 @@ func Catalog() []Kind {
 			Peers:   []Slot{{Label: "sol", Assignment: agentSol, Focus: "the fit to the requirements, regressions and reachable faulty scenarios"}},
 			Code:    true,
 		},
+		{
+			ID:       KindWriting,
+			Title:    "Writing publication",
+			Summary:  "an article or thesis chapter: Sol builds the evidence, Opus writes; Astra, Sol and Sonnet review one version in parallel; Opus integrates; a fresh Astra validates",
+			Price:    "~$4.00, +~$1.50 per fix round",
+			Lead:     Slot{Label: "opus", Assignment: agentOpus, OwnAccount: true},
+			Evidence: Slot{Label: "sol", Assignment: agentSol},
+			Peers: []Slot{
+				{Label: "astra", Assignment: agentAstra, Duty: DutyScience,
+					Focus: "scientific correctness, methodology, numbers, citations, novelty and problems nobody raised"},
+				{Label: "sol", Assignment: agentSol, Duty: DutyClaims,
+					Focus: "overclaiming and needless weakening of what the evidence establishes"},
+				{Label: "sonnet", Assignment: agentSonnet, Duty: DutyEditing, OwnAccount: true,
+					Focus: "readability, coherence, terminology, repetition and the rules"},
+			},
+			Validator: Slot{Label: "astra", Assignment: agentAstra},
+			Writing:   true,
+		},
 	}
 }
 
@@ -116,7 +155,14 @@ func IsCatalogKind(id string) bool {
 // one whose result is a report file rather than a commit.
 func IsReviewKind(id string) bool {
 	k, ok := LookupKind(id)
-	return ok && !k.Code
+	return ok && !k.Code && !k.Writing
+}
+
+// IsWritingKind reports whether a task kind is the built-in writing
+// workflow, whose result is a text on the workflow's branch.
+func IsWritingKind(id string) bool {
+	k, ok := LookupKind(id)
+	return ok && k.Writing
 }
 
 // roles are the fixed assignments of a code kind.
@@ -124,6 +170,13 @@ func (k Kind) roles() Roles { return Roles{Code: k.Lead.Assignment, Review: k.Pe
 
 // Agents describes the kind's agents in one line, lead first.
 func (k Kind) Agents() string {
+	if k.Writing {
+		parts := []string{"lead: writer and integrator " + k.Lead.describe(), "evidence " + k.Evidence.describe()}
+		for _, p := range k.Peers {
+			parts = append(parts, p.Duty+" review "+p.describe())
+		}
+		return strings.Join(append(parts, "validation "+k.Validator.describe()), ", ")
+	}
 	if k.Code {
 		parts := []string{"lead and code " + k.Lead.describe()}
 		for _, p := range k.Peers {
@@ -143,10 +196,17 @@ func (k Kind) Agents() string {
 
 func (s Slot) describe() string {
 	name := ModelName(s.Assignment.Model)
-	if s.Assignment.Effort == "" {
+	var notes []string
+	if s.Assignment.Effort != "" {
+		notes = append(notes, s.Assignment.Effort)
+	}
+	if s.OwnAccount {
+		notes = append(notes, "own account")
+	}
+	if len(notes) == 0 {
 		return name
 	}
-	return fmt.Sprintf("%s (%s)", name, s.Assignment.Effort)
+	return fmt.Sprintf("%s (%s)", name, strings.Join(notes, ", "))
 }
 
 // modelNames are the display names, with version, of the catalog's models.
@@ -173,12 +233,23 @@ func (k Kind) slotOf(a *Attempt) Slot {
 		return k.Lead
 	case RoleProbe:
 		return k.Probe
+	case RoleEvidence:
+		return k.Evidence
+	case RoleValidator:
+		return k.Validator
 	case RolePeer:
 		for _, p := range k.Peers {
-			if p.Assignment == a.Assignment {
+			if p.runs(a) {
 				return p
 			}
 		}
 	}
 	return Slot{Label: string(a.Role), Assignment: a.Assignment}
+}
+
+// runs reports whether an attempt runs this slot's agent. The account is
+// left out: an agent with its own account gets it from the configuration.
+func (s Slot) runs(a *Attempt) bool {
+	return a.Assignment.Tool == s.Assignment.Tool && a.Assignment.Model == s.Assignment.Model &&
+		a.Assignment.Effort == s.Assignment.Effort
 }

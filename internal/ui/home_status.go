@@ -515,6 +515,71 @@ func (h *Home) pushUndoStack(inst *session.Instance) tea.Cmd {
 	return h.finalizeDeletesCmd(undoEntryIDs(evicted))
 }
 
+// nextUndoFamily returns a new id for the deletes of one parent and its
+// sub-sessions.
+func (h *Home) nextUndoFamily() uint64 {
+	h.undoMu.Lock()
+	defer h.undoMu.Unlock()
+	h.undoFamilySeq++
+	return h.undoFamilySeq
+}
+
+// undoStackHasFamily reports whether the top of the undo stack holds an entry
+// of the family (family 0 never matches).
+func (h *Home) undoStackHasFamily(family uint64) bool {
+	h.undoMu.Lock()
+	defer h.undoMu.Unlock()
+	return family != 0 && len(h.undoStack) > 0 && h.undoStack[len(h.undoStack)-1].family == family
+}
+
+// popUndoFamily pops the newest undo entry and, when it was deleted together
+// with a parent, the entries of the same family right below it. The result is
+// in restore order: the parent (pushed last) first, its sub-sessions after.
+func (h *Home) popUndoFamily() []deletedSessionEntry {
+	h.undoMu.Lock()
+	defer h.undoMu.Unlock()
+	n := len(h.undoStack)
+	if n == 0 {
+		return nil
+	}
+	top := h.undoStack[n-1]
+	start := n - 1
+	if top.family != 0 {
+		for start > 0 && h.undoStack[start-1].family == top.family {
+			start--
+		}
+	}
+	popped := make([]deletedSessionEntry, 0, n-start)
+	for i := n - 1; i >= start; i-- {
+		popped = append(popped, h.undoStack[i])
+	}
+	h.undoStack = h.undoStack[:start]
+	return popped
+}
+
+// restoreDeletedEntry brings one undo entry back (off the Update goroutine).
+func restoreDeletedEntry(entry deletedSessionEntry) sessionRestoredMsg {
+	inst := entry.instance
+	// Restart reuses the ID and can write anchors before the registry row
+	// is restored. Finish deleting old artifacts before creating new ones.
+	if entry.cleanupDone != nil {
+		<-entry.cleanupDone
+	}
+	// TUI-7: bring the session back as it was; only one that was
+	// active when it was deleted is started again.
+	restarted, err := restoreForUndo(inst, entry.prev)
+	warning := ""
+	if restarted {
+		warning = inst.ConsumeCodexRestartWarning()
+	}
+	return sessionRestoredMsg{
+		instance:  inst,
+		err:       err,
+		warning:   warning,
+		restarted: restarted,
+	}
+}
+
 // undoEntryIDs returns the session ids of undo entries.
 func undoEntryIDs(entries []deletedSessionEntry) []string {
 	var ids []string

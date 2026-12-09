@@ -64,6 +64,7 @@ func handleLaunchCommand(profile string, args []string, inspectFlags func(*flag.
 	parent := fs.String("parent", "", "Parent session (creates sub-session; group is cwd-derived by default — auto-inherits the parent's group for git worktree children or with --inherit-group)")
 	parentShort := fs.String("p", "", "Parent session (short)")
 	noParent := fs.Bool("no-parent", false, "Disable automatic parent linking")
+	noParentDir := fs.Bool("no-parent-dir", false, "Link the parent without giving the child its folder (Claude's --add-dir of the parent's path)")
 	// Keep a fanned-out child in the parent's group instead of the cwd-derived
 	// group. Without this, a child launched into a worktree (.worktrees/<branch>)
 	// derives its group from that leaf folder and lands in a per-branch group
@@ -600,7 +601,11 @@ func handleLaunchCommand(profile string, args []string, inspectFlags func(*flag.
 	newInstance.Account = selectedAccount
 
 	if parentInstance != nil {
-		newInstance.SetParentWithPath(parentInstance.ID, parentInstance.ProjectPath)
+		if *noParentDir {
+			newInstance.SetParent(parentInstance.ID)
+		} else {
+			newInstance.SetParentWithPath(parentInstance.ID, parentInstance.ProjectPath)
+		}
 	}
 	// Issue #3165: launched from inside a sub-session, the new session
 	// reports to that launcher whether or not it is nested under the root.
