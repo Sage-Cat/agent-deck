@@ -6440,6 +6440,8 @@ Usage of workflow create:
     	What to achieve
   -goal-file string
     	Read the goal from a file
+  -group string
+    	Agent-deck group of the lead (default: the group of the session running this command, else the repository's)
   -json
     	Output as JSON
   -kind workflow kinds
@@ -6662,6 +6664,8 @@ Usage of workflow create:
     	What to achieve
   -goal-file string
     	Read the goal from a file
+  -group string
+    	Agent-deck group of the lead (default: the group of the session running this command, else the repository's)
   -json
     	Output as JSON
   -kind workflow kinds
