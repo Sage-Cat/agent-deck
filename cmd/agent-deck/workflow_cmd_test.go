@@ -85,3 +85,41 @@ func TestWorkflowArgsKeepFlagValuesAfterTheID(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkflowWritingFlags(t *testing.T) {
+	mats, err := writingInputs(workflow.KindWriting, "paper/main.tex", "rules.md", stringList{"a.md, b.md", "", " c.csv ,"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(mats, "|"); got != "a.md|b.md|c.csv" {
+		t.Errorf("materials = %q, want a.md|b.md|c.csv", got)
+	}
+	if mats, err := writingInputs(workflow.KindWriting, "paper/main.tex", "", nil); err != nil || len(mats) != 0 {
+		t.Errorf("no materials: %v, %v", mats, err)
+	}
+	for _, kind := range []string{workflow.KindReview, workflow.KindCode, "feature"} {
+		if _, err := writingInputs(kind, "x", "rules.md", nil); err == nil || !strings.Contains(err.Error(), "--kind scientific-writing") {
+			t.Errorf("%s with --rules: err = %v, want one naming scientific-writing", kind, err)
+		}
+		if _, err := writingInputs(kind, "x", "", stringList{"m"}); err == nil || !strings.Contains(err.Error(), "--kind scientific-writing") {
+			t.Errorf("%s with --materials: err = %v", kind, err)
+		}
+		if _, err := writingInputs(kind, "x", "", nil); err != nil {
+			t.Errorf("%s without writing flags: %v", kind, err)
+		}
+	}
+	if _, err := writingInputs(workflow.KindWriting, " ", "", nil); err == nil || !strings.Contains(err.Error(), "--target") {
+		t.Errorf("writing without --target: err = %v, want one naming --target", err)
+	}
+}
+
+func TestWorkflowWritingSummary(t *testing.T) {
+	for in, want := range map[string]string{
+		"completed": "completed", "evidence_gaps: 3 claims lack a source": "evidence_gaps",
+		"rule_conflict two rules disagree": "rule_conflict", "": "",
+	} {
+		if got := writingSummary(in); got != want {
+			t.Errorf("writingSummary(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
