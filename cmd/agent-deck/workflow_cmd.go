@@ -32,6 +32,9 @@ evidence.
 Commands:
   kinds        List the built-in workflows with their agents and rough price
   create       Create a workflow and start its driver;
+               --kind scientific-writing --target <manuscript> --goal <text>
+               [--rules <file>] [--materials <paths>] writes or edits a text
+               (a paper, a report, a thesis chapter) from research materials;
                --kind review|review-deep --target <what> reviews a branch's
                change since its base (main, master or the branch it was
                rebased onto), or anything else --target names (files, logs,
@@ -133,11 +136,11 @@ func workflowProfilePath(name string) (string, error) {
 func workflowCreate(profile string, args []string) error {
 	fs := flag.NewFlagSet("workflow create", flag.ContinueOnError)
 	repo := fs.String("repo", ".", "Repository (any directory inside it)")
-	target := fs.String("target", "", "Code: the branch the result is for (default: the repository's current branch). Review: what to review, a branch (compared with its base: main, master or the branch it was rebased onto) or any text naming files, logs, artifacts or a pipeline (default: the whole project)")
+	target := fs.String("target", "", "Code: the branch the result is for (default: the repository's current branch). Review: what to review, a branch (compared with its base: main, master or the branch it was rebased onto) or any text naming files, logs, artifacts or a pipeline (default: the whole project). Writing: the manuscript, a path in the repository (required; created when missing)")
 	goal := fs.String("goal", "", "What to achieve")
 	goalFile := fs.String("goal-file", "", "Read the goal from a file")
 	doneWhen := fs.String("done-when", "", "Acceptance criteria in words")
-	kind := fs.String("kind", "feature", "A built-in workflow (code, review, review-deep; see `workflow kinds`), or feature, bugfix, refactor or docs for an implementation workflow with chosen roles")
+	kind := fs.String("kind", "feature", "A built-in workflow (code, review, review-deep, scientific-writing; see `workflow kinds`), or feature, bugfix, refactor or docs for an implementation workflow with chosen roles")
 	title := fs.String("title", "", "Short title (default: first line of the goal)")
 	profName := fs.String("profile", "", "Workflow profile name (<config>/workflow-profiles/<name>.toml)")
 	profFile := fs.String("profile-file", "", "Workflow profile file")
@@ -149,6 +152,9 @@ func workflowCreate(profile string, args []string) error {
 	group := fs.String("group", "", "Agent-deck group of the lead (default: the group of the session running this command, else the repository's)")
 	noDriver := fs.Bool("no-driver", false, "Do not start the workflow's driver; start it with `agent-deck workflow run <id>`")
 	jsonOut := fs.Bool("json", false, "Output as JSON")
+	rules := fs.String("rules", "", "Writing only: file with the writing rules (default: the goal states them)")
+	var materials stringList
+	fs.Var(&materials, "materials", "Writing only: research materials, paths in the repository; repeatable or comma-separated (default: the whole repository)")
 	var checks stringList
 	fs.Var(&checks, "check", "Extra check NAME=SHELL-COMMAND, run by the verifier (repeatable)")
 	if err := fs.Parse(args); err != nil {
@@ -160,6 +166,10 @@ func workflowCreate(profile string, args []string) error {
 			return fmt.Errorf("reading goal file: %w", err)
 		}
 		*goal = string(b)
+	}
+	mats, err := writingInputs(*kind, *target, *rules, materials)
+	if err != nil {
+		return err
 	}
 	var prof workflow.Profile
 	path := *profFile
@@ -187,7 +197,7 @@ func workflowCreate(profile string, args []string) error {
 	}
 	k, builtIn := workflow.LookupKind(*kind)
 	if builtIn && !k.Code {
-		return workflowCreateKind(profile, k, *repo, *title, *target, *goal, *doneWhen, workflowGroup(profile, *group), *noDriver, *jsonOut)
+		return workflowCreateKind(profile, k, *repo, *title, *target, *goal, *doneWhen, *rules, mats, workflowGroup(profile, *group), *noDriver, *jsonOut)
 	}
 	cfg, err := session.LoadUserConfig()
 	if err != nil {
@@ -238,7 +248,7 @@ func workflowCreate(profile string, args []string) error {
 
 // workflowCreateKind creates a built-in workflow: its agents are fixed, so
 // it takes only the task and what to work on.
-func workflowCreateKind(profile string, k workflow.Kind, repo, title, target, goal, doneWhen, group string, noDriver, jsonOut bool) error {
+func workflowCreateKind(profile string, k workflow.Kind, repo, title, target, goal, doneWhen, rules string, materials []string, group string, noDriver, jsonOut bool) error {
 	c, done, err := openWorkflowController(profile)
 	if err != nil {
 		return err
@@ -249,7 +259,7 @@ func workflowCreateKind(profile string, k workflow.Kind, repo, title, target, go
 		return err
 	}
 	w, err := c.Create(context.Background(), workflow.CreateOptions{Title: title, Repo: repoAbs, TargetRef: target,
-		Goal: goal, DoneWhen: doneWhen, Kind: k.ID, Group: group})
+		Goal: goal, DoneWhen: doneWhen, Kind: k.ID, Group: group, Rules: rules, Materials: materials})
 	if err != nil {
 		return err
 	}
@@ -259,9 +269,19 @@ func workflowCreateKind(profile string, k workflow.Kind, repo, title, target, go
 	}
 	if jsonOut {
 		d, derr := createdDriver(c, w.ID, noDriver)
-		return printWorkflowJSON(map[string]any{"success": true, "id": w.ID, "kind": k.ID, "title": w.Title, "repo": w.RepoPath,
+		out := map[string]any{"success": true, "id": w.ID, "kind": k.ID, "title": w.Title, "repo": w.RepoPath,
 			"target": w.TargetRef, "base_ref": spec.Against, "head": spec.Head, "base_commit": w.BaseCommit, "state": w.State,
-			"agents": k.Agents(), "result": c.ResultPath(w), "driver": driverJSON(d, derr)})
+			"agents": k.Agents(), "result": c.ResultPath(w), "driver": driverJSON(d, derr)}
+		if k.Writing {
+			out["manuscript"], out["rules"], out["materials"] = w.TargetRef, spec.Rules, spec.Materials
+		}
+		return printWorkflowJSON(out)
+	}
+	if k.Writing {
+		fmt.Printf("Created %s workflow %s (%s): manuscript %s\n", k.Title, w.ID, w.Title, w.TargetRef)
+		fmt.Printf("  agents: %s\n  result: %s\n", k.Agents(), c.ResultPath(w))
+		printDriverStarted(c, w.ID, noDriver)
+		return nil
 	}
 	if w.BaseCommit != "" {
 		fmt.Printf("Created %s workflow %s (%s): %s since its base %s (merge base %.12s)\n", k.Title, w.ID, w.Title, w.TargetRef, spec.Against, w.BaseCommit)
@@ -272,6 +292,39 @@ func workflowCreateKind(profile string, k workflow.Kind, repo, title, target, go
 	fmt.Printf("  agents: %s\n  result: %s\n", k.Agents(), c.ResultPath(w))
 	printDriverStarted(c, w.ID, noDriver)
 	return nil
+}
+
+// writingInputs checks the flags that belong to the writing workflow: --rules
+// and --materials only go with it, and it needs --target, the manuscript. It
+// returns the materials, one path each: a value may list several, comma-separated.
+func writingInputs(kind, target, rules string, materials stringList) ([]string, error) {
+	var paths []string
+	for _, m := range materials {
+		for _, p := range strings.Split(m, ",") {
+			if p = strings.TrimSpace(p); p != "" {
+				paths = append(paths, p)
+			}
+		}
+	}
+	if kind != workflow.KindWriting {
+		if strings.TrimSpace(rules) != "" || len(paths) > 0 {
+			return nil, fmt.Errorf("--rules and --materials are for --kind %s", workflow.KindWriting)
+		}
+		return nil, nil
+	}
+	if strings.TrimSpace(target) == "" {
+		return nil, fmt.Errorf("--kind %s needs --target: the manuscript, a path in the repository (created when missing)", workflow.KindWriting)
+	}
+	return paths, nil
+}
+
+// writingSummary is the outcome a finished writing workflow's reason starts
+// with (completed, evidence_gaps, ...): its first word, without the colon.
+func writingSummary(reason string) string {
+	if i := strings.IndexAny(reason, ": "); i >= 0 {
+		return reason[:i]
+	}
+	return reason
 }
 
 func workflowKinds(args []string) error {
@@ -518,6 +571,14 @@ func workflowStatus(profile string, args []string) error {
 			if spec, err := tasks[0].Spec(); err == nil {
 				out["base_ref"], out["head"] = spec.Against, spec.Head
 			}
+		} else if len(tasks) > 0 && workflow.IsWritingKind(tasks[0].Kind) {
+			out["kind"], out["result"], out["manuscript"] = tasks[0].Kind, c.ResultPath(w), w.TargetRef
+			if w.State == workflow.StateReady {
+				out["summary"] = writingSummary(w.Reason)
+			}
+			if spec, err := tasks[0].Spec(); err == nil {
+				out["rules"], out["materials"] = spec.Rules, spec.Materials
+			}
 		} else if len(tasks) > 0 && workflow.IsCatalogKind(tasks[0].Kind) {
 			out["kind"] = tasks[0].Kind
 		}
@@ -539,6 +600,8 @@ func workflowStatus(profile string, args []string) error {
 		fmt.Printf("  repo     %s  (subject: %s, no diff)\n", w.RepoPath, workflow.ReviewSubject(w.TargetRef))
 	case review:
 		fmt.Printf("  repo     %s  (target %s since its base %s, merge base %s)\n", w.RepoPath, w.TargetRef, spec.Against, shortCommit(w.BaseCommit))
+	case len(tasks) > 0 && workflow.IsWritingKind(tasks[0].Kind):
+		fmt.Printf("  repo     %s  (manuscript %s, base %s)\n", w.RepoPath, w.TargetRef, shortCommit(w.BaseCommit))
 	default:
 		fmt.Printf("  repo     %s  (target %s, base %s)\n", w.RepoPath, w.TargetRef, shortCommit(w.BaseCommit))
 	}
@@ -554,10 +617,27 @@ func workflowStatus(profile string, args []string) error {
 		fmt.Printf("  reason   %s\n", w.Reason)
 	}
 	if w.ResultCommit != "" {
-		fmt.Printf("  result   %s on %s (%s)\n", shortCommit(w.ResultCommit), w.ResultBranch, w.Verification)
+		if w.Verification == "" {
+			fmt.Printf("  result   %s on %s\n", shortCommit(w.ResultCommit), w.ResultBranch)
+		} else {
+			fmt.Printf("  result   %s on %s (%s)\n", shortCommit(w.ResultCommit), w.ResultBranch, w.Verification)
+		}
 	}
 	if len(tasks) > 0 && workflow.IsReviewKind(tasks[0].Kind) {
 		fmt.Printf("  kind     %s\n  result   %s\n", tasks[0].Kind, c.ResultPath(w))
+	} else if len(tasks) > 0 && workflow.IsWritingKind(tasks[0].Kind) {
+		fmt.Printf("  kind     %s\n  report   %s\n", tasks[0].Kind, c.ResultPath(w))
+		if w.State == workflow.StateReady {
+			fmt.Printf("  summary  %s\n", writingSummary(w.Reason))
+		}
+		if spec, err := tasks[0].Spec(); err == nil {
+			if spec.Rules != "" {
+				fmt.Printf("  rules    %s\n", spec.Rules)
+			}
+			if len(spec.Materials) > 0 {
+				fmt.Printf("  sources  %s\n", strings.Join(spec.Materials, ", "))
+			}
+		}
 	} else if len(tasks) > 0 && workflow.IsCatalogKind(tasks[0].Kind) {
 		fmt.Printf("  kind     %s\n", tasks[0].Kind)
 	}
