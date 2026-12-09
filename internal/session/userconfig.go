@@ -7141,6 +7141,13 @@ type WorkflowSettings struct {
 	// Presets are named sets of role assignments ([workflow.presets.<name>]
 	// with code, review and optional think roles).
 	Presets map[string]WorkflowPreset `toml:"presets,omitempty"`
+
+	// Accounts names the account slot ([profiles.<name>.<tool>]) of each
+	// agent of a built-in workflow that runs on its own account, by kind
+	// and agent label: [workflow.accounts.scientific-writing] with opus and
+	// sonnet. A kind whose agent has no entry refuses to start; there is no
+	// default account to fall back on.
+	Accounts map[string]map[string]string `toml:"accounts,omitempty"`
 }
 
 // WorkflowPreset assigns the agent roles of a workflow. The verifier is not

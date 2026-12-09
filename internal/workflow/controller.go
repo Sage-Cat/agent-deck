@@ -170,6 +170,9 @@ func (c *Controller) step(ctx context.Context, id string) (bool, error) {
 	if IsReviewKind(t.Kind) {
 		return c.stepReview(ctx, w, t, atts)
 	}
+	if IsWritingKind(t.Kind) {
+		return c.stepWriting(ctx, w, t, atts)
+	}
 	a := live(atts)
 	if a == nil {
 		return false, nil

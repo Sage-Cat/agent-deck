@@ -39,6 +39,13 @@ type CreateOptions struct {
 	// Group is the agent-deck group the lead's session goes to: the one
 	// the workflow was created from. "" is the repository's group.
 	Group string
+	// Rules and Materials are inputs of a writing workflow, as paths in
+	// the repository: the file with the writing rules ("" when the goal
+	// states them) and the research materials (empty: the whole
+	// repository). Its TargetRef is the manuscript: the file to edit, or
+	// to create when it does not exist.
+	Rules     string
+	Materials []string
 }
 
 // TaskSpec is the frozen requirement of a task; its digest is part of every
@@ -50,6 +57,11 @@ type TaskSpec struct {
 	Head     string `json:"head,omitempty"`    // a review: the commit the agents check out
 	Against  string `json:"against,omitempty"` // a review of a change: the base it is compared with
 	Group    string `json:"group,omitempty"`   // where the lead goes; "" is the repository's group
+	// A writing workflow: the manuscript, rules and materials as paths in
+	// the repository at the base commit.
+	Manuscript string   `json:"manuscript,omitempty"`
+	Rules      string   `json:"rules,omitempty"`
+	Materials  []string `json:"materials,omitempty"`
 }
 
 // leadGroup is the agent-deck group of the workflow's lead: the group it
@@ -89,7 +101,9 @@ func SessionTitle(a *Attempt) string { return fmt.Sprintf("%s-%s", a.ID, a.Role)
 // Create validates the options and stores a new workflow with its task and
 // first attempt, queued. It touches nothing in the user's checkout.
 func (c *Controller) Create(ctx context.Context, o CreateOptions) (*Workflow, error) {
-	if k, ok := LookupKind(o.Kind); ok && !k.Code {
+	if k, ok := LookupKind(o.Kind); ok && k.Writing {
+		return c.createWriting(ctx, o, k)
+	} else if ok && !k.Code {
 		return c.createReview(ctx, o, k)
 	} else if ok {
 		if o.Roles.Code.Tool != "" || o.Roles.Review.Tool != "" || o.Roles.Think != nil || o.Preset != "" {

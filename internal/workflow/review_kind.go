@@ -446,7 +446,7 @@ func peerResults(k Kind, atts []*Attempt) []*Attempt {
 	for _, p := range k.Peers {
 		for i := len(atts) - 1; i >= 0; i-- {
 			a := atts[i]
-			if a.Role == RolePeer && a.ExecState == ExecFinished && a.Assignment == p.Assignment {
+			if a.Role == RolePeer && a.ExecState == ExecFinished && p.runs(a) {
 				out = append(out, a)
 				break
 			}
@@ -844,7 +844,7 @@ func noUsableReview(k Kind, atts []*Attempt, a *Attempt) bool {
 	for _, slot := range k.Peers {
 		var last *Attempt
 		for _, p := range atts {
-			if p.Role == RolePeer && p.Assignment == slot.Assignment {
+			if p.Role == RolePeer && slot.runs(p) {
 				last = p
 			}
 		}
