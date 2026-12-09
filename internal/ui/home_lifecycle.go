@@ -25,6 +25,19 @@ type sessionDeletedMsg struct {
 	deletedID string
 	killErr   error         // Error from Kill() if any
 	prev      undoPrevState // state before the delete, for ctrl+z
+	family    uint64        // non-zero: deleted together with a parent, one ctrl+z restores them all
+}
+
+// sessionsDeletedMsg carries the deletes of a parent session and all of its
+// sub-sessions, sub-sessions first and the parent last. Update applies them in
+// order, so the undo stack ends with the parent on top.
+type sessionsDeletedMsg struct {
+	items []sessionDeletedMsg
+}
+
+// sessionsRestoredMsg carries the restores of one undone family, parent first.
+type sessionsRestoredMsg struct {
+	items []sessionRestoredMsg
 }
 
 // sessionClosedMsg signals that a session process was closed without deleting metadata.
@@ -50,8 +63,46 @@ type sessionRestoredMsg struct {
 	restarted bool // false: brought back stopped/errored/archived, no process
 }
 
-// deleteSession deletes a session
+// deleteSession deletes a session and every sub-session below it. A session
+// with none is a plain delete; otherwise one command deletes the sub-sessions
+// first and the parent last, so the undo stack puts the parent on top and one
+// ctrl+z brings the whole family back, parent first.
 func (h *Home) deleteSession(inst *session.Instance) tea.Cmd {
+	h.instancesMu.RLock()
+	family := session.DescendantsOf(h.instances, inst.ID)
+	h.instancesMu.RUnlock()
+	if len(family) == 0 {
+		run := h.prepareDelete(inst, nil)
+		return func() tea.Msg { return run() }
+	}
+	// The family goes together: a worktree shared only inside it is not
+	// "still in use" by a member that is about to be deleted too.
+	doomed := make(map[string]bool, len(family)+1)
+	doomed[inst.ID] = true
+	for _, c := range family {
+		doomed[c.ID] = true
+	}
+	familyID := h.nextUndoFamily()
+	runs := make([]func() sessionDeletedMsg, 0, len(family)+1)
+	for _, member := range append(family, inst) {
+		runs = append(runs, h.prepareDelete(member, doomed))
+	}
+	return func() tea.Msg {
+		items := make([]sessionDeletedMsg, 0, len(runs))
+		for _, run := range runs {
+			msg := run()
+			msg.family = familyID
+			items = append(items, msg)
+		}
+		return sessionsDeletedMsg{items: items}
+	}
+}
+
+// prepareDelete snapshots, under the lock, what deleting inst needs from
+// h.instances and returns the function that does the delete off the UI
+// goroutine. Sessions in alsoDoomed are being deleted in the same action, so
+// they do not count as other users of inst's worktree.
+func (h *Home) prepareDelete(inst *session.Instance, alsoDoomed map[string]bool) func() sessionDeletedMsg {
 	id := inst.ID
 	isWorktree := inst.IsWorktree()
 	worktreePath := inst.WorktreePath
@@ -68,7 +119,7 @@ func (h *Home) deleteSession(inst *session.Instance) tea.Cmd {
 		h.instancesMu.RLock()
 		sharedWorktree = session.OtherSessionsShareWorktree(
 			&session.Instance{ID: id, WorktreePath: worktreePath, WorktreeRepoRoot: worktreeRepoRoot},
-			h.instances,
+			survivingInstances(h.instances, alsoDoomed),
 		)
 		h.instancesMu.RUnlock()
 	}
@@ -78,14 +129,15 @@ func (h *Home) deleteSession(inst *session.Instance) tea.Cmd {
 	multiRepoShared := make([]bool, len(multiRepoWorktrees))
 	if isMultiRepo && len(multiRepoWorktrees) > 0 {
 		h.instancesMu.RLock()
+		surviving := survivingInstances(h.instances, alsoDoomed)
 		for i, wt := range multiRepoWorktrees {
 			multiRepoShared[i] = session.OtherSessionsShareWorktree(
-				&session.Instance{ID: id, WorktreePath: wt.WorktreePath, WorktreeRepoRoot: wt.RepoRoot}, h.instances)
+				&session.Instance{ID: id, WorktreePath: wt.WorktreePath, WorktreeRepoRoot: wt.RepoRoot}, surviving)
 		}
 		h.instancesMu.RUnlock()
 	}
 	profile := h.profile
-	return func() tea.Msg {
+	return func() sessionDeletedMsg {
 		// Before the kill, which writes StatusStopped (TUI-7).
 		prev := captureUndoState(inst)
 		killErr := inst.Kill()
@@ -150,6 +202,21 @@ func (h *Home) deleteSession(inst *session.Instance) tea.Cmd {
 		}
 		return sessionDeletedMsg{deletedID: id, killErr: killErr, prev: prev}
 	}
+}
+
+// survivingInstances returns instances without the ones in doomed (all of
+// them when doomed is empty).
+func survivingInstances(instances []*session.Instance, doomed map[string]bool) []*session.Instance {
+	if len(doomed) == 0 {
+		return instances
+	}
+	out := make([]*session.Instance, 0, len(instances))
+	for _, inst := range instances {
+		if !doomed[inst.ID] {
+			out = append(out, inst)
+		}
+	}
+	return out
 }
 
 // dirHoldsAny reports whether any of paths is dir or lies inside it.

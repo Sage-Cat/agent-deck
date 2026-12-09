@@ -250,9 +250,11 @@ func (m *WebMutator) persistArchived(inst *session.Instance) error {
 	return storage.PersistArchived(inst)
 }
 
-// DeleteSession kills a session and removes it from persistent storage.
-// Before removal, the instance is pushed onto the web undo stack so a
-// subsequent UndoDelete (POST /api/sessions/undelete) can restore it.
+// DeleteSession kills a session, and every sub-session below it, and removes
+// them from persistent storage. Each is pushed onto the web undo stack
+// (sub-sessions first, the parent last) so a subsequent UndoDelete
+// (POST /api/sessions/undelete) restores the parent first; undo again to
+// bring back each sub-session, which stays linked to its parent.
 func (m *WebMutator) DeleteSession(id string) error {
 	defer suppressHookPromptForWeb()()
 	unlock, err := m.beginHeadlessTx()
@@ -262,22 +264,34 @@ func (m *WebMutator) DeleteSession(id string) error {
 	defer unlock()
 	m.h.instancesMu.RLock()
 	inst := m.h.instanceByID[id]
+	family := session.DescendantsOf(m.h.instances, id)
 	m.h.instancesMu.RUnlock()
 	if inst == nil {
 		return fmt.Errorf("%w: %s", menudata.ErrSessionNotFound, id)
 	}
-
-	// Captured before the kill, which writes StatusStopped: an undo brings
-	// the session back in this state.
-	prev := captureUndoState(inst)
-	// Kill the tmux session (ignore errors — may already be stopped)
-	_ = inst.Kill()
 
 	storage, err := session.NewStorageWithProfile(m.h.profile)
 	if err != nil {
 		return fmt.Errorf("open storage: %w", err)
 	}
 	defer storage.Close()
+
+	for _, member := range append(family, inst) {
+		if err := m.deleteOne(storage, member); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// deleteOne kills one session, drops its row and records it for undo.
+func (m *WebMutator) deleteOne(storage *session.Storage, inst *session.Instance) error {
+	id := inst.ID
+	// Captured before the kill, which writes StatusStopped: an undo brings
+	// the session back in this state.
+	prev := captureUndoState(inst)
+	// Kill the tmux session (ignore errors — may already be stopped)
+	_ = inst.Kill()
 
 	// Undoable: record the pending sweep before the row goes, so a crash
 	// after the delete still leaves it for the startup reconcile.

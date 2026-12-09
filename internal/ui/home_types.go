@@ -19,6 +19,7 @@ type deletedSessionEntry struct {
 	deletedAt   time.Time
 	cleanupDone <-chan struct{}
 	prev        undoPrevState // state before the delete, restored by ctrl+z
+	family      uint64        // non-zero: deleted with its parent in one action
 }
 
 // Messages
