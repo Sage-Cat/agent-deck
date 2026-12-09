@@ -92,12 +92,22 @@ func (h *Home) openWorkflowPanel() tea.Cmd {
 }
 
 // workflowRepoDefault is the project of the selected session, the repository a
-// new workflow starts in; "" when none is selected.
+// new workflow starts in; "" when none is selected. A session of a workflow
+// works in the workflow's own checkout, so it stands for the workflow's
+// repository instead.
 func (h *Home) workflowRepoDefault() string {
-	if sel := h.getSelectedSession(); sel != nil {
-		return sel.ProjectPath
+	sel := h.getSelectedSession()
+	if sel == nil {
+		return ""
 	}
-	return ""
+	for _, v := range h.workflows.views {
+		for _, a := range v.Attempts {
+			if a.SessionID != "" && a.SessionID == sel.ID && v.Workflow != nil {
+				return v.Workflow.RepoPath
+			}
+		}
+	}
+	return sel.ProjectPath
 }
 
 // workflowGroupDefault is the group the user is in: the selected session's
