@@ -3916,15 +3916,19 @@ func handleRemove(profile string, args []string) {
 	quiet := fs.Bool("quiet", false, "Minimal output")
 	quietShort := fs.Bool("q", false, "Minimal output (short)")
 	force := fs.Bool("force", false, "Kill and remove a session whose process is still alive (destructive)")
+	keepChildren := fs.Bool("keep-children", false, "Keep the session's sub-sessions and make them top-level instead of removing them too")
 
 	fs.Usage = func() {
-		fmt.Println("Usage: agent-deck remove <id|title> [--force]")
+		fmt.Println("Usage: agent-deck remove <id|title> [--force] [--keep-children]")
 		fmt.Println()
 		fmt.Println("Remove a session by ID or title: kills its process, removes its")
 		fmt.Println("worktree (unless another session still uses it) and deletes it from")
-		fmt.Println("the registry. A session whose process is still alive (and that is not")
-		fmt.Println("stopped or errored) is refused (exit 1) unless --force is given, the")
-		fmt.Println("same guard as 'session remove'.")
+		fmt.Println("the registry. Its sub-sessions, at any depth, are removed with it,")
+		fmt.Println("each the same way; --keep-children keeps them and makes them")
+		fmt.Println("top-level sessions. A session whose process is still alive (and that")
+		fmt.Println("is not stopped or errored) is refused (exit 1) unless --force is")
+		fmt.Println("given, the same guard as 'session remove'; it applies to the")
+		fmt.Println("sub-sessions too, and nothing is removed when one is refused.")
 		fmt.Println()
 		fmt.Println("Options:")
 		fs.PrintDefaults()
@@ -3932,6 +3936,7 @@ func handleRemove(profile string, args []string) {
 		fmt.Println("Examples:")
 		fmt.Println("  agent-deck remove abc12345")
 		fmt.Println("  agent-deck remove \"My Project\" --force   # also when it is running")
+		fmt.Println("  agent-deck remove abc12345 --keep-children   # sub-sessions stay, top-level")
 		fmt.Println("  agent-deck -p work remove abc12345   # Remove from 'work' profile")
 	}
 
@@ -3970,6 +3975,12 @@ func handleRemove(profile string, args []string) {
 	// The guard reads the status list shows, not the stored one.
 	refreshLiveStatus([]*session.Instance{inst})
 	refuseRunningRemoval(out, inst, *force)
+
+	// Sub-sessions go first (or are kept as top-level sessions); the parent
+	// is then removed below against the registry without them.
+	familyGuard := newWorktreeRemovalGuard(profile)
+	familyPlan := planFamilyRemoval(out, storage, inst, instances, groups, *keepChildren, *force)
+	instances, removedChildren := removeFamilySubSessions(out, storage, familyPlan, instances, groups, true, familyGuard, false)
 
 	removedID := inst.ID
 	removedTitle := inst.Title
@@ -4060,12 +4071,14 @@ func handleRemove(profile string, args []string) {
 	out.Success(
 		fmt.Sprintf("Removed session: %s (from profile '%s')", removedTitle, storage.Profile()),
 		map[string]interface{}{
-			"success":       true,
-			"id":            removedID,
-			"title":         removedTitle,
-			"removed":       true,
-			"profile":       storage.Profile(),
-			"worktree_kept": worktreeKept, // another session still uses it
+			"success":           true,
+			"id":                removedID,
+			"title":             removedTitle,
+			"removed":           true,
+			"profile":           storage.Profile(),
+			"worktree_kept":     worktreeKept, // another session still uses it
+			"removed_children":  removedChildren,
+			"promoted_children": familyPlan.promotedIDs(),
 		},
 	)
 }
