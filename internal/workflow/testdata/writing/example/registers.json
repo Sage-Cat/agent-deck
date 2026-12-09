@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "sources": [
+    {"id": "S1", "kind": "experiment", "citation": "Synthetic testbed runs 1-12", "origin": "results.csv", "read": true}
+  ],
+  "claims": [
+    {"id": "C1", "type": "own_result", "statement": "Edge caching reduced the median latency by 18% in 12 testbed runs",
+     "evidence": [{"source_id": "S1", "locator": "results.csv:2-13", "quote": "median 120 ms -> 98 ms", "supports": "full"}],
+     "conditions": "12 runs on the synthetic testbed", "limits": "one network size", "status": "verified", "location": "paper.md:5"},
+    {"id": "C2", "type": "own_result", "statement": "Edge caching increased throughput 2.1-fold in 12 testbed runs",
+     "evidence": [{"source_id": "S1", "locator": "results.csv:2-13", "quote": "median 100 -> 209", "supports": "full"}],
+     "conditions": "12 runs on the synthetic testbed", "status": "verified", "location": "paper.md:6"},
+    {"id": "C3", "type": "literature", "statement": "This is the first method to cache sensor data at the edge",
+     "evidence": [], "status": "missing_source", "location": "paper.md:7"}
+  ],
+  "links": [{"id": "L1", "aim": "faster sensor reads", "method": "edge caching on the testbed", "result": "latency and throughput", "claims": ["C1", "C2"], "conclusion": "edge caching helps on the testbed"}],
+  "gaps": ["no survey of earlier edge caching methods"]
+}
