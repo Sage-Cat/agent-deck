@@ -306,7 +306,7 @@ func (c *Controller) checkVersion(ctx context.Context, w *Workflow, spec TaskSpe
 	if err := readJSONLoose(filepath.Join(dir, WritingRulesIntakeFile), &intake); err != nil {
 		return "the rules of the intake cannot be read: " + err.Error()
 	}
-	if !reflect.DeepEqual(rules, intake) {
+	if !reflect.DeepEqual(normalRules(rules), normalRules(intake)) {
 		return "the rules were changed after the intake; they stay as the intake set them: restore " + filepath.Join(dir, WritingRulesFile)
 	}
 	var old, cur Registers
@@ -334,6 +334,31 @@ func (c *Controller) checkVersion(ctx context.Context, w *Workflow, spec TaskSpe
 		return err.Error()
 	}
 	return ""
+}
+
+// normalRules is r with every empty list as nil: JSON's [] and an omitted
+// list say the same.
+func normalRules(r Rules) Rules {
+	strs := func(s []string) []string {
+		if len(s) == 0 {
+			return nil
+		}
+		return s
+	}
+	out := Rules{SchemaVersion: r.SchemaVersion}
+	for _, x := range r.Rules {
+		x.Forbid, x.Require = strs(x.Forbid), strs(x.Require)
+		out.Rules = append(out.Rules, x)
+	}
+	for _, x := range r.Terms {
+		x.Avoid = strs(x.Avoid)
+		out.Terms = append(out.Terms, x)
+	}
+	for _, x := range r.Conflicts {
+		x.Rules = strs(x.Rules)
+		out.Conflicts = append(out.Conflicts, x)
+	}
+	return out
 }
 
 // gitPaths runs a git command that lists paths with -z: unquoted, whatever
