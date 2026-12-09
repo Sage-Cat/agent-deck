@@ -219,7 +219,7 @@ agent-deck workflow create --kind scientific-writing --repo <repo> \
 agent-deck workflow status <id>            # state, report path, text commit, summary
 ```
 
-**Agents** (fixed, as `Kind.Agents()` lists them): the lead is Opus 5.5, the writer and the
+**Agents** (fixed; `agent-deck workflow kinds` shows them): the lead is Opus 5.5, the writer and the
 integrator. Evidence by Sol 6.2. Three reviewers: Astra 6.2 for science, Sol 6.2 for claims,
 Sonnet 5.5 for editing. Validation by Astra 6.2 in a fresh session. All run at xhigh effort.
 Opus and Sonnet run on the accounts named in `[workflow.accounts."scientific-writing"]`
@@ -227,10 +227,14 @@ Opus and Sonnet run on the accounts named in `[workflow.accounts."scientific-wri
 without them the workflow refuses to start.
 
 **Inputs:**
-- `--target`: the manuscript, a path in the repository; required. Edited when it exists, created otherwise.
-- `--rules`: file with the writing rules; empty: the goal states them.
-- `--materials`: research materials, paths in the repository; repeat the flag or separate
-  with commas; empty: the whole repository.
+- `--target`: the manuscript, a path in the repository (relative to `--repo`); required.
+  Edited when it exists, created otherwise. It must be a text file (LaTeX, Markdown, plain
+  text; a `.docx` or PDF is refused: give its text source) committed as it is: the workflow
+  works from the commit.
+- `--rules`: file with the writing rules, kept as given; empty: the goal states them.
+- `--materials`: research materials, files or directories (relative to `--repo`, or
+  absolute); repeat the flag or separate with commas; empty: the whole repository. Their
+  files are hashed at creation, and a change while the workflow runs is reported.
 - `--goal`: document type, language, audience, topic, aim, size. `--rules` and `--materials`
   are refused with any other kind.
 
@@ -240,12 +244,28 @@ without them the workflow refuses to start.
 3. Three reviewers read the same version in parallel while programmatic checks run on it.
 4. The lead integrates the findings.
 5. A fresh validator checks the final text against its sources.
-Findings that remain after validation start another round, at most two.
+Problems an edit can fix that remain after validation go back to the lead and to a fresh
+validation again, at most twice.
+
+Every version is a commit of the lead on the workflow's branch that changes only the
+manuscript. The lead may set where a claim stands in the text, weaken a claim's status or add
+an unverified claim, but never add sources or evidence, raise a status, remove a claim or
+change the rules the intake set: such a version, an integration that does not decide every
+finding exactly once, or a report that does not hold goes back to the lead once, then waits
+for the user. A commit added to the branch outside a step is held to the same and blocks the
+workflow when it breaks them. Only the lead asks the user; a reviewer, the evidence
+builder or the validator that gives no usable report runs once more, then its step ends (the
+evidence and the validation cannot be skipped: the workflow blocks). The gate judges the
+branch head: the validation of exactly that commit and the programmatic checks (hard rules,
+terms, citations against the `.bib` files, stated claims without a source) run on its
+committed text.
 
 **Result:** the final text is committed on the branch `wf/<id>-writing` (`result_commit`;
 the manuscript's own branch is left alone). `result.md` is the report, `result.json` the
-machine-readable form; the registers (sources, claims, links, gaps) sit in the workflow
-directory under `writing/`. `workflow status --json` adds `kind`, `result`, `manuscript`,
+machine-readable form with every decision and its reason and the reviews that are missing
+(`not_reviewed`); `writing/` in the workflow
+directory holds the diff (`diff.patch`), the final text, the final registers (sources, claims,
+links, gaps) and the checks. `workflow status --json` adds `kind`, `result`, `manuscript`,
 `rules`, `materials` and, when ready, `summary`.
 
 **Summary** (first word of the reason of a ready workflow): `completed`; `evidence_gaps`
