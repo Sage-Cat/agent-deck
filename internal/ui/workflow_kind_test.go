@@ -733,3 +733,24 @@ func TestHome_WorkflowGroupDefaultIsTheSelectedGroup(t *testing.T) {
 		t.Errorf("with nothing selected: %q", got)
 	}
 }
+
+// A workflow's session stands for the workflow's repository: a new workflow
+// opened from it does not start in that session's checkout.
+func TestHome_WorkflowRepoDefaultOfAWorkflowSessionIsItsRepository(t *testing.T) {
+	h := newTestHomeWithItems(100, 30, nil)
+	defer h.cancel()
+	peer := &session.Instance{ID: "peer1", Title: "wf1-02-review-sol", ProjectPath: "/data/workflows/wf1/ws/02-peer"}
+	mine := &session.Instance{ID: "mine", Title: "work", ProjectPath: "/repo/other"}
+	h.flatItems = []session.Item{{Type: session.ItemTypeSession, Session: peer}, {Type: session.ItemTypeSession, Session: mine}}
+	h.workflows.views = []workflow.View{{
+		Workflow: &workflow.Workflow{ID: "wf1", RepoPath: "/repo/prplmesh"},
+		Attempts: []*workflow.Attempt{{ID: "wf1-02", SessionID: "peer1"}},
+	}}
+	if got := h.workflowRepoDefault(); got != "/repo/prplmesh" {
+		t.Errorf("on a workflow's reviewer: %q, want the workflow's repository", got)
+	}
+	h.cursor = 1
+	if got := h.workflowRepoDefault(); got != "/repo/other" {
+		t.Errorf("on an ordinary session: %q", got)
+	}
+}
