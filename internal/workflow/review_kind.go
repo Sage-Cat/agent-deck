@@ -36,13 +36,62 @@ func (c *Controller) reviewContextDir(w *Workflow) string {
 	return filepath.Join(c.Root, w.ID, "context")
 }
 
-// leadTitle is the title of the lead's session: readable, and unique
-// through the workflow id, since dispatch adopts a session by its title.
 // errLeadDeleted: a review's later steps build on the lead's conversation,
 // so a deleted lead cannot be replaced.
 var errLeadDeleted = errors.New("the lead's session was deleted; the review cannot go on without it: cancel and create it again")
 
-func leadTitle(w *Workflow, k Kind) string { return fmt.Sprintf("%s: %s (%s)", k.Title, w.Title, w.ID) }
+// leadTitle is the title of the lead's session: the kind's short name and
+// the workflow's title, "Deep_review - R4 TS master". Dispatch adopts a
+// session by its title, so a new workflow's title is made unique first
+// (uniqueTitle).
+func leadTitle(w *Workflow, k Kind) string {
+	return strings.ReplaceAll(k.Title, " ", "_") + " - " + w.Title
+}
+
+// uniqueTitle is title, or title with " (2)", " (3)"… when another workflow
+// of the profile has it or a session already carries the lead title it
+// would give: the lead of a new workflow must never adopt someone else's
+// session.
+func (c *Controller) uniqueTitle(ctx context.Context, title string, k Kind) (string, error) {
+	all, err := c.Store.View().Workflows()
+	if err != nil {
+		return "", err
+	}
+	taken := map[string]bool{}
+	for _, w := range all {
+		taken[w.Title] = true
+	}
+	for n := 1; ; n++ {
+		t := title
+		if n > 1 {
+			t = fmt.Sprintf("%s (%d)", title, n)
+		}
+		if taken[t] {
+			continue
+		}
+		lead := leadTitle(&Workflow{Title: t}, k)
+		if _, found, err := c.Sessions.Find(ctx, lead); err != nil {
+			return "", fmt.Errorf("looking for session %s: %w", lead, err)
+		} else if !found {
+			return t, nil
+		}
+	}
+}
+
+// titleStillUnique fails a create that lost a race to another create of
+// the same title.
+func titleStillUnique(tx *Tx, w *Workflow) error {
+	all, err := tx.Workflows()
+	if err != nil {
+		return err
+	}
+	for _, o := range all {
+		if o.ID != w.ID && o.Title == w.Title {
+			return fmt.Errorf("a workflow titled %q was created at the same time; create this one again", w.Title)
+		}
+	}
+	return nil
+}
 
 func (c *Controller) createReview(ctx context.Context, o CreateOptions, k Kind) (*Workflow, error) {
 	if strings.TrimSpace(o.Goal) == "" {
@@ -77,6 +126,9 @@ func (c *Controller) createReview(ctx context.Context, o CreateOptions, k Kind) 
 	if o.Title == "" {
 		o.Title = firstLine(o.Goal, 60)
 	}
+	if o.Title, err = c.uniqueTitle(ctx, o.Title, k); err != nil {
+		return nil, err
+	}
 	w := &Workflow{
 		ID: id, Title: o.Title, RepoPath: repo, RepoIdentity: identity, TargetRef: o.TargetRef, BaseCommit: base,
 		Goal: o.Goal, DoneWhen: o.DoneWhen, ProfileName: o.ProfileName, ProfileJSON: profileJSON, ProfileDigest: profileDigest,
@@ -91,6 +143,9 @@ func (c *Controller) createReview(ctx context.Context, o CreateOptions, k Kind) 
 		atts = append(atts, c.newKindAttempt(w, task, k, i+2, RolePeer, PhaseReview, p, head))
 	}
 	err = c.Store.Update(func(tx *Tx) error {
+		if err := titleStillUnique(tx, w); err != nil {
+			return err
+		}
 		if err := tx.InsertWorkflow(w); err != nil {
 			return err
 		}

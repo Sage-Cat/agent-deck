@@ -150,6 +150,12 @@ func (c *Controller) Create(ctx context.Context, o CreateOptions) (*Workflow, er
 	if o.Title == "" {
 		o.Title = firstLine(o.Goal, 60)
 	}
+	if k, ok := LookupKind(o.Kind); ok {
+		// The lead's session is named after the title.
+		if o.Title, err = c.uniqueTitle(ctx, o.Title, k); err != nil {
+			return nil, err
+		}
+	}
 	w := &Workflow{
 		ID: id, Title: o.Title, RepoPath: repo, RepoIdentity: identity, TargetRef: o.TargetRef, BaseCommit: base,
 		Goal: o.Goal, DoneWhen: o.DoneWhen, ProfileName: o.ProfileName, ProfileJSON: profileJSON, ProfileDigest: profileDigest,
@@ -169,6 +175,11 @@ func (c *Controller) Create(ctx context.Context, o CreateOptions) (*Workflow, er
 		first = c.newCodeAttempt(w, task, 1)
 	}
 	err = c.Store.Update(func(tx *Tx) error {
+		if _, ok := LookupKind(o.Kind); ok {
+			if err := titleStillUnique(tx, w); err != nil {
+				return err
+			}
+		}
 		if err := tx.InsertWorkflow(w); err != nil {
 			return err
 		}
