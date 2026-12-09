@@ -46,6 +46,10 @@ type CreateOptions struct {
 	// to create when it does not exist.
 	Rules     string
 	Materials []string
+	// Accounts names the account slot of each agent of a built-in kind
+	// that runs on its own account, by the agent's label
+	// ([workflow.accounts.<kind>] in config.toml).
+	Accounts map[string]string
 }
 
 // TaskSpec is the frozen requirement of a task; its digest is part of every
@@ -62,6 +66,9 @@ type TaskSpec struct {
 	Manuscript string   `json:"manuscript,omitempty"`
 	Rules      string   `json:"rules,omitempty"`
 	Materials  []string `json:"materials,omitempty"`
+	// Accounts is the account slot of each agent that runs on its own
+	// account, by label, frozen at creation so reruns use the same one.
+	Accounts map[string]string `json:"accounts,omitempty"`
 }
 
 // leadGroup is the agent-deck group of the workflow's lead: the group it

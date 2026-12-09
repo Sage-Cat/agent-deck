@@ -221,8 +221,11 @@ func ReadStepReport(path string, a *Attempt) (StepReport, error) {
 		return r, err
 	}
 	typ := "riskmap"
-	if a.Phase == PhaseReport {
+	switch a.Phase {
+	case PhaseReport:
 		typ = "final"
+	case PhaseEvidence:
+		typ = "evidence"
 	}
 	return r, checkHeader(a, typ, r.ReportType, r.WorkflowID, r.AttemptID, r.Status, "done", "blocked")
 }

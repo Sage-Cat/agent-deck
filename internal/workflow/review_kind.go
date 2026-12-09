@@ -174,6 +174,11 @@ func (c *Controller) createReview(ctx context.Context, o CreateOptions, k Kind) 
 func (c *Controller) newKindAttempt(w *Workflow, t *Task, k Kind, seq int, role Role, phase Phase, s Slot, head string) *Attempt {
 	a := c.newAttempt(w, t, seq, role, phase)
 	a.Assignment = s.Assignment
+	if s.OwnAccount {
+		if spec, err := t.Spec(); err == nil {
+			a.Assignment.Account = spec.Accounts[s.Label]
+		}
+	}
 	a.BaseCommit, a.CandidateCommit = w.BaseCommit, head
 	switch role {
 	case RoleLead:
@@ -182,6 +187,12 @@ func (c *Controller) newKindAttempt(w *Workflow, t *Task, k Kind, seq int, role 
 	case RoleProbe:
 		a.Workspace = c.attemptWorkspace(w, a)
 		a.SessionTitle = fmt.Sprintf("%s-check-%s", a.ID, s.Label)
+	case RoleEvidence:
+		a.Workspace = c.attemptWorkspace(w, a)
+		a.SessionTitle = fmt.Sprintf("%s-evidence-%s", a.ID, s.Label)
+	case RoleValidator:
+		a.Workspace = c.attemptWorkspace(w, a)
+		a.SessionTitle = fmt.Sprintf("%s-validate-%s", a.ID, s.Label)
 	default:
 		a.Workspace = c.attemptWorkspace(w, a)
 		a.SessionTitle = fmt.Sprintf("%s-review-%s", a.ID, s.Label)
@@ -831,7 +842,7 @@ func (c *Controller) closeSubStep(ctx context.Context, k Kind, w *Workflow, t *T
 func ranTwice(k Kind, atts []*Attempt, a *Attempt) bool {
 	for _, p := range atts {
 		if p.ID != a.ID && p.Role == a.Role && p.Phase == a.Phase && p.Assignment == a.Assignment &&
-			p.ExecState == ExecFailed && p.Verdict == AccInconclusive {
+			p.CandidateCommit == a.CandidateCommit && p.ExecState == ExecFailed && p.Verdict == AccInconclusive {
 			return true
 		}
 	}
@@ -920,7 +931,7 @@ func (c *Controller) retryKind(ctx context.Context, w *Workflow, t *Task, atts [
 	next := c.newKindAttempt(w, t, k, len(atts)+1, old.Role, old.Phase, k.slotOf(old), old.CandidateCommit)
 	next.PrevAttemptID = old.ID
 	if old.Role == RoleLead {
-		next.Workspace = old.Workspace
+		next.Workspace, next.Branch = old.Workspace, old.Branch
 	}
 	err := c.Store.Update(func(tx *Tx) error {
 		old.ExecState, old.FinishedAt = ExecFailed, c.now()

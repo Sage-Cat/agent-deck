@@ -27,7 +27,10 @@ const (
 const (
 	WritingRegistersFile = "registers.json" // sources, claims, links, gaps
 	WritingRulesFile     = "rules.json"     // the rules as the lead read them at intake
-	WritingBriefFile     = "brief.json"     // document type, language, audience, ...
+	// WritingRulesIntakeFile is the rules as the intake was accepted with
+	// them: what the checks and the gate apply.
+	WritingRulesIntakeFile = "rules.intake.json"
+	WritingBriefFile       = "brief.json" // document type, language, audience, ...
 )
 
 // Claim types and statuses.
@@ -222,6 +225,20 @@ type IntegrationReport struct {
 	Decisions     []Decision `json:"decisions"`
 	// DecisionsNeeded are the user's decisions the text waits for.
 	DecisionsNeeded []string `json:"decisions_needed"`
+	// Commit is the version the step leaves: the head of the workflow's
+	// branch, the previous version when nothing was accepted.
+	Commit string `json:"commit"`
+}
+
+// DraftReport closes the lead's draft: the first version of the text.
+type DraftReport struct {
+	SchemaVersion int    `json:"schema_version"`
+	ReportType    string `json:"report_type"` // draft
+	WorkflowID    string `json:"workflow_id"`
+	AttemptID     string `json:"attempt_id"`
+	Status        string `json:"status"` // done or blocked
+	Summary       string `json:"summary"`
+	Commit        string `json:"commit"`
 }
 
 // ValidationReport is the final validator's verdict on one version.
@@ -238,6 +255,12 @@ type ValidationReport struct {
 	// Consistency is the check of aims, methods, results, novelty,
 	// abstract and conclusions against each other, where the text has them.
 	Consistency string `json:"consistency"`
+	// RegisterChecked says the validator went through the whole text for
+	// significant claims the register does not have; Unregistered lists
+	// them. The register is written by the agents the gate judges, so the
+	// gate does not trust it alone.
+	RegisterChecked bool     `json:"register_checked"`
+	Unregistered    []string `json:"unregistered_claims"`
 }
 
 // CheckResult is one programmatic check of the text.
