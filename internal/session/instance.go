@@ -2171,6 +2171,11 @@ func (i *Instance) StartWithMessage(message string) (startErr error) {
 		i.prepareWorkerScratchConfigDirForSpawn() // also runs plugin auto-install per fix C1
 	}
 
+	// Pre-accept Codex workspace trust, as Start() does. Codex takes the
+	// message on its command line, so a trust dialog would leave it waiting
+	// in the composer for a keypress.
+	i.preAcceptCodexWorkspaceTrust()
+
 	// Start session normally (no embedded message logic)
 	// Priority: built-in tools (claude, gemini, opencode, codex) → custom tools from config.toml → raw command
 	var command string
