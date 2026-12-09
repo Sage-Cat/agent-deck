@@ -5242,6 +5242,7 @@ func printHelp() {
 	fmt.Println("  (none)           Start the TUI")
 	fmt.Println("  add <path>       Add a new session")
 	fmt.Println("  launch [path]    Add, start, and optionally send a message in one step")
+	fmt.Println("  workflow         Run a multi-agent workflow (code, review, review-deep): a lead session with its agents under it")
 	fmt.Println("  accounts         List configured named account slots")
 	fmt.Println("  harness          Installed harnesses, login and hook state: harness list|status <name> [--json]")
 	fmt.Println("  limits           Claude 5h/7d and Codex weekly usage per account [--json] ([macapp] plugins)")
