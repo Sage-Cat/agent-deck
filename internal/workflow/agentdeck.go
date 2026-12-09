@@ -56,7 +56,8 @@ func (s *AgentDeckSessions) run(ctx context.Context, args ...string) ([]byte, []
 func (s *AgentDeckSessions) Launch(ctx context.Context, spec LaunchSpec) (LaunchResult, error) {
 	args := []string{"launch", spec.Path, "-t", spec.Title, "--json"}
 	if spec.Parent != "" {
-		args = append(args, "--parent", spec.Parent, "--inherit-group", "--no-transition-notify", "--no-tag")
+		// --no-parent-dir: a step sees only its own checkout, never the lead's.
+		args = append(args, "--parent", spec.Parent, "--no-parent-dir", "--inherit-group", "--no-transition-notify", "--no-tag")
 	} else {
 		args = append(args, "-g", spec.Group, "--no-parent")
 	}
