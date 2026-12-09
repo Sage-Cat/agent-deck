@@ -7,10 +7,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/asheshgoplani/agent-deck/internal/atomicfile"
 )
@@ -586,11 +588,11 @@ func (c *Controller) observeKind(ctx context.Context, k Kind, w *Workflow, t *Ta
 		// the step, and the lead reads why in its materials.
 		switch {
 		case errors.Is(err, ErrNoReport):
-			return c.watchSubAgent(ctx, w, a, func(reason string) error { return c.closeSubStep(w, a, reason) })
+			return c.watchSubAgent(ctx, w, a, func(reason string) error { return c.closeSubStep(ctx, k, w, t, atts, a, reason) })
 		case err != nil:
-			return true, c.closeSubStep(w, a, "its report is not valid: "+err.Error())
+			return true, c.closeSubStep(ctx, k, w, t, atts, a, "its report is not valid: "+err.Error())
 		case status == "blocked":
-			return true, c.closeSubStep(w, a, "it could not go on: "+summary)
+			return true, c.closeSubStep(ctx, k, w, t, atts, a, "it could not go on: "+summary)
 		}
 	}
 	switch {
@@ -599,7 +601,8 @@ func (c *Controller) observeKind(ctx context.Context, k Kind, w *Workflow, t *Ta
 	case err != nil:
 		return c.setWaiting(w, a, "the report is not valid: "+err.Error())
 	case status == "blocked":
-		return true, c.blockAttempt(w, a, ExecBlocked, "the agent reports it cannot go on: "+summary)
+		// Only the lead gets here: it asks the user.
+		return true, c.blockAttempt(w, a, ExecBlocked, "the lead asks: "+summary+"; answer in its session, then retry")
 	}
 	return true, c.Store.Update(func(tx *Tx) error {
 		a.ExecState, a.Verdict, a.FinishedAt, a.Reason = ExecFinished, verdict, c.now(), ""
@@ -723,30 +726,37 @@ func (c *Controller) advanceReview(ctx context.Context, k Kind, w *Workflow, t *
 }
 
 // watchSubAgent follows a step under the lead that has no report yet. It
-// never waits for the user: a session that ended, or that stays stopped, at
-// a prompt or in an error past the turn grace, ends the step through end.
-// Only a usage limit or a failed account still stops the workflow, since
-// nobody but the user can clear it.
+// never waits for the user: a session that ended, or that has stayed
+// stopped, at a prompt or in an error for the turn grace, ends the step
+// through end. The grace runs from the first pass that saw it stopped, so a
+// pause between two turns of a long step does not end it. Only a usage
+// limit or a failed account still stops the workflow, since nobody but the
+// user can clear it.
 func (c *Controller) watchSubAgent(ctx context.Context, w *Workflow, a *Attempt, end func(reason string) error) (bool, error) {
 	info, err := c.Sessions.Info(ctx, a.SessionID)
 	if err != nil {
 		return false, err
 	}
 	if blockingSubstate(info.Substate) {
+		c.stopSeen.Delete(a.ID)
 		return c.watchAgent(ctx, w, a)
 	}
-	late := c.now().Sub(a.DispatchAt) > c.turnGrace()
+	var reason string
 	switch {
 	case sessionEnded(info):
-		return true, end("its session ended without a report")
-	case late && sessionErrored(info):
-		return true, end("its session shows an error and it wrote no report")
-	case late && info.Substate == "interactive-menu":
-		return true, end("it stopped at a prompt in its session and wrote no report")
-	case late && sessionTurnOver(info):
-		return true, end("it stopped without writing its report")
+		reason = "its session ended without a report"
+	case sessionErrored(info):
+		reason = "its session shows an error and it wrote no report"
+	case info.Substate == "interactive-menu":
+		reason = "it stopped at a prompt in its session and wrote no report"
+	case sessionTurnOver(info):
+		reason = "it stopped without writing its report"
 	}
-	if a.ExecState == ExecWaitingInput {
+	if reason == "" {
+		c.stopSeen.Delete(a.ID)
+		if a.ExecState != ExecWaitingInput {
+			return false, nil
+		}
 		// A step that waited for the user under an older build goes on.
 		return true, c.Store.Update(func(tx *Tx) error {
 			a.ExecState, a.Reason = ExecRunning, ""
@@ -757,12 +767,48 @@ func (c *Controller) watchSubAgent(ctx context.Context, w *Workflow, a *Attempt,
 			return tx.UpdateWorkflow(w)
 		})
 	}
-	return false, nil
+	if !sessionEnded(info) {
+		first, _ := c.stopSeen.LoadOrStore(a.ID, c.now())
+		if c.now().Sub(first.(time.Time)) <= c.turnGrace() {
+			return false, nil
+		}
+	}
+	if _, err := os.Stat(filepath.Join(a.ArtifactsDir, ReportFile)); err == nil {
+		return false, nil // written since this pass read it: the next pass takes it
+	}
+	c.stopSeen.Delete(a.ID)
+	return true, end(reason)
 }
 
-// closeSubStep ends a step under the lead that produced no usable report:
-// finished, without a verdict, with the reason the lead will read.
-func (c *Controller) closeSubStep(w *Workflow, a *Attempt, reason string) error {
+// closeSubStep ends a step under the lead that gave no usable report, and
+// stops its session so that it does not sit in the tree waiting for the
+// user. The first time, the step runs once more in a new session. The
+// second time, it ends without a verdict and the lead reads why; but when
+// no reviewer gave a usable review, it stops the workflow instead: a review
+// without any independent review is not one.
+func (c *Controller) closeSubStep(ctx context.Context, k Kind, w *Workflow, t *Task, atts []*Attempt, a *Attempt, reason string) error {
+	if a.SessionID != "" {
+		if err := c.Sessions.Stop(ctx, a.SessionID); err != nil {
+			wfLog.Warn("workflow_substep_stop_failed", slog.String("attempt", a.ID), slog.String("error", err.Error()))
+		}
+	}
+	if !ranTwice(k, atts, a) {
+		next := c.newKindAttempt(w, t, k, len(atts)+1, a.Role, a.Phase, k.slotOf(a), a.CandidateCommit)
+		next.PrevAttemptID = a.ID
+		return c.Store.Update(func(tx *Tx) error {
+			a.ExecState, a.Verdict, a.FinishedAt, a.Reason = ExecFailed, AccInconclusive, c.now(), "runs once more: "+reason
+			if err := tx.UpdateAttempt(a); err != nil {
+				return err
+			}
+			if err := tx.InsertAttempt(next); err != nil {
+				return err
+			}
+			return tx.AddEvent(w.ID, next.ID, "rerun", map[string]any{"of": a.ID, "reason": reason})
+		})
+	}
+	if a.Role == RolePeer && noUsableReview(k, atts, a) {
+		return c.blockAttempt(w, a, ExecBlocked, "no reviewer gave a usable review (this one: "+reason+"); retry runs it again, or cancel")
+	}
 	return c.Store.Update(func(tx *Tx) error {
 		a.ExecState, a.Verdict, a.FinishedAt, a.Reason = ExecFinished, AccInconclusive, c.now(), reason
 		if err := tx.UpdateAttempt(a); err != nil {
@@ -776,6 +822,42 @@ func (c *Controller) closeSubStep(w *Workflow, a *Attempt, reason string) error 
 		}
 		return tx.AddEvent(w.ID, a.ID, "closed_without_report", reason)
 	})
+}
+
+// ranTwice says whether a's step already ran once more after a failure.
+func ranTwice(k Kind, atts []*Attempt, a *Attempt) bool {
+	for _, p := range atts {
+		if p.ID != a.ID && p.Role == a.Role && p.Phase == a.Phase && p.Assignment == a.Assignment &&
+			p.ExecState == ExecFailed && p.Verdict == AccInconclusive {
+			return true
+		}
+	}
+	return false
+}
+
+// noUsableReview says whether, with a giving none, no reviewer has given or
+// can still give a usable review.
+func noUsableReview(k Kind, atts []*Attempt, a *Attempt) bool {
+	for _, slot := range k.Peers {
+		var last *Attempt
+		for _, p := range atts {
+			if p.Role == RolePeer && p.Assignment == slot.Assignment {
+				last = p
+			}
+		}
+		if last == nil || last.ID == a.ID {
+			continue
+		}
+		if !last.ExecState.Terminal() {
+			return false
+		}
+		if last.ExecState == ExecFinished {
+			if rep, err := ReadPeerReport(filepath.Join(last.ArtifactsDir, ReportFile), last); err == nil && rep.Status != "blocked" {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // reviewReady ends a review workflow with its written result. The lead's

@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/asheshgoplani/agent-deck/internal/atomicfile"
@@ -42,6 +44,10 @@ type Controller struct {
 	// resolved profile (see ProcessStarter).
 	Exe     string
 	Profile string
+
+	// stopSeen is when a pass first saw a step's session stopped without a
+	// report, by attempt id (see watchSubAgent).
+	stopSeen sync.Map
 }
 
 var wfLog = logging.ForComponent(logging.CompWorkflow)
@@ -1091,7 +1097,7 @@ func (c *Controller) observeReview(ctx context.Context, w *Workflow, t *Task, at
 	rep, err := ReadReviewReport(filepath.Join(a.ArtifactsDir, ReportFile), a)
 	if codeLeadMode(t) && err != nil {
 		// The reviewer is under the lead and never waits for the user.
-		redo := func(reason string) error { return c.redoReview(w, t, atts, a, reason) }
+		redo := func(reason string) error { return c.redoReview(ctx, w, t, atts, a, reason) }
 		if errors.Is(err, ErrNoReport) {
 			return c.watchSubAgent(ctx, w, a, redo)
 		}
@@ -1151,7 +1157,12 @@ func (c *Controller) observeReview(ctx context.Context, w *Workflow, t *Task, at
 // the review runs once more in a new session. When that one gives none
 // either, the step stops the workflow with the reason: an unfinished review
 // never counts toward integration.
-func (c *Controller) redoReview(w *Workflow, t *Task, atts []*Attempt, a *Attempt, reason string) error {
+func (c *Controller) redoReview(ctx context.Context, w *Workflow, t *Task, atts []*Attempt, a *Attempt, reason string) error {
+	if a.SessionID != "" {
+		if err := c.Sessions.Stop(ctx, a.SessionID); err != nil {
+			wfLog.Warn("workflow_substep_stop_failed", slog.String("attempt", a.ID), slog.String("error", err.Error()))
+		}
+	}
 	for _, p := range atts {
 		if p.ID != a.ID && p.Role == RoleReview && p.Phase == a.Phase && p.CandidateCommit == a.CandidateCommit &&
 			p.ExecState == ExecFailed && p.Verdict == AccInconclusive {
