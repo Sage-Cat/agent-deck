@@ -114,7 +114,8 @@ func TestWorkflowKindHeader(t *testing.T) {
 
 func TestWorkflowCatalogRows(t *testing.T) {
 	cat := workflow.Catalog()
-	got := stripAnsi(strings.Join(workflowCatalogRows(cat, 1, true, 100, true), "\n"))
+	// Wide enough for the longest agents line, the writing kind's.
+	got := stripAnsi(strings.Join(workflowCatalogRows(cat, 1, true, 300, true), "\n"))
 	for _, k := range cat {
 		assertContains(t, got, k.Title, k.Price, k.Agents())
 	}
@@ -137,6 +138,7 @@ func TestWorkflowPanel_CatalogNavigation(t *testing.T) {
 	run, rd := runningWorkflowView()
 	p, _ := panelWith(t, []workflow.View{run}, map[string]workflowDetail{"wfa1": rd})
 	p.inList = false // opened on the catalog
+	last := len(p.catalog) - 1
 	steps := []struct {
 		key      string
 		inList   bool
@@ -145,14 +147,16 @@ func TestWorkflowPanel_CatalogNavigation(t *testing.T) {
 	}{
 		{"down", false, 1, ""},
 		{"down", false, 2, ""},
-		{"down", true, 2, "wfa1"}, // past the last kind: into the list
-		{"up", false, 2, ""},      // above the first workflow: back to the catalog
-		{"k", false, 1, ""},
-		{"k", false, 0, ""},
+		{"down", false, last, ""},
+		{"down", true, last, "wfa1"}, // past the last kind: into the list
+		{"up", false, last, ""},      // above the first workflow: back to the catalog
+		{"k", false, last - 1, ""},
+		{"k", false, last - 2, ""},
+		{"k", false, last - 3, ""},
 		{"k", false, 0, ""}, // stays on the first
 		{"tab", true, 0, "wfa1"},
 		{"tab", false, 0, ""},
-		{"G", false, 2, ""},
+		{"G", false, last, ""},
 		{"g", false, 0, ""},
 		{"tab", true, 0, "wfa1"},
 		{"g", true, 0, "wfa1"}, // g on the first workflow stays in the list
@@ -517,10 +521,14 @@ func TestWorkflowPanel_CodeFormRefusesWithoutCheckThenCreates(t *testing.T) {
 	p.SetRepoDefault("/repo")
 	p.Show()
 	p.SetViews(nil, nil)
-	p.Update(wfKey("G"))
+	for i, k := range p.catalog {
+		if k.Code {
+			p.catCursor = i
+		}
+	}
 	p.Update(wfKey("enter"))
 	if p.dialog == nil || !p.dialog.kind.Code {
-		t.Fatal("the last catalog row must open the code form")
+		t.Fatal("the code catalog row must open the code form")
 	}
 	wfTypeInto(p.dialog, wfFieldGoal, "Add retries")
 	wfTypeInto(p.dialog, wfFieldDone, "")
@@ -644,7 +652,7 @@ func TestWorkflowPanel_NavigationLandsOnTheNeighbouringRow(t *testing.T) {
 	}
 	views := []workflow.View{mk("w1"), mk("w2"), mk("w3")}
 	p, _ := panelWith(t, views, nil)
-	p.inList, p.catCursor, p.cursor = false, 2, 2
+	p.inList, p.catCursor, p.cursor = false, len(p.catalog)-1, 2
 	p.Update(wfKey("down"))
 	if !p.inList || p.cursor != 0 {
 		t.Fatalf("down from the last catalog row: inList=%v cursor=%d, want the first workflow", p.inList, p.cursor)
