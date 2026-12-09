@@ -186,7 +186,8 @@ func (p *WorkflowPanel) SetDriver(err error) {
 	}
 	p.driverErr = ""
 	if err != nil {
-		p.driverErr = err.Error()
+		// One line in the summary, even for several joined errors.
+		p.driverErr = strings.Join(strings.Fields(err.Error()), " ")
 	}
 }
 

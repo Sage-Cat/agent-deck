@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -60,8 +61,11 @@ Role assignments are tool[:account[:model[:effort]]], for example
   --code codex::gpt-6.2-sol:xhigh   --review claude:personal`)
 }
 
+// The driver lock and the refusals name this build, in every command and
+// the TUI.
+func init() { workflow.BuildVersion = Version }
+
 func handleWorkflow(profile string, args []string) {
-	workflow.BuildVersion = Version
 	if len(args) == 0 || args[0] == "help" || args[0] == "-h" || args[0] == "--help" {
 		printWorkflowHelp()
 		return
@@ -334,7 +338,13 @@ func workflowRun(profile string, args []string) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	return c.RunWorkflow(ctx, fs.Arg(0), *interval, *once)
+	err = c.RunWorkflow(ctx, fs.Arg(0), *interval, *once)
+	if errors.Is(err, workflow.ErrDriverBusy) {
+		// Two starters raced (TUIs, create): the other one drives it.
+		fmt.Fprintf(os.Stderr, "workflow %s already has a driver\n", fs.Arg(0))
+		return nil
+	}
+	return err
 }
 
 // createdDriver starts a new workflow's driver unless noDriver.
@@ -379,6 +389,9 @@ func driverJSON(d workflow.Driver, err error) map[string]any {
 	}
 	if d.Blocked != "" {
 		out["blocked"] = d.Blocked
+	}
+	if d.Done {
+		out["finished"] = true
 	}
 	if err != nil {
 		out["error"] = err.Error()

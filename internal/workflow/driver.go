@@ -56,6 +56,8 @@ type Driver struct {
 	// Blocked says why no driver of this build can run: the kind or spec
 	// is too new, or an older agent-deck drives the whole profile.
 	Blocked string
+	// Done is true when the workflow is finished and needs no driver.
+	Done bool
 }
 
 // String is the driver as status shows it.
@@ -69,6 +71,8 @@ func (d Driver) String() string {
 		return "starting"
 	case d.Blocked != "":
 		return "not running: " + d.Blocked
+	case d.Done:
+		return "not needed: the workflow is finished"
 	}
 	return "not running"
 }
@@ -192,7 +196,7 @@ func (c *Controller) driverOf(w *Workflow, t *Task) Driver {
 		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
 	}
 	if finished(w) {
-		return Driver{}
+		return Driver{Done: true}
 	}
 	if ok, why := CanDrive(t); !ok {
 		return Driver{Blocked: why}
@@ -266,7 +270,12 @@ type DriverStarter func(id string) error
 func (c *Controller) ProcessStarter() DriverStarter {
 	exe, profile := c.Exe, c.Profile
 	return func(id string) error {
-		if testing.Testing() || exe == "" || profile == "" {
+		// sh reports success even when exe is gone, so look first: a missing
+		// binary must surface as an error, not as a driver that never comes.
+		if info, err := os.Stat(exe); err != nil || info.IsDir() || info.Mode().Perm()&0o111 == 0 {
+			return fmt.Errorf("cannot run the agent-deck binary %q to drive workflow %s", exe, id)
+		}
+		if testing.Testing() || profile == "" {
 			return errors.New("this process cannot start workflow drivers")
 		}
 		dir := filepath.Join(c.Root, id)
