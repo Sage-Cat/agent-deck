@@ -211,6 +211,11 @@ func (c *Controller) start(ctx context.Context, w *Workflow, t *Task, atts []*At
 
 // observe checks a running or waiting attempt.
 func (c *Controller) observe(ctx context.Context, w *Workflow, t *Task, atts []*Attempt, a *Attempt) (bool, error) {
+	if a.Role != RoleVerify {
+		if settling, err := c.reportSettling(ctx, a); err != nil || settling {
+			return false, err
+		}
+	}
 	switch a.Role {
 	case RoleThink:
 		return c.observeThink(ctx, w, t, atts, a)
@@ -222,6 +227,31 @@ func (c *Controller) observe(ctx context.Context, w *Workflow, t *Task, atts []*
 		return c.observeReview(ctx, w, t, atts, a)
 	}
 	return false, nil
+}
+
+// reportSettle is how long a report may stay untouched while its agent's
+// turn goes on before it is judged anyway.
+const reportSettle = 5 * time.Minute
+
+// reportSettling reports whether an agent's report must wait before it is
+// judged: the agent wrote it but its turn goes on, so the report, or the
+// files and commits it points at, may still change. A report untouched for
+// reportSettle is judged anyway, so a session whose status never settles
+// cannot hold the workflow.
+func (c *Controller) reportSettling(ctx context.Context, a *Attempt) (bool, error) {
+	if a.SessionID == "" {
+		return false, nil
+	}
+	fi, err := os.Stat(filepath.Join(a.ArtifactsDir, ReportFile))
+	if err != nil || time.Since(fi.ModTime()) >= reportSettle {
+		return false, nil
+	}
+	info, err := c.Sessions.Info(ctx, a.SessionID)
+	if err != nil {
+		return false, err
+	}
+	return info.Exists && !sessionEnded(info) && !sessionTurnOver(info) && !sessionErrored(info) &&
+		info.Substate != "interactive-menu" && !blockingSubstate(info.Substate), nil
 }
 
 // --- dispatch ---------------------------------------------------------------

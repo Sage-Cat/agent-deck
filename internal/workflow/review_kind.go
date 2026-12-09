@@ -548,6 +548,9 @@ func (c *Controller) writeProbes(atts []*Attempt, a *Attempt) (string, error) {
 }
 
 func (c *Controller) observeKind(ctx context.Context, k Kind, w *Workflow, t *Task, atts []*Attempt, a *Attempt) (bool, error) {
+	if settling, err := c.reportSettling(ctx, a); err != nil || settling {
+		return false, err
+	}
 	path := filepath.Join(a.ArtifactsDir, ReportFile)
 	var status, summary string
 	var err error
