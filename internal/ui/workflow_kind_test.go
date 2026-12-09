@@ -211,6 +211,24 @@ func TestWorkflowPanel_EnterOpensTheFormOfTheHighlightedKind(t *testing.T) {
 	}
 }
 
+// The form is opened from a group, and the workflow it creates puts its lead
+// there: the form says which group, and the create options carry it.
+func TestWorkflowPanel_FormKeepsTheGroupItWasOpenedFrom(t *testing.T) {
+	p, _ := panelWith(t, nil, nil)
+	p.SetRepoDefault("/repo")
+	p.SetGroupDefault("prpl")
+	p.openDialog(workflow.Catalog()[1])
+	p.dialog.goal.SetValue("review the timer change")
+	o, err := p.dialog.options()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o.Group != "prpl" {
+		t.Fatalf("create options group %q, want prpl", o.Group)
+	}
+	assertContains(t, stripAnsi(p.View()), "Group: prpl")
+}
+
 func TestWorkflowPanel_NoOldFormKey(t *testing.T) {
 	p, _ := panelWith(t, nil, nil)
 	if _, cmd := p.Update(wfKey("n")); cmd != nil || p.mode != workflowModeList {

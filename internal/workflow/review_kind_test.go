@@ -238,6 +238,22 @@ func TestReview_LeadTitleIsShortAndUnique(t *testing.T) {
 	}
 }
 
+// The lead goes to the group the workflow was created from; without one, to
+// the repository's group.
+func TestReview_LeadGoesToTheGroupItWasCreatedFrom(t *testing.T) {
+	h, _ := newReviewHarness(t)
+	w, err := h.c.Create(context.Background(), CreateOptions{Repo: h.repo, Kind: KindReview, TargetRef: "topic",
+		Goal: "review the timer change", Group: "prpl"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.run(w.ID, 2)
+	lead := launchesWithPrefix(h.f, "Review - ")
+	if len(lead) == 0 || lead[0].Group != "prpl" || lead[0].Parent != "" {
+		t.Fatalf("lead launches %+v, want one top-level in prpl", lead)
+	}
+}
+
 func TestReview_RegisterIsNeutral(t *testing.T) {
 	h, _ := newReviewHarness(t)
 	w := h.createReview(KindReview)
