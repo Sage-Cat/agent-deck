@@ -37,7 +37,13 @@ type reviewCrew struct {
 	leadQuestion string
 	// silentLead makes the lead write nothing at its risk map.
 	silentLead bool
-	seen       []string // "<role>/<phase>" in the order the agents ran
+	// resultLate makes the lead write its rulings, but not the result, and
+	// stay in its turn.
+	resultLate bool
+	// inTurn keeps these agents in their turn after they wrote their
+	// report: "lead/<phase>" or "peer/<label>".
+	inTurn map[string]bool
+	seen   []string // "<role>/<phase>" in the order the agents ran
 }
 
 func newReviewHarness(t *testing.T) (*harness, *reviewCrew) {
@@ -47,10 +53,11 @@ func newReviewHarness(t *testing.T) (*harness, *reviewCrew) {
 	writeT(t, filepath.Join(h.repo, "timer.c"), "void arm(void) {}\n")
 	gitT(t, h.repo, "add", "timer.c")
 	gitT(t, h.repo, "commit", "-q", "-m", "timer")
-	crew := &reviewCrew{t: t, c: h.c, silent: map[string]bool{}, stuck: map[string]string{}, stuckRuns: map[string]int{}, findings: map[string][]PeerFinding{
-		"sol":    {{Claim: "the timer is armed twice on retry", Location: "timer.c:1", Trigger: "retry after failure"}},
-		"sonnet": {{Claim: "arm() ignores the clear request", Location: "timer.c:1"}},
-	}}
+	crew := &reviewCrew{t: t, c: h.c, silent: map[string]bool{}, stuck: map[string]string{}, stuckRuns: map[string]int{},
+		inTurn: map[string]bool{}, findings: map[string][]PeerFinding{
+			"sol":    {{Claim: "the timer is armed twice on retry", Location: "timer.c:1", Trigger: "retry after failure"}},
+			"sonnet": {{Claim: "arm() ignores the clear request", Location: "timer.c:1"}},
+		}}
 	h.f.agent = crew.act
 	return h, crew
 }
@@ -99,7 +106,16 @@ func (r *reviewCrew) act(f *fakeSessions, s *fakeSession) {
 	a := attemptForSession(t, r.c, s)
 	r.seen = append(r.seen, string(a.Role)+"/"+string(a.Phase))
 	report := filepath.Join(a.ArtifactsDir, ReportFile)
-	defer func() { s.info.Status = "waiting" }()
+	key := string(a.Role) + "/" + string(a.Phase)
+	if a.Role == RolePeer {
+		key = "peer/" + labelOf(s.title)
+	}
+	turnOver := !r.inTurn[key]
+	defer func() {
+		if turnOver {
+			s.info.Status = "waiting"
+		}
+	}()
 	switch {
 	case a.Role == RolePeer:
 		label := labelOf(s.title)
@@ -154,9 +170,10 @@ func (r *reviewCrew) act(f *fakeSessions, s *fakeSession) {
 		for _, f := range reg.Findings {
 			rep.Findings = append(rep.Findings, Ruling{ID: f.ID, Status: RulingConfirmed, Significant: true, Reason: "seen in code"})
 		}
-		if len(r.probes) == 0 {
+		if len(r.probes) == 0 && !r.resultLate {
 			writeT(t, r.c.ResultPath(&Workflow{ID: a.WorkflowID}), "1. Recommendation: fix F1\n")
 		}
+		turnOver = turnOver && !r.resultLate
 		r.write(report, rep)
 	case a.Role == RoleProbe && r.blockProbe:
 		r.write(report, ProbeReport{SchemaVersion: 1, ReportType: "probe", WorkflowID: a.WorkflowID, AttemptID: a.ID, Status: "blocked",
@@ -454,6 +471,97 @@ func TestReview_StuckReviewerEndsItsStepAndTheLeadRules(t *testing.T) {
 				t.Fatalf("register %+v, want the other reviewer's finding and why this one is missing", reg)
 			}
 		})
+	}
+}
+
+// The lead's output is judged once its turn is over: rulings written before
+// the result do not stop the workflow for the user while the lead goes on.
+func TestReview_LeadStillWritingIsNotAskingTheUser(t *testing.T) {
+	h, crew := newReviewHarness(t)
+	crew.resultLate = true
+	w := h.createReview(KindReview)
+	if got := h.run(w.ID, 30); got.State != StateActive {
+		t.Fatalf("state %s (%s) while the lead is still writing, want active", got.State, got.Reason)
+	}
+	v, _ := h.c.Load(w.ID)
+	lead := h.f.sessions[v.LeadSessionID]
+	writeT(t, h.c.ResultPath(w), "1. Recommendation: fix F1\n")
+	h.f.mu.Lock()
+	lead.info.Status = "waiting"
+	h.f.mu.Unlock()
+	if got := h.run(w.ID, 10); got.State != StateReady {
+		t.Fatalf("state %s (%s) after the lead's turn, want ready", got.State, got.Reason)
+	}
+}
+
+// A report is judged once its agent's turn is over: the lead's rulings do
+// not end the workflow, and a reviewer's half-written report does not end
+// its step, while the agent is still at work.
+func TestReview_ReportIsJudgedWhenTheTurnIsOver(t *testing.T) {
+	for _, tc := range []struct{ name, agent, stuck string }{
+		{"the lead's rulings", "lead/arbitrate", ""},
+		{"a reviewer's unreadable report", "peer/sonnet", "garbage"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, crew := newReviewHarness(t)
+			crew.inTurn[tc.agent] = true
+			if tc.stuck != "" {
+				crew.stuck["sonnet"] = tc.stuck
+				crew.stuckRuns["sonnet"] = 1
+			}
+			w := h.createReview(KindReview)
+			if got := h.run(w.ID, 30); got.State != StateActive {
+				t.Fatalf("state %s (%s) while the agent is in its turn, want active", got.State, got.Reason)
+			}
+			v, _ := h.c.Load(w.ID)
+			for _, a := range v.Attempts {
+				if a.ExecState == ExecFailed || a.Phase == PhaseArbitrate && a.ExecState == ExecFinished {
+					t.Fatalf("step %s %s/%s was judged in its agent's turn: %s", a.ID, a.Role, a.Phase, a.Reason)
+				}
+			}
+			crew.inTurn[tc.agent] = false
+			h.f.mu.Lock()
+			for _, s := range h.f.sessions {
+				s.info.Status = "waiting"
+			}
+			h.f.mu.Unlock()
+			if got := h.run(w.ID, 60); got.State != StateReady {
+				t.Fatalf("state %s (%s) after the turn, want ready", got.State, got.Reason)
+			}
+		})
+	}
+}
+
+// A report left untouched while the session never settles is judged anyway.
+func TestReview_UntouchedReportIsJudgedAnyway(t *testing.T) {
+	h, crew := newReviewHarness(t)
+	crew.inTurn["lead/arbitrate"] = true
+	w := h.createReview(KindReview)
+	h.run(w.ID, 30)
+	v, _ := h.c.Load(w.ID)
+	arb := v.Attempts[len(v.Attempts)-1]
+	old := time.Now().Add(-reportSettle - time.Minute)
+	if err := os.Chtimes(filepath.Join(arb.ArtifactsDir, ReportFile), old, old); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.run(w.ID, 10); got.State != StateReady {
+		t.Fatalf("state %s (%s), want ready", got.State, got.Reason)
+	}
+}
+
+// A lead whose turn ends without the result needs the user.
+func TestReview_LeadTurnOverWithoutTheResultWaits(t *testing.T) {
+	h, crew := newReviewHarness(t)
+	crew.resultLate = true
+	w := h.createReview(KindReview)
+	h.run(w.ID, 30)
+	v, _ := h.c.Load(w.ID)
+	lead := h.f.sessions[v.LeadSessionID]
+	h.f.mu.Lock()
+	lead.info.Status = "waiting"
+	h.f.mu.Unlock()
+	if got := h.run(w.ID, 10); got.State != StateWaitingInput || !strings.Contains(got.Reason, "missing or empty") {
+		t.Fatalf("state %s (%s), want waiting for the missing result", got.State, got.Reason)
 	}
 }
 
