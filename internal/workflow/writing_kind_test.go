@@ -44,6 +44,8 @@ type writingCrew struct {
 	decide func([]Decision) []Decision
 	// weakenRules makes integrations turn rule R1 soft.
 	weakenRules bool
+	// rules is what the intake writes as the rules; empty: the example's.
+	rules string
 	// after runs once after the agent of this "<role>/<phase>" wrote its
 	// report: what the user does meanwhile.
 	after map[string]func(a *Attempt)
@@ -223,7 +225,11 @@ func (r *writingCrew) act(f *fakeSessions, s *fakeSession) {
 		}
 		writeT(t, filepath.Join(r.c.writingDir(w), WritingBriefFile),
 			`{"doc_type":"article section","language":"en","audience":"networking researchers","topic":"edge caching","aim":"results","size":"one paragraph","mode":"edit"}`)
-		r.copy("rules.json", filepath.Join(r.c.writingDir(w), WritingRulesFile))
+		if r.rules != "" {
+			writeT(t, filepath.Join(r.c.writingDir(w), WritingRulesFile), r.rules)
+		} else {
+			r.copy("rules.json", filepath.Join(r.c.writingDir(w), WritingRulesFile))
+		}
 		rep := head("intake", "done")
 		rep["missing"] = []string{}
 		write(rep)
@@ -622,6 +628,24 @@ func TestWriting_RulesStayAsTheIntakeSetThem(t *testing.T) {
 		}
 	}
 	t.Fatalf("state %s (%s): an integration that turned a hard rule soft was accepted", got.State, got.Reason)
+}
+
+// Rules the lead wrote with empty lists are the rules of the intake: no
+// version goes back for them.
+func TestWriting_RulesWithEmptyListsAreUnchanged(t *testing.T) {
+	h, crew := newWritingHarness(t)
+	crew.rules = `{"schema_version": 1, "rules": [{"id": "R1", "level": "hard", "scope": "all", "text": "no first person plural", "forbid": ["(?i)\\b(we|our|us)\\b"], "require": []}], "terms": [{"use": "edge caching", "avoid": []}], "conflicts": []}`
+	w := h.mustCreateWriting()
+	got := h.run(w.ID, 200)
+	v, _ := h.c.Load(w.ID)
+	for _, a := range v.Attempts {
+		if strings.HasPrefix(a.Reason, sentBack) {
+			t.Fatalf("sent back: %s", a.Reason)
+		}
+	}
+	if got.State != StateReady || !strings.HasPrefix(got.Reason, OutcomeCompleted) {
+		t.Fatalf("state %s (%s)", got.State, got.Reason)
+	}
 }
 
 // The registers' guard: a claim the lead removes goes back to it; evidence
