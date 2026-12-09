@@ -467,3 +467,19 @@ func TestCodeKind_ReviewWithoutAReportRunsOnceMore(t *testing.T) {
 		})
 	}
 }
+
+// A code workflow's lead goes to the group it was created from.
+func TestCodeKind_LeadGoesToTheGroupItWasCreatedFrom(t *testing.T) {
+	h := newHarness(t)
+	h.f.agent = leadImplementer(t, h.c, "good\n")
+	h.f.review = reviewer(t, h.c, 0)
+	w, err := h.c.Create(context.Background(), CreateOptions{Kind: KindCode, Repo: h.repo, Goal: "add feature.txt saying good",
+		Profile: Profile{Name: "test", Checks: []Check{goodCheck}}, Group: "prpl"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.run(w.ID, 5)
+	if lead := h.f.launches[0]; lead.Title != codeLeadTitle(w) || lead.Group != "prpl" || lead.Parent != "" {
+		t.Fatalf("lead launched as %+v, want top-level in prpl", lead)
+	}
+}

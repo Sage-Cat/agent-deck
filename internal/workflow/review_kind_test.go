@@ -29,6 +29,8 @@ type reviewCrew struct {
 	// (its process exits), "menu" (a prompt in its session), "limit" (a
 	// usage limit) or "garbage" (a report that is not JSON).
 	stuck map[string]string
+	// stuckRuns, when set for a label, is how many runs stay stuck.
+	stuckRuns map[string]int
 	// blockProbe makes the targeted checks report they could not run.
 	blockProbe bool
 	// leadQuestion makes the lead stop at its risk map to ask the user.
@@ -45,7 +47,7 @@ func newReviewHarness(t *testing.T) (*harness, *reviewCrew) {
 	writeT(t, filepath.Join(h.repo, "timer.c"), "void arm(void) {}\n")
 	gitT(t, h.repo, "add", "timer.c")
 	gitT(t, h.repo, "commit", "-q", "-m", "timer")
-	crew := &reviewCrew{t: t, c: h.c, silent: map[string]bool{}, stuck: map[string]string{}, findings: map[string][]PeerFinding{
+	crew := &reviewCrew{t: t, c: h.c, silent: map[string]bool{}, stuck: map[string]string{}, stuckRuns: map[string]int{}, findings: map[string][]PeerFinding{
 		"sol":    {{Claim: "the timer is armed twice on retry", Location: "timer.c:1", Trigger: "retry after failure"}},
 		"sonnet": {{Claim: "arm() ignores the clear request", Location: "timer.c:1"}},
 	}}
@@ -104,7 +106,14 @@ func (r *reviewCrew) act(f *fakeSessions, s *fakeSession) {
 		if r.silent[label] {
 			return
 		}
-		switch r.stuck[label] {
+		how := r.stuck[label]
+		if n, limited := r.stuckRuns[label]; limited {
+			if n <= 0 {
+				how = ""
+			}
+			r.stuckRuns[label] = n - 1
+		}
+		switch how {
 		case "ended":
 			s.info.Substate = "process-exited"
 			return
@@ -422,6 +431,15 @@ func TestReview_StuckReviewerEndsItsStepAndTheLeadRules(t *testing.T) {
 			if peer == nil || peer.ExecState != ExecFinished || peer.Verdict != AccInconclusive || !strings.Contains(peer.Reason, tc.reason) {
 				t.Fatalf("stuck reviewer %+v, want finished without a verdict because %q", peer, tc.reason)
 			}
+			first := byID(v.Attempts, peer.PrevAttemptID)
+			if first == nil || first.ExecState != ExecFailed || !strings.Contains(first.Reason, "runs once more") {
+				t.Fatalf("first run %+v, want one more run before the step ends", first)
+			}
+			for _, a := range []*Attempt{first, peer} {
+				if s := h.f.sessions[a.SessionID]; !sessionEnded(s.info) {
+					t.Fatalf("session %s of a closed step still %s: it would wait in the tree", s.title, s.info.Status)
+				}
+			}
 			var reg Register
 			if err := readJSONLoose(filepath.Join(arb.ArtifactsDir, "register.json"), &reg); err != nil {
 				t.Fatal(err)
@@ -436,6 +454,88 @@ func TestReview_StuckReviewerEndsItsStepAndTheLeadRules(t *testing.T) {
 				t.Fatalf("register %+v, want the other reviewer's finding and why this one is missing", reg)
 			}
 		})
+	}
+}
+
+// A reviewer that fails once runs once more, and its review counts.
+func TestReview_ReviewerThatFailsOnceRunsOnceMore(t *testing.T) {
+	h, crew := newReviewHarness(t)
+	crew.stuck["sonnet"], crew.stuckRuns["sonnet"] = "ended", 1
+	w := h.createReview(KindReview)
+	if got := h.run(w.ID, 30); got.State != StateReady {
+		t.Fatalf("state %s (%s)", got.State, got.Reason)
+	}
+	v, _ := h.c.Load(w.ID)
+	arb := lastFinished(v.Attempts, RoleLead, PhaseArbitrate)
+	var reg Register
+	if err := readJSONLoose(filepath.Join(arb.ArtifactsDir, "register.json"), &reg); err != nil {
+		t.Fatal(err)
+	}
+	if len(reg.Findings) != 2 || !reg.Coverage[0].Complete || !reg.Coverage[1].Complete {
+		t.Fatalf("register %+v, want both reviews", reg)
+	}
+}
+
+// With no usable review from any reviewer the workflow stops: a review
+// without an independent review is not one. Retry runs the reviewer again.
+func TestReview_NoUsableReviewStopsTheWorkflow(t *testing.T) {
+	h, crew := newReviewHarness(t)
+	crew.stuck["sonnet"], crew.stuck["sol"] = "ended", "garbage"
+	w := h.createReview(KindReview)
+	got := h.run(w.ID, 40)
+	if got.State != StateBlocked || !strings.Contains(got.Reason, "no reviewer gave a usable review") {
+		t.Fatalf("state %s (%s), want blocked without any review", got.State, got.Reason)
+	}
+	if len(h.f.sends) != 0 {
+		t.Fatal("the lead got rulings to make without any review")
+	}
+	crew.stuck = map[string]string{}
+	if _, err := h.c.Retry(context.Background(), w.ID, RetryOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.run(w.ID, 30); got.State != StateReady {
+		t.Fatalf("after retry: state %s (%s)", got.State, got.Reason)
+	}
+}
+
+// The turn grace runs from the first pass that saw a step stopped, not from
+// its dispatch: a long review that pauses between two turns goes on.
+func TestReview_PauseInALongReviewDoesNotEndIt(t *testing.T) {
+	h, crew := newReviewHarness(t)
+	clock := time.Now()
+	h.c.Now = func() time.Time { return clock }
+	crew.silent["sonnet"] = true
+	w := h.createReview(KindReview)
+	h.run(w.ID, 5)
+	var s *fakeSession
+	for _, x := range h.f.sessions {
+		if strings.HasSuffix(x.title, "-review-sonnet") {
+			s = x
+		}
+	}
+	setStatus := func(st string) {
+		h.f.mu.Lock()
+		s.info.Status = st
+		h.f.mu.Unlock()
+	}
+	setStatus("running")
+	h.run(w.ID, 2)
+	clock = clock.Add(10 * time.Minute)
+	setStatus("waiting")
+	h.run(w.ID, 2)
+	if a := attemptForSession(t, h.c, s); a.ExecState.Terminal() {
+		t.Fatalf("one pause ended the review: %+v", a)
+	}
+	crew.silent["sonnet"] = false
+	crew.act(h.f, s)
+	if got := h.run(w.ID, 30); got.State != StateReady {
+		t.Fatalf("state %s (%s)", got.State, got.Reason)
+	}
+	v, _ := h.c.Load(w.ID)
+	for _, a := range v.Attempts {
+		if a.Role == RolePeer && a.Verdict == AccInconclusive {
+			t.Fatalf("reviewer %s closed without its review", a.SessionTitle)
+		}
 	}
 }
 
@@ -469,8 +569,16 @@ func TestReview_OnlyTheLeadOrALimitStopsTheWorkflow(t *testing.T) {
 	h, crew := newReviewHarness(t)
 	crew.leadQuestion = "which version of the timer spec applies?"
 	w := h.createReview(KindReview)
-	if got := h.run(w.ID, 30); got.State != StateBlocked || !strings.Contains(got.Reason, crew.leadQuestion) {
+	if got := h.run(w.ID, 30); got.State != StateBlocked || !strings.Contains(got.Reason, crew.leadQuestion) ||
+		!strings.Contains(got.Reason, "answer in its session, then retry") {
 		t.Fatalf("state %s (%s), want blocked on the lead's question", got.State, got.Reason)
+	}
+	crew.leadQuestion = ""
+	if _, err := h.c.Retry(context.Background(), w.ID, RetryOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.run(w.ID, 30); got.State != StateReady {
+		t.Fatalf("after the answer: state %s (%s)", got.State, got.Reason)
 	}
 
 	h, crew = newReviewHarness(t)
