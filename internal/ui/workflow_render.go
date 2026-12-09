@@ -38,12 +38,12 @@ func workflowAttemptText(v workflow.View) string {
 func workflowStatusText(v workflow.View) string {
 	w := v.Workflow
 	attempt := ""
-	if !workflow.IsReviewKind(v.Kind) {
+	if !workflowBuiltIn(v.Kind) {
 		attempt = workflowAttemptText(v)
 	}
 	with := func(label string) string {
 		if attempt == "" {
-			if workflow.IsReviewKind(v.Kind) && w.Phase != "" {
+			if workflowBuiltIn(v.Kind) && w.Phase != "" {
 				return label + " · " + string(w.Phase)
 			}
 			return label
@@ -65,7 +65,7 @@ func workflowStatusText(v workflow.View) string {
 		return with("paused")
 	}
 	text := attempt
-	if workflow.IsReviewKind(v.Kind) {
+	if workflowBuiltIn(v.Kind) {
 		text = "running"
 	}
 	if w.Phase != "" {
@@ -334,7 +334,7 @@ func workflowBlockRows(v workflow.View, d workflowDetail, step string, width int
 	if v.Workflow == nil {
 		return nil
 	}
-	if workflow.IsReviewKind(v.Kind) {
+	if workflowBuiltIn(v.Kind) {
 		return workflowKindRows(v, step, width)
 	}
 	dim := lipgloss.NewStyle().Foreground(ColorTextDim)

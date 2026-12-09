@@ -28,6 +28,8 @@ type workflowDialog struct {
 	group string
 
 	project, target, check, done textinput.Model
+	// rules and materials are a writing workflow's inputs.
+	rules, materials textinput.Model
 	// order is the fields in tab order; it depends on the kind.
 	order []workflowDialogField
 	goal  textarea.Model
@@ -48,6 +50,8 @@ const (
 	wfFieldCheck
 	wfFieldGoal
 	wfFieldDone
+	wfFieldRules
+	wfFieldMaterials
 )
 
 // workflowDialogOrder is the tab order of a review's form; a code workflow
@@ -60,9 +64,15 @@ var workflowCodeDialogOrder = []workflowDialogField{
 	wfFieldProject, wfFieldTarget, wfFieldCheck, wfFieldGoal, wfFieldDone,
 }
 
+// workflowWritingDialogOrder is the tab order of a writing workflow's form:
+// the target is the manuscript.
+var workflowWritingDialogOrder = []workflowDialogField{
+	wfFieldProject, wfFieldTarget, wfFieldRules, wfFieldMaterials, wfFieldGoal, wfFieldDone,
+}
+
 // workflowDialogFields is every field a form may have.
 var workflowDialogFields = []workflowDialogField{
-	wfFieldProject, wfFieldTarget, wfFieldCheck, wfFieldGoal, wfFieldDone,
+	wfFieldProject, wfFieldTarget, wfFieldCheck, wfFieldGoal, wfFieldDone, wfFieldRules, wfFieldMaterials,
 }
 
 // workflowBranchMsg carries the current branch of a repository, read in a
@@ -90,17 +100,23 @@ func newWorkflowInput(placeholder string, limit int) textinput.Model {
 // newWorkflowDialog builds the form of kind, starting in repo.
 func newWorkflowDialog(kind workflow.Kind, repo string) *workflowDialog {
 	d := &workflowDialog{
-		kind:    kind,
-		project: newWorkflowInput("path inside the git repository", 512),
-		target:  newWorkflowInput("empty: the project's current branch", 200),
-		check:   newWorkflowInput("shell command that must pass, e.g. go test ./...", 500),
-		done:    newWorkflowInput("how you will know it is done", 500),
-		goal:    textarea.New(),
+		kind:      kind,
+		project:   newWorkflowInput("path inside the git repository", 512),
+		target:    newWorkflowInput("empty: the project's current branch", 200),
+		check:     newWorkflowInput("shell command that must pass, e.g. go test ./...", 500),
+		done:      newWorkflowInput("how you will know it is done", 500),
+		rules:     newWorkflowInput("file with the writing rules; empty: the goal states them", 500),
+		materials: newWorkflowInput("research materials, comma-separated paths; empty: the whole repository", 2000),
+		goal:      textarea.New(),
 	}
 	d.order = workflowDialogOrder
-	if kind.Code {
+	switch {
+	case kind.Writing:
+		d.order = workflowWritingDialogOrder
+		d.target = newWorkflowInput("path of the text in the repository; created when missing", 500)
+	case kind.Code:
 		d.order = workflowCodeDialogOrder
-	} else {
+	default:
 		// A review looks at anything, not only a branch; a branch is
 		// compared with its base.
 		d.target = newWorkflowInput("what to review: branch, files, logs, artifacts, pipeline… (empty: whole project)", 500)
@@ -108,6 +124,9 @@ func newWorkflowDialog(kind workflow.Kind, repo string) *workflowDialog {
 	d.goal.ShowLineNumbers = false
 	d.goal.Prompt = ""
 	d.goal.Placeholder = "what to achieve"
+	if kind.Writing {
+		d.goal.Placeholder = "document type, language, audience, topic, aim, size"
+	}
 	d.goal.SetHeight(3)
 	d.goal.CharLimit = 0
 	d.project.SetValue(repo)
@@ -138,6 +157,10 @@ func (d *workflowDialog) input(f workflowDialogField) *textinput.Model {
 		return &d.check
 	case wfFieldDone:
 		return &d.done
+	case wfFieldRules:
+		return &d.rules
+	case wfFieldMaterials:
+		return &d.materials
 	}
 	return nil
 }
@@ -217,6 +240,17 @@ func (d *workflowDialog) options() (workflow.CreateOptions, error) {
 		return o, fmt.Errorf("a workflow needs a project directory")
 	}
 	o.TargetRef = strings.TrimSpace(d.target.Value())
+	if d.kind.Writing {
+		if o.TargetRef == "" {
+			return o, fmt.Errorf("a writing workflow needs a manuscript: the path of the text in the repository")
+		}
+		o.Rules = strings.TrimSpace(d.rules.Value())
+		for _, m := range strings.Split(d.materials.Value(), ",") {
+			if m = strings.TrimSpace(m); m != "" {
+				o.Materials = append(o.Materials, m)
+			}
+		}
+	}
 	if d.kind.Code {
 		cmd := strings.TrimSpace(d.check.Value())
 		if cmd == "" {
@@ -288,8 +322,16 @@ func (d *workflowDialog) Update(key tea.KeyMsg) (submit, closeForm bool, cmd tea
 	return false, false, cmd
 }
 
-// workflowDialogLabelW is the width of the label column.
+// workflowDialogLabelW is the width of the label column; the writing form's
+// "Manuscript" needs one more.
 const workflowDialogLabelW = 10
+
+func (d *workflowDialog) labelW() int {
+	if d.kind.Writing {
+		return workflowDialogLabelW + 1
+	}
+	return workflowDialogLabelW
+}
 
 func (d *workflowDialog) boxWidth() int {
 	return fitDialogWidth(104, 60, d.width)
@@ -297,7 +339,7 @@ func (d *workflowDialog) boxWidth() int {
 
 // fieldWidth is the room an input has beside its label.
 func (d *workflowDialog) fieldWidth() int {
-	return max(d.boxWidth()-4-workflowDialogLabelW-1, 10)
+	return max(d.boxWidth()-4-d.labelW()-1, 10)
 }
 
 // setSize records the screen size and sizes the real inputs to the box, so a
@@ -323,7 +365,7 @@ func (d *workflowDialog) View() string {
 	inner := boxW - 4
 	label := lipgloss.NewStyle().Foreground(ColorTextDim)
 	focusLabel := lipgloss.NewStyle().Foreground(ColorAccent).Bold(true)
-	const labelW = workflowDialogLabelW
+	labelW := d.labelW()
 
 	row := func(f workflowDialogField, name, content string) string {
 		st := label
@@ -343,7 +385,13 @@ func (d *workflowDialog) View() string {
 		body = append(body, s)
 	}
 	add(wfFieldProject, row(wfFieldProject, "Project", in(wfFieldProject)))
-	add(wfFieldTarget, row(wfFieldTarget, "Target", in(wfFieldTarget)))
+	if d.kind.Writing {
+		add(wfFieldTarget, row(wfFieldTarget, "Manuscript", in(wfFieldTarget)))
+		add(wfFieldRules, row(wfFieldRules, "Rules", in(wfFieldRules)))
+		add(wfFieldMaterials, row(wfFieldMaterials, "Materials", in(wfFieldMaterials)))
+	} else {
+		add(wfFieldTarget, row(wfFieldTarget, "Target", in(wfFieldTarget)))
+	}
 	if d.kind.Code {
 		add(wfFieldCheck, row(wfFieldCheck, "Check", in(wfFieldCheck)))
 	}

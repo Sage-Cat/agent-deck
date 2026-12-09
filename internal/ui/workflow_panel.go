@@ -477,7 +477,7 @@ func (p *WorkflowPanel) pauseResumeCmd(v workflow.View) tea.Cmd {
 
 func (p *WorkflowPanel) retryCmd(v workflow.View) tea.Cmd {
 	attempt := "" // a code workflow lets the controller pick the step
-	if workflow.IsReviewKind(v.Kind) {
+	if workflowBuiltIn(v.Kind) {
 		step := workflowSelectedStep(v, p.stepSel)
 		if step == nil {
 			p.setStatus("no step waits for you; nothing to retry", true)
@@ -832,10 +832,11 @@ func (p *WorkflowPanel) hints(v *workflow.View, width int) string {
 		if v != nil && v.Workflow.Paused {
 			pause = "p resume"
 		}
-		kind := v != nil && workflow.IsReviewKind(v.Kind)
+		kind := v != nil && workflowBuiltIn(v.Kind)
+		diff := v != nil && !workflow.IsReviewKind(v.Kind)
 		steps := v != nil && len(workflowStuckSteps(*v)) > 1
 		have := v != nil
-		all = []hint{{"e export", have}, {"r retry", have}, {"d diff", have && !kind}, {"o open", have}, {"↑/↓ move", true},
+		all = []hint{{"e export", have}, {"r retry", have}, {"d diff", have && diff}, {"o open", have}, {"↑/↓ move", true},
 			{pause, have}, {"x cancel", have}, {"tab catalog", true}, {"←/→ step", have && kind && steps}, {"esc close", true}}
 		// Display order: movement and the per-workflow keys first, esc last.
 		order = []int{4, 8, 3, 2, 5, 6, 1, 0, 7, 9}
