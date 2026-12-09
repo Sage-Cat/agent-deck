@@ -44,18 +44,6 @@ var errLeadDeleted = errors.New("the lead's session was deleted; the review cann
 
 func leadTitle(w *Workflow, k Kind) string { return fmt.Sprintf("%s: %s (%s)", k.Title, w.Title, w.ID) }
 
-func defaultBaseRef(ctx context.Context, repo string) (string, error) {
-	if ref, err := gitCmd(ctx, repo, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"); err == nil && ref != "" {
-		return ref, nil
-	}
-	for _, ref := range []string{"main", "master"} {
-		if _, err := gitCmd(ctx, repo, "rev-parse", "--verify", "--quiet", ref+"^{commit}"); err == nil {
-			return ref, nil
-		}
-	}
-	return "", errors.New("no base given and the repository has no origin/HEAD, main or master: give the base to review against")
-}
-
 func (c *Controller) createReview(ctx context.Context, o CreateOptions, k Kind) (*Workflow, error) {
 	if strings.TrimSpace(o.Goal) == "" {
 		return nil, fmt.Errorf("a workflow needs a goal")
@@ -64,31 +52,12 @@ func (c *Controller) createReview(ctx context.Context, o CreateOptions, k Kind) 
 	if err != nil {
 		return nil, fmt.Errorf("%s is not inside a git repository: %w", o.Repo, err)
 	}
-	if o.TargetRef == "" {
-		if o.TargetRef, err = gitCmd(ctx, repo, "symbolic-ref", "--short", "HEAD"); err != nil {
-			o.TargetRef = "HEAD"
-		}
-	}
-	head, err := RevParse(ctx, repo, o.TargetRef)
+	scope, err := resolveReviewScope(ctx, repo, o.TargetRef)
 	if err != nil {
-		return nil, fmt.Errorf("%s does not resolve to a commit: %w", o.TargetRef, err)
+		return nil, err
 	}
-	if o.Against == "" {
-		if o.Against, err = defaultBaseRef(ctx, repo); err != nil {
-			return nil, err
-		}
-	}
-	against, err := RevParse(ctx, repo, o.Against)
-	if err != nil {
-		return nil, fmt.Errorf("base %s does not resolve to a commit: %w", o.Against, err)
-	}
-	base, err := gitCmd(ctx, repo, "merge-base", against, head)
-	if err != nil {
-		return nil, fmt.Errorf("%s and %s have no common history: %w", o.TargetRef, o.Against, err)
-	}
-	if base == head {
-		return nil, fmt.Errorf("%s has no commits beyond %s: nothing to review", o.TargetRef, o.Against)
-	}
+	head, base := scope.Head, scope.Base
+	o.TargetRef = strings.TrimSpace(o.TargetRef)
 	identity, err := RepoIdentity(ctx, repo)
 	if err != nil {
 		return nil, err
@@ -97,7 +66,7 @@ func (c *Controller) createReview(ctx context.Context, o CreateOptions, k Kind) 
 	if err != nil {
 		return nil, err
 	}
-	spec, err := json.Marshal(TaskSpec{Goal: o.Goal, DoneWhen: o.DoneWhen, Kind: k.ID, Head: head, Against: o.Against})
+	spec, err := json.Marshal(TaskSpec{Goal: o.Goal, DoneWhen: o.DoneWhen, Kind: k.ID, Head: head, Against: scope.Against})
 	if err != nil {
 		return nil, fmt.Errorf("encoding task spec: %w", err)
 	}
@@ -134,7 +103,7 @@ func (c *Controller) createReview(ctx context.Context, o CreateOptions, k Kind) 
 			}
 		}
 		return tx.AddEvent(id, "", "created", map[string]any{"repo": repo, "kind": k.ID, "head_ref": o.TargetRef, "head": head,
-			"against": o.Against, "base": base, "agents": k.Agents(), "prompt_version": reviewPromptVersion})
+			"against": scope.Against, "base": base, "scope": scope.kind(), "agents": k.Agents(), "prompt_version": reviewPromptVersion})
 	})
 	if err != nil {
 		return nil, err
@@ -252,7 +221,7 @@ func (c *Controller) startKind(ctx context.Context, k Kind, w *Workflow, t *Task
 	if err := EnsureDetachedWorktree(ctx, w.RepoPath, a.Workspace, a.CandidateCommit); err != nil {
 		return true, c.blockAttempt(w, a, ExecBlocked, "preparing the checkout: "+err.Error())
 	}
-	ctxDir, err := c.writeReviewContext(ctx, w, a)
+	ctxDir, err := c.writeReviewContext(ctx, w, t, a)
 	if err != nil {
 		return false, err
 	}
@@ -261,8 +230,11 @@ func (c *Controller) startKind(ctx context.Context, k Kind, w *Workflow, t *Task
 		return false, fmt.Errorf("creating %s: %w", scratch, err)
 	}
 	d := kindPromptData{WorkflowID: w.ID, AttemptID: a.ID, Kind: k, Workspace: a.Workspace, Base: a.BaseCommit,
-		Head: a.CandidateCommit, ContextDir: ctxDir, ScratchDir: scratch, ReportPath: filepath.Join(a.ArtifactsDir, ReportFile),
+		Head: a.CandidateCommit, Project: w.RepoPath, What: "the change", ContextDir: ctxDir, ScratchDir: scratch, ReportPath: filepath.Join(a.ArtifactsDir, ReportFile),
 		ResultPath: c.ResultPath(w), Focus: k.slotOf(a).Focus}
+	if a.BaseCommit == "" {
+		d.What = "the subject"
+	}
 	switch {
 	case a.Role == RolePeer:
 	case a.Role == RoleLead && a.Phase == PhaseRiskmap:
@@ -353,16 +325,32 @@ func (c *Controller) sendLead(ctx context.Context, w *Workflow, a *Attempt, lead
 }
 
 // writeReviewContext writes the shared package every agent of the workflow
-// starts from: the requirements and the diff. Nothing an agent wrote.
-func (c *Controller) writeReviewContext(ctx context.Context, w *Workflow, a *Attempt) (string, error) {
+// starts from: the requirements and, for a change, the diff. Nothing an
+// agent wrote.
+func (c *Controller) writeReviewContext(ctx context.Context, w *Workflow, t *Task, a *Attempt) (string, error) {
 	dir := c.reviewContextDir(w)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", fmt.Errorf("creating %s: %w", dir, err)
 	}
-	task := fmt.Sprintf("# What to review\n\nRepository: %s\nChange: %s (%s) against %s\n\n## Goal\n\n%s\n\n## Done when\n\n%s\n",
-		w.RepoPath, w.TargetRef, a.CandidateCommit, a.BaseCommit, w.Goal, orNone(w.DoneWhen))
+	spec, err := t.Spec()
+	if err != nil {
+		return "", err
+	}
+	var what string
+	if a.BaseCommit != "" {
+		what = fmt.Sprintf("Repository: %s\nChange: %s (%s) since its base %s, merge base %s\n",
+			w.RepoPath, w.TargetRef, a.CandidateCommit, orNone(spec.Against), a.BaseCommit)
+	} else {
+		what = fmt.Sprintf("Project: %s\nSubject: %s\n", w.RepoPath, ReviewSubject(w.TargetRef))
+		what += fmt.Sprintf("\nYour checkout holds commit %s of the project. Uncommitted work and ignored files, such as logs and build output, are only in the project directory.\n",
+			a.CandidateCommit)
+	}
+	task := fmt.Sprintf("# What to review\n\n%s\n## Goal\n\n%s\n\n## Done when\n\n%s\n", what, w.Goal, orNone(w.DoneWhen))
 	if err := atomicfile.WriteFileDurable(filepath.Join(dir, "task.md"), []byte(task), 0o644); err != nil {
 		return "", fmt.Errorf("writing review requirements: %w", err)
+	}
+	if a.BaseCommit == "" {
+		return dir, nil
 	}
 	patch, err := DiffPatch(ctx, w.RepoPath, a.BaseCommit, a.CandidateCommit)
 	if err != nil {

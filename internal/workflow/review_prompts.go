@@ -8,12 +8,15 @@ import (
 
 // reviewPromptVersion is recorded with every review workflow, so a result
 // can be traced to the prompts that produced it.
-const reviewPromptVersion = 1
+const reviewPromptVersion = 2
 
 type kindPromptData struct {
-	WorkflowID, AttemptID     string
-	Kind                      Kind
-	Workspace, Base, Head     string
+	WorkflowID, AttemptID string
+	Kind                  Kind
+	Workspace, Base, Head string
+	// Project is the project directory; What names what is reviewed: "the
+	// change" when Base is set, else "the subject".
+	Project, What             string
 	ContextDir, ScratchDir    string
 	ReportPath, ResultPath    string
 	Focus                     string
@@ -24,12 +27,18 @@ type kindPromptData struct {
 }
 
 var kindPrompts = template.Must(template.New("kinds").Parse(`
-{{define "materials"}}- Checkout of the change (detached, read only): {{.Workspace}}
+{{define "materials"}}{{if .Base}}- Checkout of the change (detached, read only): {{.Workspace}}
 - Base commit {{.Base}}, head commit {{.Head}}
 - What to review and what done means: {{.ContextDir}}/task.md
 - Diff from base to head: {{.ContextDir}}/diff.patch
 
-Read any file of the repository you need, not only the diff.{{end}}
+Read any file of the repository you need, not only the diff.{{else}}- What to review and what done means: {{.ContextDir}}/task.md
+- Checkout of the project at commit {{.Head}} (detached, read only): {{.Workspace}}
+- The project directory, with uncommitted work and ignored files such as logs and build output (read only): {{.Project}}
+
+The subject in task.md can be code, files, logs, artifacts, a pipeline, a hypothesis or the whole project. Look at it where it is, outside the checkout if need be, and change nothing there.{{end}}{{end}}
+
+{{define "readonly"}}Do not modify, commit or stage anything in the checkout{{if not .Base}} or in the project directory; run builds and tests only in the checkout{{end}}.{{end}}
 
 {{define "result"}}## Result format
 
@@ -45,7 +54,7 @@ Refer to findings by their ids. Write it in the language the goal in task.md is 
 
 {{define "peer"}}# Independent review — workflow {{.WorkflowID}}, attempt {{.AttemptID}}
 
-You are one of the independent reviewers of a local agent-deck workflow. You will not see the other reviewers' work, and they will not see yours. Judge the change only against the requirements and the code.
+You are one of the independent reviewers of a local agent-deck workflow. You will not see the other reviewers' work, and they will not see yours. Judge {{.What}} only against the requirements and the sources: code, files, logs, artifacts.
 
 {{template "materials" .}}
 
@@ -55,7 +64,7 @@ Every reviewer checks the fit to the requirements, reachable faulty scenarios, r
 
 ## Rules
 
-- Do not modify, commit or stage anything in the checkout. You may run builds and tests; put reproducers and scratch files under {{.ScratchDir}}.
+- {{template "readonly" .}} You may run builds and tests; put reproducers and scratch files under {{.ScratchDir}}.
 - Do not read other sessions' files and do not contact other sessions.
 - Report a finding only when you can say what goes wrong and where. Say in the claim whether it is a confirmed defect or a suspicion.
 - Zero findings is a valid result; do not pad the list.
@@ -91,12 +100,12 @@ The steps:
 
 ## Rules for every step
 
-- Do not modify, commit or stage anything in the checkout. You may read anything in the repository and run builds and tests.
+- {{template "readonly" .}} You may read anything in the repository and run builds and tests.
 - Do not look for the reviewers' reports, sessions or files: the workflow hands you their findings in step 2. Do not contact other sessions and do not start agents yourself.
 
 ## Step 1: risk map ({{.AttemptID}})
 
-Write a short risk map to {{.RiskmapPath}} (Markdown): the key requirements, the invariants (conditions that must always hold) and the dangerous areas of this change, each with where to look. It is your own checklist for step 2, not a review.
+Write a short risk map to {{.RiskmapPath}} (Markdown): the key requirements, the invariants (conditions that must always hold) and the dangerous areas of {{.What}}, each with where to look. It is your own checklist for step 2, not a review.
 
 Then write this JSON object to {{.ReportPath}}:
 
@@ -110,14 +119,14 @@ If you cannot do it, write the same object with "status": "blocked" and the reas
 The independent reviews are in. Their findings are in {{.RegisterPath}} under neutral ids (F1, F2, ...), with each reviewer's coverage under a neutral name. Who found a finding and how many reviewers agree are not evidence.
 Your risk map: {{.RiskmapPath}}.
 
-Check each finding yourself against the code and the requirements, not only against its text, and give it one status:
+Check each finding yourself against the sources and the requirements, not only against its text, and give it one status:
 
 - confirmed: there are enough grounds;
 - refuted: there is a concrete explanation of why the scenario does not happen;
 - unresolved: data or a check is missing ("could not confirm" is unresolved, not refuted);
 - tradeoff: may be true but needs no change now, or is outside this task.
 
-Mark a finding significant when it matters for the decision. For each, ask: is it true, how much does it matter, must it be acted on now, and would the proposed fix create a bigger problem? Weigh the risk of leaving the code as it is against the cost and risk of changing it.
+Mark a finding significant when it matters for the decision. For each, ask: is it true, how much does it matter, must it be acted on now, and would the proposed fix create a bigger problem? Weigh the risk of leaving things as they are against the cost and risk of changing them.
 
 Then compare with your risk map and list as gaps the significant risks no reviewer covered.
 
@@ -138,14 +147,15 @@ Rule on every finding of the register. If "probes" is empty, also write the fina
 
 {{define "probe"}}# Targeted checks — workflow {{.WorkflowID}}, attempt {{.AttemptID}}
 
-The lead of a review asks you to settle specific questions about a change. Answer each with evidence: a test, a reproduction, an execution sequence, or a refutation through the existing code. A test is not a goal in itself when the contract and the code already settle the question.
+The lead of a review asks you to settle specific questions about {{.What}}. Answer each with evidence: a test, a reproduction, an execution sequence, or a refutation through the existing code or data. A test is not a goal in itself when the contract and the sources already settle the question.
+
+The questions: {{.ProbesPath}}
 
 {{template "materials" .}}
-- The questions: {{.ProbesPath}}
 
 ## Rules
 
-- Do not modify, commit or stage anything in the checkout; put tests and reproducers under {{.ScratchDir}}.
+- {{template "readonly" .}} Put tests and reproducers under {{.ScratchDir}}.
 - Do not read other sessions' files and do not contact other sessions.
 
 ## When you finish

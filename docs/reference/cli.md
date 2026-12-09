@@ -6379,8 +6379,10 @@ evidence.
 Commands:
   kinds        List the built-in workflows with their agents and rough price
   create       Create a workflow (it starts when the controller runs);
-               --kind review|review-deep --target <ref> --against <ref>
-               reviews the change since their merge base;
+               --kind review|review-deep --target <what> reviews a branch's
+               change since its base (main, master or the branch it was
+               rebased onto), or anything else --target names (files, logs,
+               artifacts, a pipeline; empty: the whole project) as it is;
                --kind code --goal <text> --check NAME=CMD implements it
   run          Run the controller: advance every workflow until interrupted (--once: one pass)
   list         List workflows
@@ -6432,8 +6434,6 @@ Error: flag: help requested
 
 ```text
 Usage of workflow create:
-  -against string
-    	Built-in review: the ref --target is reviewed against (default: origin/HEAD, else main or master)
   -check value
     	Extra check NAME=SHELL-COMMAND, run by the verifier (repeatable)
   -code string
@@ -6461,7 +6461,7 @@ Usage of workflow create:
   -review string
     	Reviewer: tool[:account[:model[:effort]]] (overrides the preset)
   -target string
-    	Branch the result is for (default: the repository's current branch)
+    	Code: the branch the result is for (default: the repository's current branch). Review: what to review, a branch (compared with its base: main, master or the branch it was rebased onto) or any text naming files, logs, artifacts or a pipeline (default: the whole project)
   -think string
     	Planner: tool[:account[:model[:effort]]], or none (overrides the preset)
   -title string
@@ -6597,8 +6597,10 @@ evidence.
 Commands:
   kinds        List the built-in workflows with their agents and rough price
   create       Create a workflow (it starts when the controller runs);
-               --kind review|review-deep --target <ref> --against <ref>
-               reviews the change since their merge base;
+               --kind review|review-deep --target <what> reviews a branch's
+               change since its base (main, master or the branch it was
+               rebased onto), or anything else --target names (files, logs,
+               artifacts, a pipeline; empty: the whole project) as it is;
                --kind code --goal <text> --check NAME=CMD implements it
   run          Run the controller: advance every workflow until interrupted (--once: one pass)
   list         List workflows
@@ -6650,8 +6652,6 @@ Error: flag: help requested
 
 ```text
 Usage of workflow create:
-  -against string
-    	Built-in review: the ref --target is reviewed against (default: origin/HEAD, else main or master)
   -check value
     	Extra check NAME=SHELL-COMMAND, run by the verifier (repeatable)
   -code string
@@ -6679,7 +6679,7 @@ Usage of workflow create:
   -review string
     	Reviewer: tool[:account[:model[:effort]]] (overrides the preset)
   -target string
-    	Branch the result is for (default: the repository's current branch)
+    	Code: the branch the result is for (default: the repository's current branch). Review: what to review, a branch (compared with its base: main, master or the branch it was rebased onto) or any text naming files, logs, artifacts or a pipeline (default: the whole project)
   -think string
     	Planner: tool[:account[:model[:effort]]], or none (overrides the preset)
   -title string

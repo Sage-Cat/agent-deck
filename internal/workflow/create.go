@@ -14,20 +14,20 @@ import (
 
 // CreateOptions describe a new workflow.
 type CreateOptions struct {
-	Title     string
-	Repo      string // any directory inside the repository
-	TargetRef string // branch the result is meant for; default: the checkout's current branch
+	Title string
+	Repo  string // any directory inside the repository
+	// TargetRef is, for a code workflow, the branch the result is meant
+	// for (default: the checkout's current branch). For a review it is what
+	// to review: a branch or commit, or any text naming files, logs,
+	// artifacts, a pipeline or a hypothesis; empty is the whole project.
+	TargetRef string
 	Goal      string
 	DoneWhen  string
 	// Kind is a built-in catalog kind (code, review, review-deep), or
 	// feature, bugfix, refactor or docs for an implementation workflow of
 	// the older form: a session per step in a workflow group, no lead.
 	// Kind code takes its roles from the catalog and refuses others.
-	Kind string
-	// Against is the ref a review workflow reviews TargetRef against; the
-	// change is everything since their merge base. Default: origin/HEAD,
-	// else main or master.
-	Against     string
+	Kind        string
 	Profile     Profile
 	ProfileName string
 	Roles       Roles
@@ -42,8 +42,17 @@ type TaskSpec struct {
 	Goal     string `json:"goal"`
 	DoneWhen string `json:"done_when"`
 	Kind     string `json:"kind"`
-	Head     string `json:"head,omitempty"`    // a review: the commit reviewed
-	Against  string `json:"against,omitempty"` // a review: the ref it is reviewed against
+	Head     string `json:"head,omitempty"`    // a review: the commit the agents check out
+	Against  string `json:"against,omitempty"` // a review of a change: the base it is compared with
+}
+
+// Spec decodes the task's frozen requirement.
+func (t *Task) Spec() (TaskSpec, error) {
+	var s TaskSpec
+	if err := json.Unmarshal([]byte(t.SpecJSON), &s); err != nil {
+		return TaskSpec{}, fmt.Errorf("reading the spec of task %s: %w", t.ID, err)
+	}
+	return s, nil
 }
 
 func newID(prefix string) (string, error) {
@@ -77,9 +86,6 @@ func (c *Controller) Create(ctx context.Context, o CreateOptions) (*Workflow, er
 	case "", KindCode, "feature", "bugfix", "refactor", "docs":
 	default:
 		return nil, fmt.Errorf("unknown workflow kind %q: want code, review, review-deep, feature, bugfix, refactor or docs", o.Kind)
-	}
-	if o.Against != "" {
-		return nil, fmt.Errorf("a base to review against is for review workflows, not %s", orDefaultKind(o.Kind))
 	}
 	if strings.TrimSpace(o.Goal) == "" {
 		return nil, fmt.Errorf("a workflow needs a goal")
@@ -198,13 +204,6 @@ func (c *Controller) newAttempt(w *Workflow, t *Task, seq int, role Role, phase 
 		a.SessionTitle = codeLeadTitle(w)
 	}
 	return a
-}
-
-func orDefaultKind(k string) string {
-	if k == "" {
-		return "feature"
-	}
-	return k
 }
 
 func firstLine(s string, max int) string {

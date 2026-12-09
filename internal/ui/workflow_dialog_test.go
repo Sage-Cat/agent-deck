@@ -41,7 +41,6 @@ func wfFilledDialog(t *testing.T) *workflowDialog {
 	t.Helper()
 	d := newWorkflowDialog(wfReviewKind(t), "/repo/prplmesh")
 	wfTypeInto(d, wfFieldTarget, "feature/steering")
-	wfTypeInto(d, wfFieldAgainst, "origin/master")
 	wfTypeInto(d, wfFieldGoal, "Review the band steering fix")
 	wfTypeInto(d, wfFieldDone, "every finding has a ruling")
 	return d
@@ -55,14 +54,13 @@ func TestWorkflowDialog_Options(t *testing.T) {
 		wantErr string
 	}{
 		{"filled form", func(d *workflowDialog) {}, workflow.CreateOptions{
-			Kind: "review", Repo: "/repo/prplmesh", TargetRef: "feature/steering", Against: "origin/master",
+			Kind: "review", Repo: "/repo/prplmesh", TargetRef: "feature/steering",
 			Goal: "Review the band steering fix", DoneWhen: "every finding has a ruling"}, ""},
-		{"empty target and against stay empty", func(d *workflowDialog) {
+		{"an empty target stays empty", func(d *workflowDialog) {
 			wfTypeInto(d, wfFieldTarget, "  ")
-			wfTypeInto(d, wfFieldAgainst, "")
 		}, workflow.CreateOptions{Kind: "review", Repo: "/repo/prplmesh", Goal: "Review the band steering fix", DoneWhen: "every finding has a ruling"}, ""},
 		{"done when is optional", func(d *workflowDialog) { wfTypeInto(d, wfFieldDone, "") }, workflow.CreateOptions{
-			Kind: "review", Repo: "/repo/prplmesh", TargetRef: "feature/steering", Against: "origin/master", Goal: "Review the band steering fix"}, ""},
+			Kind: "review", Repo: "/repo/prplmesh", TargetRef: "feature/steering", Goal: "Review the band steering fix"}, ""},
 		{"goal is required", func(d *workflowDialog) { wfTypeInto(d, wfFieldGoal, "  ") }, workflow.CreateOptions{}, "needs a goal"},
 		{"project is required", func(d *workflowDialog) { wfTypeInto(d, wfFieldProject, "") }, workflow.CreateOptions{}, "project directory"},
 	}
@@ -80,7 +78,7 @@ func TestWorkflowDialog_Options(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got.Kind != tt.want.Kind || got.Repo != tt.want.Repo || got.TargetRef != tt.want.TargetRef || got.Against != tt.want.Against ||
+			if got.Kind != tt.want.Kind || got.Repo != tt.want.Repo || got.TargetRef != tt.want.TargetRef ||
 				got.Goal != tt.want.Goal || got.DoneWhen != tt.want.DoneWhen {
 				t.Errorf("options = %+v, want %+v", got, tt.want)
 			}
@@ -105,8 +103,8 @@ func TestWorkflowDialog_Keys(t *testing.T) {
 		{"enter submits from a line field", wfFieldDone, tea.KeyMsg{Type: tea.KeyEnter}, true, false, wfFieldDone},
 		{"enter in the goal is a newline", wfFieldGoal, tea.KeyMsg{Type: tea.KeyEnter}, false, false, wfFieldGoal},
 		{"ctrl+s submits from the goal", wfFieldGoal, tea.KeyMsg{Type: tea.KeyCtrlS}, true, false, wfFieldGoal},
-		{"tab moves on", wfFieldTarget, tea.KeyMsg{Type: tea.KeyTab}, false, false, wfFieldAgainst},
-		{"down moves on", wfFieldAgainst, tea.KeyMsg{Type: tea.KeyDown}, false, false, wfFieldGoal},
+		{"tab moves on", wfFieldTarget, tea.KeyMsg{Type: tea.KeyTab}, false, false, wfFieldGoal},
+		{"down moves on", wfFieldProject, tea.KeyMsg{Type: tea.KeyDown}, false, false, wfFieldTarget},
 		{"shift+tab moves back", wfFieldDone, tea.KeyMsg{Type: tea.KeyShiftTab}, false, false, wfFieldGoal},
 		{"tab wraps", wfFieldDone, tea.KeyMsg{Type: tea.KeyTab}, false, false, wfFieldProject},
 	}
@@ -125,8 +123,10 @@ func TestWorkflowDialog_Keys(t *testing.T) {
 	}
 }
 
+// A code workflow's target is the branch its result goes to: it starts as
+// the project's current branch.
 func TestWorkflowDialog_TargetDefaultsToTheCurrentBranch(t *testing.T) {
-	d := newWorkflowDialog(wfReviewKind(t), "/repo")
+	d := newWorkflowDialog(wfCodeKind(t), "/repo")
 	// The branch read answers for another project (the user retyped it): ignored.
 	d.SetBranch(workflowBranchMsg{repo: "/elsewhere", branch: "main"})
 	if d.target.Value() != "" {
@@ -149,6 +149,31 @@ func TestWorkflowDialog_TargetDefaultsToTheCurrentBranch(t *testing.T) {
 	}
 }
 
+// A review's target is whatever the user names: the form neither reads nor
+// fills in a branch, and says what an empty target and base mean.
+func TestWorkflowDialog_ReviewTargetIsNotABranch(t *testing.T) {
+	d := newWorkflowDialog(wfReviewKind(t), "/repo")
+	if d.branchCmd() != nil {
+		t.Error("a review's form read the current branch")
+	}
+	d.SetBranch(workflowBranchMsg{repo: "/repo", branch: "master"})
+	if d.target.Value() != "" || d.targetAuto {
+		t.Fatalf("a review's target was filled in: %q", d.target.Value())
+	}
+	if !strings.Contains(d.target.Placeholder, "whole project") {
+		t.Errorf("placeholder %q", d.target.Placeholder)
+	}
+	if strings.Contains(stripAnsi(d.View()), "Against") {
+		t.Error("the form still asks what to compare with: a branch's base is found from its history")
+	}
+	wfTypeInto(d, wfFieldTarget, "CI logs of run 4821")
+	wfTypeInto(d, wfFieldGoal, "why does the build hang")
+	o, err := d.options()
+	if err != nil || o.TargetRef != "CI logs of run 4821" {
+		t.Fatalf("options %+v, %v", o, err)
+	}
+}
+
 func TestWorkflowDialog_ViewFitsAndShowsTheForm(t *testing.T) {
 	d := wfFilledDialog(t)
 	k := wfReviewKind(t)
@@ -158,7 +183,7 @@ func TestWorkflowDialog_ViewFitsAndShowsTheForm(t *testing.T) {
 		plainOut := stripAnsi(out)
 		if size[1] >= 24 {
 			assertContains(t, plainOut, k.Title, k.Price, "lead Opus 5.5 (xhigh)", "Project", "/repo/prplmesh", "Target", "feature/steering",
-				"Against", "origin/master", "Goal", "Review the band", "Done when", "every finding", "Enter start", "rough estimate")
+				"Goal", "Review the band", "Done when", "every finding", "Enter start", "rough estimate")
 		}
 		if h := len(strings.Split(strings.TrimSuffix(out, "\n"), "\n")); h > size[1] {
 			t.Errorf("%dx%d: dialog is %d rows", size[0], size[1], h)
@@ -184,9 +209,9 @@ func panelWithDialog(t *testing.T) (*WorkflowPanel, *fakeWorkflowSource) {
 	p.SetRepoDefault("/repo/prplmesh")
 	p.Show()
 	p.SetViews(nil, nil)
-	_, cmd := p.Update(wfKey("enter"))
-	if cmd == nil || p.mode != workflowModeCreate || p.dialog == nil {
-		t.Fatalf("enter on the catalog did not open the form: mode=%v cmd=%v", p.mode, cmd != nil)
+	p.Update(wfKey("enter"))
+	if p.mode != workflowModeCreate || p.dialog == nil {
+		t.Fatalf("enter on the catalog did not open the form: mode=%v", p.mode)
 	}
 	return p, src
 }
@@ -213,7 +238,7 @@ func TestWorkflowPanel_NewWorkflowCreatesThroughTheSource(t *testing.T) {
 	if len(src.created) != 1 {
 		t.Fatalf("Create called %d times", len(src.created))
 	}
-	if o := src.created[0]; o.Kind != "review" || o.Repo != "/repo/prplmesh" || o.TargetRef != "master" || o.Against != "" || o.Goal != "Review the steering fix" {
+	if o := src.created[0]; o.Kind != "review" || o.Repo != "/repo/prplmesh" || o.TargetRef != "master" || o.Goal != "Review the steering fix" {
 		t.Errorf("CreateOptions = %+v", o)
 	}
 	_, _ = p.Handle(msg)
@@ -257,10 +282,12 @@ func TestWorkflowPanel_NewWorkflowErrorsStayInTheForm(t *testing.T) {
 	}
 }
 
-func TestWorkflowPanel_NewWorkflowEscCancelsAndBranchFills(t *testing.T) {
+func TestWorkflowPanel_NewWorkflowEscCancels(t *testing.T) {
 	p, src := panelWithDialog(t)
 	_, _ = p.Handle(workflowBranchMsg{repo: "/repo/prplmesh", branch: "master"})
-	assertContains(t, stripAnsi(p.View()), "master")
+	if p.dialog.target.Value() != "" {
+		t.Errorf("a review's target was filled with a branch: %q", p.dialog.target.Value())
+	}
 	p.Update(tea.KeyMsg{Type: tea.KeyEsc})
 	if p.mode != workflowModeList || p.dialog != nil || len(src.created) != 0 {
 		t.Error("Esc must close the form without creating")
@@ -281,7 +308,6 @@ func TestWorkflowDialog_LongValuesStayInsideTheBox(t *testing.T) {
 
 		wfTypeInto(d, wfFieldProject, "/"+strings.ReplaceAll(long, " ", "/"))
 		wfTypeInto(d, wfFieldTarget, long)
-		wfTypeInto(d, wfFieldAgainst, long)
 		wfTypeInto(d, wfFieldGoal, long+"\n"+long+"\n"+long+"\n"+long)
 		wfTypeInto(d, wfFieldDone, long)
 		for focus := range d.order {

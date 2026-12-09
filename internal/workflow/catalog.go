@@ -46,7 +46,7 @@ var (
 
 const (
 	focusLifecycle = "states, the order of events, object lifetime, resource cleanup and repeated calls"
-	focusContracts = "contracts between components, assumptions about the environment, failures, recovery, and whether the change meets the real need"
+	focusContracts = "contracts between components, assumptions about the environment, failures, recovery, and whether it meets the real need"
 )
 
 // Kind ids.

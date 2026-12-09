@@ -30,8 +30,10 @@ evidence.
 Commands:
   kinds        List the built-in workflows with their agents and rough price
   create       Create a workflow (it starts when the controller runs);
-               --kind review|review-deep --target <ref> --against <ref>
-               reviews the change since their merge base;
+               --kind review|review-deep --target <what> reviews a branch's
+               change since its base (main, master or the branch it was
+               rebased onto), or anything else --target names (files, logs,
+               artifacts, a pipeline; empty: the whole project) as it is;
                --kind code --goal <text> --check NAME=CMD implements it
   run          Run the controller: advance every workflow until interrupted (--once: one pass)
   list         List workflows
@@ -123,12 +125,11 @@ func workflowProfilePath(name string) (string, error) {
 func workflowCreate(profile string, args []string) error {
 	fs := flag.NewFlagSet("workflow create", flag.ContinueOnError)
 	repo := fs.String("repo", ".", "Repository (any directory inside it)")
-	target := fs.String("target", "", "Branch the result is for (default: the repository's current branch)")
+	target := fs.String("target", "", "Code: the branch the result is for (default: the repository's current branch). Review: what to review, a branch (compared with its base: main, master or the branch it was rebased onto) or any text naming files, logs, artifacts or a pipeline (default: the whole project)")
 	goal := fs.String("goal", "", "What to achieve")
 	goalFile := fs.String("goal-file", "", "Read the goal from a file")
 	doneWhen := fs.String("done-when", "", "Acceptance criteria in words")
 	kind := fs.String("kind", "feature", "A built-in workflow (code, review, review-deep; see `workflow kinds`), or feature, bugfix, refactor or docs for an implementation workflow with chosen roles")
-	against := fs.String("against", "", "Built-in review: the ref --target is reviewed against (default: origin/HEAD, else main or master)")
 	title := fs.String("title", "", "Short title (default: first line of the goal)")
 	profName := fs.String("profile", "", "Workflow profile name (<config>/workflow-profiles/<name>.toml)")
 	profFile := fs.String("profile-file", "", "Workflow profile file")
@@ -176,7 +177,7 @@ func workflowCreate(profile string, args []string) error {
 	}
 	k, builtIn := workflow.LookupKind(*kind)
 	if builtIn && !k.Code {
-		return workflowCreateKind(profile, k, *repo, *title, *target, *against, *goal, *doneWhen, *jsonOut)
+		return workflowCreateKind(profile, k, *repo, *title, *target, *goal, *doneWhen, *jsonOut)
 	}
 	cfg, err := session.LoadUserConfig()
 	if err != nil {
@@ -205,7 +206,7 @@ func workflowCreate(profile string, args []string) error {
 		return err
 	}
 	w, err := c.Create(context.Background(), workflow.CreateOptions{Title: *title, Repo: repoAbs, TargetRef: *target, Goal: *goal,
-		DoneWhen: *doneWhen, Kind: *kind, Against: *against, Profile: prof, ProfileName: prof.Name, Roles: roles, Preset: presetUsed, FixLimit: &limit})
+		DoneWhen: *doneWhen, Kind: *kind, Profile: prof, ProfileName: prof.Name, Roles: roles, Preset: presetUsed, FixLimit: &limit})
 	if err != nil {
 		return err
 	}
@@ -223,7 +224,7 @@ func workflowCreate(profile string, args []string) error {
 
 // workflowCreateKind creates a built-in workflow: its agents are fixed, so
 // it takes only the task and what to work on.
-func workflowCreateKind(profile string, k workflow.Kind, repo, title, target, against, goal, doneWhen string, jsonOut bool) error {
+func workflowCreateKind(profile string, k workflow.Kind, repo, title, target, goal, doneWhen string, jsonOut bool) error {
 	c, done, err := openWorkflowController(profile)
 	if err != nil {
 		return err
@@ -234,15 +235,25 @@ func workflowCreateKind(profile string, k workflow.Kind, repo, title, target, ag
 		return err
 	}
 	w, err := c.Create(context.Background(), workflow.CreateOptions{Title: title, Repo: repoAbs, TargetRef: target,
-		Against: against, Goal: goal, DoneWhen: doneWhen, Kind: k.ID})
+		Goal: goal, DoneWhen: doneWhen, Kind: k.ID})
 	if err != nil {
 		return err
 	}
+	var spec workflow.TaskSpec
+	if v, err := c.Load(w.ID); err == nil && v.Task != nil {
+		spec, _ = v.Task.Spec()
+	}
 	if jsonOut {
 		return printWorkflowJSON(map[string]any{"success": true, "id": w.ID, "kind": k.ID, "title": w.Title, "repo": w.RepoPath,
-			"target": w.TargetRef, "base_commit": w.BaseCommit, "state": w.State, "agents": k.Agents(), "result": c.ResultPath(w)})
+			"target": w.TargetRef, "base_ref": spec.Against, "head": spec.Head, "base_commit": w.BaseCommit, "state": w.State,
+			"agents": k.Agents(), "result": c.ResultPath(w)})
 	}
-	fmt.Printf("Created %s workflow %s (%s): %s against %.12s\n", k.Title, w.ID, w.Title, w.TargetRef, w.BaseCommit)
+	if w.BaseCommit != "" {
+		fmt.Printf("Created %s workflow %s (%s): %s since its base %s (merge base %.12s)\n", k.Title, w.ID, w.Title, w.TargetRef, spec.Against, w.BaseCommit)
+	} else {
+		fmt.Printf("Created %s workflow %s (%s): %s, reviewed as it is at %.12s (no diff)\n", k.Title, w.ID, w.Title,
+			workflow.ReviewSubject(w.TargetRef), spec.Head)
+	}
 	fmt.Printf("  agents: %s\n  result: %s\nRun `agent-deck workflow run` to start it.\n", k.Agents(), c.ResultPath(w))
 	return nil
 }
@@ -384,6 +395,9 @@ func workflowStatus(profile string, args []string) error {
 		out["attempts"] = list
 		if len(tasks) > 0 && workflow.IsReviewKind(tasks[0].Kind) {
 			out["kind"], out["result"] = tasks[0].Kind, c.ResultPath(w)
+			if spec, err := tasks[0].Spec(); err == nil {
+				out["base_ref"], out["head"] = spec.Against, spec.Head
+			}
 		} else if len(tasks) > 0 && workflow.IsCatalogKind(tasks[0].Kind) {
 			out["kind"] = tasks[0].Kind
 		}
@@ -394,7 +408,19 @@ func workflowStatus(profile string, args []string) error {
 		return printWorkflowJSON(out)
 	}
 	fmt.Printf("%s  %s\n", w.ID, w.Title)
-	fmt.Printf("  repo     %s  (target %s, base %s)\n", w.RepoPath, w.TargetRef, shortCommit(w.BaseCommit))
+	review := len(tasks) > 0 && workflow.IsReviewKind(tasks[0].Kind)
+	var spec workflow.TaskSpec
+	if review {
+		spec, _ = tasks[0].Spec()
+	}
+	switch {
+	case review && w.BaseCommit == "":
+		fmt.Printf("  repo     %s  (subject: %s, no diff)\n", w.RepoPath, workflow.ReviewSubject(w.TargetRef))
+	case review:
+		fmt.Printf("  repo     %s  (target %s since its base %s, merge base %s)\n", w.RepoPath, w.TargetRef, spec.Against, shortCommit(w.BaseCommit))
+	default:
+		fmt.Printf("  repo     %s  (target %s, base %s)\n", w.RepoPath, w.TargetRef, shortCommit(w.BaseCommit))
+	}
 	state := string(w.State)
 	if w.Paused {
 		state += ", paused"
