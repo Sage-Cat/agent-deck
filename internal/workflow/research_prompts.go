@@ -211,7 +211,7 @@ Write %s, then stop:
  "verdict": "pass|fail", "report_sha256": "%s", "checked": ["C1", "C2"], "reopened": ["S-1a2b3c4d"],
  "findings": [{"id": "A1", "claim": "C2", "problem": "unsupported|misquoted|number|citation|history|causal|overclaim|counterevidence|alternative|wording|outcome", "detail": "...", "evidence": "E1.2", "fix": "synthesis|research", "significant": true}]}
 
-report_sha256 is the hash above: the version you audited. "checked" lists the claims you verified yourself; a claim with a finding need not be in it. "reopened" lists the ids of the ledger (sources "S-…", evidence "E…") you opened again yourself; a pass of an answer with a confirmed or likely claim reopens at least one. Status "incomplete" when you could not check everything, saying what in summary; "blocked" only when you cannot work at all.
+report_sha256 is the hash above: the version you audited. "checked" lists the claims you verified yourself; a claim with a finding need not be in it. "reopened" lists the ids of the ledger (sources "S-…", evidence "E…") you opened again yourself; a pass reopens, for every confirmed or likely claim, at least one thing that claim rests on: its supporting evidence, an observation under it, or the source (or the original) of one. Status "incomplete" when you could not check everything, saying what in summary; "blocked" only when you cannot work at all.
 `, c.versionPath(w, synth.ID), sha, c.acceptedPath(w, synth), ledger, accepted(RoleLead, PhasePlan), researchRules(a, ""), report, w.ID, a.ID, sha)
 	default:
 		return nil, fmt.Errorf("no research prompt for %s in phase %s", a.Role, a.Phase)
@@ -444,7 +444,7 @@ Write the answer, then %s, then stop:
  "open": [{"id": "O1", "question": "...", "why": "...", "next_action": "..."}],
  "coverage": [{"subquestion": "Q1", "status": "answered|partial|unanswered", "claims": ["C1"], "note": ""}]}
 
-Answered needs every mandatory subquestion answered; answered and partial need at least one confirmed or likely claim. The coverage cites only claim ids of this report: an answered subquestion cites a confirmed or likely claim, a partial one at least one claim. Inconclusive is a legitimate outcome: never fill a gap with a guess.
+Answered needs every mandatory subquestion answered; answered and partial need at least one confirmed or likely claim. The coverage cites only claim ids of this report: an answered subquestion cites a confirmed or likely claim, a partial one at least one claim. Inconclusive is a legitimate outcome: never fill a gap with a guess. A contradiction keeps the analyst's id; one you leave out stays in the ledger as the analyst recorded it, so explain or document every significant one.
 `, plan, c.LedgerPath(w), orNone(gaps), c.jobsPath(w), revision, draftPath(a), language, format, researchRules(a, ""), report, w.ID, a.ID)
 }
 
