@@ -187,6 +187,10 @@ type AttachOptions struct {
 	// (the TUI's image-paste hint over plain ssh, ASK-92). It runs on the
 	// stdin goroutine and must not block.
 	OnCtrlV func()
+	// Ended, when non-nil, receives how the attach ended (AttachEnd). A tmux
+	// client that exits by itself as it starts prints its reason on the
+	// terminal the caller redraws right after, and returns no error.
+	Ended *AttachEnd
 }
 
 // indexSwitchKey returns the index of the switch key in data and
@@ -636,6 +640,7 @@ func (s *Session) AttachWithOptions(ctx context.Context, opts AttachOptions) (Sw
 		return SwitchNone, fmt.Errorf("failed to start pty: %w", err)
 	}
 	defer ptmx.Close()
+	clientStart := time.Now()
 	if opts.OnClientStarted != nil && cmd.Process != nil {
 		opts.OnClientStarted(cmd.Process.Pid)
 	}
@@ -742,6 +747,7 @@ func (s *Session) AttachWithOptions(ctx context.Context, opts AttachOptions) (Sw
 	// skips (ASK-140).
 	const terminalStyleReset = "\x1b]8;;\x1b\\\x1b[0m\x1b[24m\x1b[39m\x1b[49m\x1b[r"
 	outputDone := make(chan struct{})
+	tail := &attachOutputTail{} // what the client printed last, for AttachEnd
 
 	// Goroutine 1: Copy PTY output to stdout
 	wg.Add(1)
@@ -752,7 +758,7 @@ func (s *Session) AttachWithOptions(ctx context.Context, opts AttachOptions) (Sw
 		if !opts.TimingStart.IsZero() {
 			src = &firstByteTimer{r: ptmx, op: "tui.attach", start: opts.TimingStart}
 		}
-		_, err := io.Copy(os.Stdout, src)
+		_, err := io.Copy(io.MultiWriter(os.Stdout, tail), src)
 		if err != nil && err != io.EOF {
 			// Only report non-EOF errors (EOF is normal on PTY close)
 			select {
@@ -845,11 +851,13 @@ func (s *Session) AttachWithOptions(ctx context.Context, opts AttachOptions) (Sw
 
 	// Wait for either detach or command completion
 	var attachErr error
+	clientExited, exitCode := false, -1
 	select {
 	case <-detachCh:
 		// User pressed the detach key, detach gracefully
 		attachErr = nil
 	case err := <-cmdDone:
+		clientExited, exitCode = ctx.Err() == nil, attachClientExitCode(err)
 		if err != nil {
 			// Check if it's a normal exit (tmux detach via Ctrl+B,D)
 			if exitErr, ok := err.(*exec.ExitError); ok {
@@ -876,6 +884,13 @@ func (s *Session) AttachWithOptions(ctx context.Context, opts AttachOptions) (Sw
 		*opts.DetachedAt = time.Now()
 	}
 	cleanupAttach()
+	if opts.Ended != nil {
+		end := AttachEnd{ClientExited: clientExited, ExitCode: exitCode, Lasted: time.Since(clientStart)}
+		if clientExited {
+			end.LastLine = tail.lastLine()
+		}
+		*opts.Ended = end
+	}
 	return SwitchIntent(switchOutcome.Load()), attachErr
 }
 
