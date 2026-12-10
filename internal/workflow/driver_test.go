@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -315,5 +316,41 @@ func TestDriver_FinishedWorkflowNeedsNone(t *testing.T) {
 	}
 	if d := got.Driver; d.Running || !d.Done || d.String() != "not needed: the workflow is finished" {
 		t.Fatalf("driver of a cancelled workflow: %+v %q", d, d.String())
+	}
+}
+
+func TestDriver_DeliversReportAfterFinishing(t *testing.T) {
+	h := newHarness(t)
+	w := h.create(goodCheck)
+	out := filepath.Join(t.TempDir(), "report.json")
+	h.c.ReportCommand = []string{"/bin/sh", "-c", `cat > "$1"`, "report", out}
+	if err := h.c.RunWorkflow(context.Background(), w.ID, time.Millisecond, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(out); !os.IsNotExist(err) {
+		t.Fatalf("expected no report while the workflow is live, got %v", err)
+	}
+	setState(t, h.c, w.ID, StateCancelled)
+	if err := h.c.RunWorkflow(context.Background(), w.ID, time.Millisecond, true); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var received struct {
+		Report
+		FinishedAt time.Time `json:"finished_at"`
+	}
+	if err := json.Unmarshal(data, &received); err != nil {
+		t.Fatal(err)
+	}
+	if received.WorkflowID != w.ID || received.State != StateCancelled || received.FinishedAt.IsZero() {
+		t.Fatalf("unexpected delivered report: %s", data)
+	}
+
+	h.c.ReportCommand = []string{"/bin/false"}
+	if err := h.c.RunWorkflow(context.Background(), w.ID, time.Millisecond, true); err == nil {
+		t.Fatal("expected a delivery error for a failing command")
 	}
 }
