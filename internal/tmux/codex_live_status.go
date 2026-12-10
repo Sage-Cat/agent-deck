@@ -32,7 +32,9 @@ var codexStatusLineRe = regexp.MustCompile(`^(?:[•◦]\s+)?\p{Lu}.*\((?:\d+[hm
 //
 // Codex 0.175 frames the composer: a bare rule right above it (and one below)
 // separates the live slot from the input. That top rule is skipped too; a
-// rule with text in it is transcript and still ends the search.
+// rule with text in it is transcript and still ends the search. While a turn's
+// final message streams there is no status line at all, and the footer's
+// "esc to interrupt" hint below the frame counts instead.
 func codexLiveStatusLine(content string) bool {
 	lines := lastNLines(content, 60)
 	composer := -1
@@ -44,6 +46,9 @@ func codexLiveStatusLine(content string) bool {
 	}
 	above := composer - 1
 	if above >= 0 && CodexFrameRule(lines[above]) {
+		if codexFramedFooterInterruptHint(lines, composer) {
+			return true
+		}
 		above--
 	}
 	for i := above; i >= 0; i-- {
@@ -121,6 +126,35 @@ func codexQueuedInputsHeader(lines []string, end int) int {
 func CodexTurnRunning(content string) bool {
 	return codexLiveStatusLine(content) ||
 		hasCodexInterruptBusyProvenance(content, codexInterruptPhrases...)
+}
+
+// codexFramedFooterInterruptHint reports whether the footer under a framed
+// composer offers "esc to interrupt" ("  ← for agents · esc to interrupt").
+// While Codex 0.175 streams a turn's final message it draws no live status
+// line, and that hint, which reads "? for shortcuts" otherwise, is the only
+// sign of the running turn. Only rows below the composer's bottom rule
+// count: that is Codex's own chrome, never transcript text.
+func codexFramedFooterInterruptHint(lines []string, composer int) bool {
+	for i := composer + 1; i < len(lines); i++ {
+		if !CodexFrameRule(lines[i]) {
+			continue
+		}
+		for _, row := range lines[i+1:] {
+			if strings.TrimSpace(row) == "" {
+				continue
+			}
+			if !strings.HasPrefix(row, "  ") {
+				return false
+			}
+			for _, part := range strings.Split(strings.TrimSpace(row), " · ") {
+				if part == "esc to interrupt" {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	return false
 }
 
 // CodexFrameRule reports whether a row is a bare rule of Codex's composer
