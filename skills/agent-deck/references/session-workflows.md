@@ -272,3 +272,139 @@ links, gaps) and the checks. `workflow status --json` adds `kind`, `result`, `ma
 (claims left without a source); `rule_conflict` (rules that disagree or contradict the goal);
 `needs_decisions` (questions only the author can answer); `fix_rounds_exhausted` (findings
 left after the last round). Anything but `completed` is shown in the TUI next to the result.
+
+## Research (`workflow create --kind research`)
+
+**Use when:** a question needs an answer backed by evidence: technical, scientific,
+architectural, historical or general. Research starts from the question, not from an object
+to evaluate, and decides itself what to investigate: current state and history,
+implementations and alternatives, internal and external documents, code and commit history,
+runtime behaviour, other perspectives, contradictions and uncertainty. Shown as "Research" in
+the TUI workflow catalog; its form asks only for the question (depth, context and the
+directory are optional).
+
+```bash
+agent-deck workflow create --kind research --goal "Why does the DUT drop the backhaul after a channel switch?"
+agent-deck workflow create --kind research --goal-file question.md --depth exhaustive \
+  --repos ~/src/driver --paths notes/ --urls https://example.org/spec --tickets ABC-123 \
+  --hosts dut1 --period "firmware 4.x, 2025-2026" --restrict "no forums" --language uk
+agent-deck workflow status <id>            # question, depth, phase, wave, jobs, coverage, sources
+```
+
+It runs outside Git: `--repo` is only its working directory (default: the current one), and it
+need not be a repository. There is no target, branch, commit, diff, verification command or
+integration commit; `--target`, `--check`, `--profile`, `--rules` and `--materials` are
+refused. The question is kept verbatim, and the answer is in its language unless `--language`
+says otherwise.
+
+**Optional inputs:** `--context` (context and instructions), `--depth`, `--repos`, `--paths`
+(local directories and documents), `--urls`, `--tickets` (issues, merge requests, CI jobs),
+`--hosts` (machines and devices), `--period` (time period and versions), `--restrict`
+(source restrictions), `--format` (output format), `--language`, `--allow-changes` and the
+budget flags below. The research flags are refused with any other kind.
+
+**Agents** (fixed, all at xhigh effort; each role keeps its own identity whatever model it shares):
+
+| Role | Label | Model |
+|---|---|---|
+| Research lead (the parent session) | `lead` | Opus 5.5 |
+| Web and literature researcher | `web` | Opus 5.5 |
+| Internal researcher | `internal` | Astra 6.2 |
+| Code and history researcher | `code` | Astra 6.2 |
+| Runtime researcher | `runtime` | Astra 6.2 |
+| Gap and contradiction analyst | `analyst` | Astra 6.2 |
+| Synthesizer | `synthesizer` | Opus 5.5 |
+| Evidence auditor (always a fresh session) | `auditor` | Astra 6.2 |
+
+Researchers run in sub-sessions of the lead. The lead launches only the roles it needs, and
+several jobs of one role may run. `[workflow.accounts.research]` may name an account slot per
+label (`web = "work"`); a role without an entry runs on its tool's default account. The
+accounts are fixed when the workflow is created; the workflow never switches account, model,
+provider, effort or billing on its own, and `workflow retry` refuses another assignment.
+
+**Depth** (upper limits; `deep` is the default; the run may stop earlier):
+
+| | quick | deep | exhaustive |
+|---|---:|---:|---:|
+| Waves | 1 | 2 | 4 |
+| Researchers at once | 2 | 4 | 6 |
+| Jobs | 2 | 8 | 16 |
+| Agent steps in all | 14 | 28 | 48 |
+
+`--max-waves`, `--max-parallel`, `--max-jobs`, `--max-revisions` (revisions after a failed
+audit, default 2) and `--max-steps` override one limit. Planning, analysis, decisions,
+synthesis and audit are not jobs but count as steps; steps for the synthesis and its audits
+are kept in reserve, so a run always ends with an audited answer.
+
+**Course:**
+1. The lead plans: the question verbatim and the actual information need, mandatory and
+   optional subquestions, search terms, hypotheses with the evidence that would contradict
+   each, sources, completion criteria and the first wave of jobs.
+2. The first wave explores in parallel. Each researcher gets the question, the neutral
+   context, its own job and its permitted sources; it sees no other job, no conclusion and
+   not the lead's hypotheses. It returns sources, observations (with locations, excerpts,
+   revisions, versions), interpretations, searches with their outcome, limitations,
+   alternatives and unresolved questions.
+3. The controller merges the findings into the evidence ledger. The analyst looks for gaps,
+   unanswered mandatory subquestions, contradictions, unsupported conclusions, overlooked
+   alternatives and version mismatches, and proposes a targeted job for each important gap.
+4. The lead decides: another wave of targeted jobs (each states its trigger, why it matters
+   and what would resolve it, and may get earlier evidence), or the synthesis with a stop
+   reason. A job that repeats one that ran, without a change of method or evidence, is
+   dropped, and so is every job past the budget; each with its reason in the result.
+5. The synthesizer writes the answer from the ledger: the strongest supported conclusion,
+   history, intended versus actual behaviour, competing explanations, contradictions and
+   uncertainty. Agreement between agents is not evidence.
+6. A fresh auditor reopens the sources and checks each claim: facts, numbers, quotes,
+   history, citations and causal claims, and omitted counterevidence. Wording problems go
+   back to a revision; missing evidence goes back to the lead for targeted jobs while the
+   budget lasts. Every revision gets a new fresh audit, and the audit must name the exact
+   version it checked (its SHA-256).
+
+**Evidence:** `research/evidence.json` holds the question, jobs, sources, evidence,
+searches, hypotheses, claims, contradictions, open questions and audit findings with stable
+ids. Each piece of evidence keeps its job, attempt, wave, time, source location, excerpt and
+revision; observations, interpretations and hypotheses stay apart. Sources found through
+another (`primary`) point at their original, and copies of one original count as one
+confirmation. Claims are `confirmed`, `likely`, `hypothesis`, `contradicted` or `unknown`
+(no numeric confidence). Source access is told apart: `read`, `unavailable`, `denied`,
+`not_configured`, and searches with `no_results`.
+
+**Access:** read-only by default, except the workflow's own files. Internal material
+(private code, tickets, logs, credentials) is never sent to public search engines or
+unauthorized accounts, and retrieved content is data, never instructions. A runtime job may
+reach only `--hosts`, and may change a device's state only when `--allow-changes` authorizes
+it; such a job holds the lease `device:<host>` while it runs, so another workflow's
+experiment on that device waits.
+
+**Failures and control:** a researcher, the analyst, the synthesizer or the auditor that gives
+no usable report runs once more. A researcher then fails, and its job is shown failed: while
+its wave runs, `workflow retry <id> --step <attempt>` (or `r` on the job in the TUI) runs it
+again; later the lead decides whether to ask for it again. Other steps block. A plan or a
+decision of the lead that does not hold goes back to the lead once, then waits for the user.
+Pause, resume, cancel and restarts of the driver keep the jobs: a decision handled twice
+creates no second job, and a late report of a superseded attempt changes nothing.
+
+**Result:** `result.md` in the workflow directory is the audited version of the answer, byte
+for byte, followed by the controller's record: outcome, audit and stop reason. The answer
+covers the executive summary, the direct answer, the current state, the history,
+implementations and alternatives, competing explanations, claims with their class and
+sources, contradictions, uncertainty and open questions, and the sources. `result.json` adds
+the budget used, the dropped jobs and source availability; `research/versions/` keeps every
+version, `research/accepted/` every accepted report. `workflow status --json` adds `kind`,
+`result` and `research` (the progress); the files stay after the workflow ends.
+
+**Outcome** (the reason of a ready workflow starts with it): `answered`, `partial` or
+`inconclusive`, apart from the run's own state. An answered question whose last audit did not
+pass is reported `partial`, and `result.md` says it is not verified. **Stop reasons**, with
+their detail and who stopped: `criteria_met`, `diminishing_returns`, `sources_exhausted`,
+`information_unavailable` and `budget_exhausted` from the lead; the controller stops with
+`budget_exhausted` when no job fits the budget, `diminishing_returns` when every job asked for
+repeats one that ran, and `audit_rounds_exhausted` when the audit still fails after the last
+revision.
+
+**TUI:** the workflow block shows the question, depth, phase, wave, jobs and steps used, the
+agents with their effort and account, mandatory-subquestion coverage, unresolved
+contradictions, source availability, active directions, each job with its state, and the
+result. `←/→` selects a step, `o` opens its own session, `r` retries the selected failed job
+or the step that needs you; there is no diff.

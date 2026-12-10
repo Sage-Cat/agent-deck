@@ -1637,7 +1637,7 @@ agent_reports = false   # true lets agent sessions post with --from-agent
 
 ## [workflow] Section
 
-Role presets and defaults for `agent-deck workflow`, which carries one task from an implementer through a program-run verification and a fresh reviewer to a local integration commit. A preset names who does each role; the verifier is a program and has no entry. Presets apply to the kinds with chosen roles (`--kind feature`, `bugfix`, `refactor`, `docs`); the built-in workflows listed by `workflow kinds` (`code`, `review`, `review-deep`) have fixed agents and refuse them.
+Role presets and defaults for `agent-deck workflow`, which carries one task from an implementer through a program-run verification and a fresh reviewer to a local integration commit. A preset names who does each role; the verifier is a program and has no entry. Presets apply to the kinds with chosen roles (`--kind feature`, `bugfix`, `refactor`, `docs`); the built-in workflows listed by `workflow kinds` (`code`, `review`, `review-deep`, `scientific-writing`, `research`) have fixed agents and refuse them.
 
 ```toml
 [workflow]
@@ -1654,6 +1654,8 @@ code   = { tool = "codex" }
 review = { tool = "claude", account = "personal" }
 
 [workflow.accounts.scientific-writing]  # opus = "<account>", sonnet = "<account>": agents on their own account
+
+[workflow.accounts.research]            # optional, by role: web = "<account>", lead = "<account>", ...
 ```
 
 | Key | Type | Default | Description |
@@ -1668,7 +1670,7 @@ review = { tool = "claude", account = "personal" }
 | `presets.<name>.<role>.account` | string | tool default | Account slot (`[profiles.<name>]`) the role runs on. Never taken from the environment of the process that runs the workflow. |
 | `presets.<name>.<role>.model` | string | tool default | Model of the role. |
 | `presets.<name>.<role>.effort` | string | tool default | Reasoning effort of the role. |
-| `accounts` | table | none | Per built-in workflow (`[workflow.accounts.<kind>]`), the account slot (`[profiles.<name>]`) of each agent that runs on its own account, keyed by the agent's label in `workflow kinds` (`opus` and `sonnet` of `scientific-writing`). Such a workflow refuses to start while one of its agents has no entry or names a slot that is not configured; it never falls back to a default account. |
+| `accounts` | table | none | Per built-in workflow (`[workflow.accounts.<kind>]`), the account slot (`[profiles.<name>]`) of each agent that runs on its own account, keyed by the agent's label in `workflow kinds` (`opus` and `sonnet` of `scientific-writing`). Such a workflow refuses to start while one of its agents has no entry or names a slot that is not configured; it never falls back to a default account. `research` is the exception: its entries are optional and keyed by role (`lead`, `web`, `internal`, `code`, `runtime`, `analyst`, `synthesizer`, `auditor`); a role without one runs on its tool's default account, an unknown role or slot is refused. The accounts are fixed when the workflow is created. |
 
 Flags of `workflow create` (`--think`, `--code`, `--review`, each `tool[:account[:model[:effort]]]`, `--think none`) override one role of the preset. A quota, auth or model error of a role blocks the step; the workflow never switches account, model or billing on its own.
 

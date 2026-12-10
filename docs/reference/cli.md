@@ -6409,7 +6409,13 @@ Commands:
                change since its base (main, master or the branch it was
                rebased onto), or anything else --target names (files, logs,
                artifacts, a pipeline; empty: the whole project) as it is;
-               --kind code --goal <text> --check NAME=CMD implements it
+               --kind code --goal <text> --check NAME=CMD implements it;
+               --kind research --goal <question> answers a question with
+               evidence, outside git (--depth quick|deep|exhaustive,
+               --context, --repos, --paths, --urls, --tickets, --hosts,
+               --period, --restrict, --format, --language, --allow-changes,
+               --max-waves, --max-parallel, --max-jobs, --max-revisions,
+               --max-steps; all optional)
   run [<id>]   Run a workflow's driver in the foreground until the workflow
                finishes (--once: one pass); without an id, start in the
                background the driver of every workflow that needs one
@@ -6420,7 +6426,8 @@ Commands:
   cancel <id>  Stop this workflow's sessions; keep worktrees, commits and evidence
   retry <id>   Start a new attempt of the blocked or waiting step
                (--code/--review/--think <assignment> to run it with another assignment;
-               --step <attempt id> to pick one when several wait)
+               --step <attempt id> to pick one when several wait, or a research
+               job that failed in the running wave)
   assign <id> --role code|review|think <assignment>
                Change a role's assignment for steps that have not started
   report <id>  Export report.json and report.md (--out <dir>)
@@ -6462,28 +6469,54 @@ Error: flag: help requested
 
 ```text
 Usage of workflow create:
+  -allow-changes string
+    	Research only: the state-changing operations authorized on --hosts (default: read only)
   -check value
     	Extra check NAME=SHELL-COMMAND, run by the verifier (repeatable)
   -code string
     	Implementer: tool[:account[:model[:effort]]] (overrides the preset)
+  -context string
+    	Research only: additional context and instructions
+  -depth string
+    	Research only: quick, deep or exhaustive (default deep)
   -done-when string
     	Acceptance criteria in words
   -fix-limit int
     	Fix iterations allowed after the first review (default: [workflow] fix_limit, else 2) (default -1)
+  -format string
+    	Research only: the desired output format
   -goal string
-    	What to achieve
+    	What to achieve. Research: the question, kept verbatim; the answer is in its language
   -goal-file string
-    	Read the goal from a file
+    	Read the goal (research: the question) from a file
   -group string
     	Agent-deck group of the lead (default: the group of the session running this command, else the repository's)
+  -hosts value
+    	Research only: machines and devices it may inspect; repeatable or comma-separated
   -json
     	Output as JSON
   -kind workflow kinds
-    	A built-in workflow (code, review, review-deep, scientific-writing; see workflow kinds), or feature, bugfix, refactor or docs for an implementation workflow with chosen roles (default "feature")
+    	A built-in workflow (code, review, review-deep, scientific-writing, research; see workflow kinds), or feature, bugfix, refactor or docs for an implementation workflow with chosen roles (default "feature")
+  -language string
+    	Research only: the answer's language (default: the question's)
   -materials value
     	Writing only: research materials, paths in the repository; repeatable or comma-separated (default: the whole repository)
+  -max-jobs int
+    	Research only: at most this many research jobs (default: the depth's)
+  -max-parallel int
+    	Research only: at most this many researchers at once (default: the depth's)
+  -max-revisions int
+    	Research only: at most this many revisions after a failed audit (default 2)
+  -max-steps int
+    	Research only: at most this many agent steps in all (default: the depth's)
+  -max-waves int
+    	Research only: at most this many waves of jobs (default: the depth's)
   -no-driver agent-deck workflow run <id>
     	Do not start the workflow's driver; start it with agent-deck workflow run <id>
+  -paths value
+    	Research only: local directories and documents; repeatable or comma-separated
+  -period string
+    	Research only: the time period and software versions it is about
   -preset string
     	Role preset from [workflow.presets] (default: [workflow] default_preset)
   -profile string
@@ -6491,7 +6524,11 @@ Usage of workflow create:
   -profile-file string
     	Workflow profile file
   -repo string
-    	Repository (any directory inside it) (default ".")
+    	Repository (any directory inside it). Research: the directory it starts from, read only; need not be a repository (default ".")
+  -repos value
+    	Research only: repositories to investigate; repeatable or comma-separated
+  -restrict string
+    	Research only: source restrictions, e.g. which sources not to use
   -review string
     	Reviewer: tool[:account[:model[:effort]]] (overrides the preset)
   -rules string
@@ -6500,8 +6537,12 @@ Usage of workflow create:
     	Code: the branch the result is for (default: the repository's current branch). Review: what to review, a branch (compared with its base: main, master or the branch it was rebased onto) or any text naming files, logs, artifacts or a pipeline (default: the whole project). Writing: the manuscript, a path in the repository (required; created when missing)
   -think string
     	Planner: tool[:account[:model[:effort]]], or none (overrides the preset)
+  -tickets value
+    	Research only: issues, merge requests and CI jobs; repeatable or comma-separated
   -title string
     	Short title (default: first line of the goal)
+  -urls value
+    	Research only: URLs to start from; repeatable or comma-separated
 Error: flag: help requested
 ```
 
@@ -6640,7 +6681,13 @@ Commands:
                change since its base (main, master or the branch it was
                rebased onto), or anything else --target names (files, logs,
                artifacts, a pipeline; empty: the whole project) as it is;
-               --kind code --goal <text> --check NAME=CMD implements it
+               --kind code --goal <text> --check NAME=CMD implements it;
+               --kind research --goal <question> answers a question with
+               evidence, outside git (--depth quick|deep|exhaustive,
+               --context, --repos, --paths, --urls, --tickets, --hosts,
+               --period, --restrict, --format, --language, --allow-changes,
+               --max-waves, --max-parallel, --max-jobs, --max-revisions,
+               --max-steps; all optional)
   run [<id>]   Run a workflow's driver in the foreground until the workflow
                finishes (--once: one pass); without an id, start in the
                background the driver of every workflow that needs one
@@ -6651,7 +6698,8 @@ Commands:
   cancel <id>  Stop this workflow's sessions; keep worktrees, commits and evidence
   retry <id>   Start a new attempt of the blocked or waiting step
                (--code/--review/--think <assignment> to run it with another assignment;
-               --step <attempt id> to pick one when several wait)
+               --step <attempt id> to pick one when several wait, or a research
+               job that failed in the running wave)
   assign <id> --role code|review|think <assignment>
                Change a role's assignment for steps that have not started
   report <id>  Export report.json and report.md (--out <dir>)
@@ -6693,28 +6741,54 @@ Error: flag: help requested
 
 ```text
 Usage of workflow create:
+  -allow-changes string
+    	Research only: the state-changing operations authorized on --hosts (default: read only)
   -check value
     	Extra check NAME=SHELL-COMMAND, run by the verifier (repeatable)
   -code string
     	Implementer: tool[:account[:model[:effort]]] (overrides the preset)
+  -context string
+    	Research only: additional context and instructions
+  -depth string
+    	Research only: quick, deep or exhaustive (default deep)
   -done-when string
     	Acceptance criteria in words
   -fix-limit int
     	Fix iterations allowed after the first review (default: [workflow] fix_limit, else 2) (default -1)
+  -format string
+    	Research only: the desired output format
   -goal string
-    	What to achieve
+    	What to achieve. Research: the question, kept verbatim; the answer is in its language
   -goal-file string
-    	Read the goal from a file
+    	Read the goal (research: the question) from a file
   -group string
     	Agent-deck group of the lead (default: the group of the session running this command, else the repository's)
+  -hosts value
+    	Research only: machines and devices it may inspect; repeatable or comma-separated
   -json
     	Output as JSON
   -kind workflow kinds
-    	A built-in workflow (code, review, review-deep, scientific-writing; see workflow kinds), or feature, bugfix, refactor or docs for an implementation workflow with chosen roles (default "feature")
+    	A built-in workflow (code, review, review-deep, scientific-writing, research; see workflow kinds), or feature, bugfix, refactor or docs for an implementation workflow with chosen roles (default "feature")
+  -language string
+    	Research only: the answer's language (default: the question's)
   -materials value
     	Writing only: research materials, paths in the repository; repeatable or comma-separated (default: the whole repository)
+  -max-jobs int
+    	Research only: at most this many research jobs (default: the depth's)
+  -max-parallel int
+    	Research only: at most this many researchers at once (default: the depth's)
+  -max-revisions int
+    	Research only: at most this many revisions after a failed audit (default 2)
+  -max-steps int
+    	Research only: at most this many agent steps in all (default: the depth's)
+  -max-waves int
+    	Research only: at most this many waves of jobs (default: the depth's)
   -no-driver agent-deck workflow run <id>
     	Do not start the workflow's driver; start it with agent-deck workflow run <id>
+  -paths value
+    	Research only: local directories and documents; repeatable or comma-separated
+  -period string
+    	Research only: the time period and software versions it is about
   -preset string
     	Role preset from [workflow.presets] (default: [workflow] default_preset)
   -profile string
@@ -6722,7 +6796,11 @@ Usage of workflow create:
   -profile-file string
     	Workflow profile file
   -repo string
-    	Repository (any directory inside it) (default ".")
+    	Repository (any directory inside it). Research: the directory it starts from, read only; need not be a repository (default ".")
+  -repos value
+    	Research only: repositories to investigate; repeatable or comma-separated
+  -restrict string
+    	Research only: source restrictions, e.g. which sources not to use
   -review string
     	Reviewer: tool[:account[:model[:effort]]] (overrides the preset)
   -rules string
@@ -6731,8 +6809,12 @@ Usage of workflow create:
     	Code: the branch the result is for (default: the repository's current branch). Review: what to review, a branch (compared with its base: main, master or the branch it was rebased onto) or any text naming files, logs, artifacts or a pipeline (default: the whole project). Writing: the manuscript, a path in the repository (required; created when missing)
   -think string
     	Planner: tool[:account[:model[:effort]]], or none (overrides the preset)
+  -tickets value
+    	Research only: issues, merge requests and CI jobs; repeatable or comma-separated
   -title string
     	Short title (default: first line of the goal)
+  -urls value
+    	Research only: URLs to start from; repeatable or comma-separated
 Error: flag: help requested
 ```
 
