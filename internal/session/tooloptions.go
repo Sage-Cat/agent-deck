@@ -135,10 +135,16 @@ const (
 // asking: reading files and the web.
 var ClaudeReadOnlyTools = []string{"Read", "Glob", "Grep", "WebSearch", "WebFetch"}
 
-// permissionArgs are the permission flags, most permissive first: a
-// bypass, then an explicit mode, then auto mode, then the bypass offer.
+// permissionArgs are the permission flags: the allowed tools, then the
+// mode, most permissive first: a bypass, then an explicit mode, then auto
+// mode, then the bypass offer. --allowedTools takes every value up to the
+// next option when its value is a separate word, so it is given as
+// --allowedTools=a,b and never swallows a word that follows.
 func (o *ClaudeOptions) permissionArgs() []string {
 	var args []string
+	if len(o.AllowedTools) > 0 {
+		args = append(args, "--allowedTools="+strings.Join(o.AllowedTools, ","))
+	}
 	switch {
 	case o.SkipPermissions:
 		args = append(args, "--dangerously-skip-permissions")
@@ -148,9 +154,6 @@ func (o *ClaudeOptions) permissionArgs() []string {
 		args = append(args, "--permission-mode", "auto")
 	case o.AllowSkipPermissions:
 		args = append(args, "--allow-dangerously-skip-permissions")
-	}
-	if len(o.AllowedTools) > 0 {
-		args = append(args, "--allowedTools", strings.Join(o.AllowedTools, ","))
 	}
 	return args
 }
