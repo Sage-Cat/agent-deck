@@ -246,9 +246,18 @@ func TestKinds_FamilyAndRequirementsAreExplicit(t *testing.T) {
 			t.Errorf("%s: research/code predicates disagree with the family", tt.id)
 		}
 	}
+	for _, tt := range tests {
+		if KindNeeds(tt.id) != tt.needs {
+			t.Errorf("KindNeeds(%s) = %+v, want %+v", tt.id, KindNeeds(tt.id), tt.needs)
+		}
+	}
 	for _, id := range []string{"feature", "bugfix", ""} {
 		if IsReviewKind(id) || RunsSteps(id) || IsResearchKind(id) || familyOf(id) != "" {
 			t.Errorf("%q is not a built-in kind", id)
+		}
+		// A workflow with chosen roles works on a branch, checks it and commits.
+		if KindNeeds(id) != (Requirements{Git: true, Target: true, Checks: true, Commit: true}) {
+			t.Errorf("KindNeeds(%q) = %+v", id, KindNeeds(id))
 		}
 	}
 }
@@ -369,16 +378,33 @@ func TestResearch_CreateRefusals(t *testing.T) {
 // role's account, every other role on the tool's default.
 func TestResearch_AccountsByRole(t *testing.T) {
 	h, _ := newResearchHarness(t)
-	w, err := h.c.Create(context.Background(), CreateOptions{Repo: h.repo, Kind: KindResearch, Goal: "q?",
+	w, err := h.c.Create(context.Background(), CreateOptions{Repo: h.repo, Kind: KindResearch, Goal: researchQuestion,
 		Accounts: map[string]string{ResearchWeb: "work", ResearchLead: "personal"}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	h.run(w.ID, 6)
+	want := map[string]string{ResearchWeb: "work", ResearchLead: "personal", ResearchCode: ""}
+	seen := map[string]bool{}
 	for _, a := range h.attempts(w.ID) {
-		want := map[string]string{ResearchWeb: "work", ResearchLead: "personal"}[researchLabel(a)]
-		if a.Assignment.Account != want {
-			t.Errorf("%s (%s) runs on account %q, want %q", a.ID, researchLabel(a), a.Assignment.Account, want)
+		label := researchLabel(a)
+		seen[label] = true
+		if a.Assignment.Account != want[label] {
+			t.Errorf("%s (%s) runs on account %q, want %q", a.ID, label, a.Assignment.Account, want[label])
+		}
+	}
+	for label := range want {
+		if !seen[label] {
+			t.Errorf("no %s step ran: %v", label, h.attempts(w.ID))
+		}
+	}
+	launched := map[string]string{}
+	for _, l := range h.f.launches {
+		launched[l.Title] = l.Account
+	}
+	for _, a := range h.attempts(w.ID) {
+		if acct, ok := launched[a.SessionTitle]; !ok || acct != want[researchLabel(a)] {
+			t.Errorf("%s launched on account %q (launched %v), want %q", a.SessionTitle, acct, ok, want[researchLabel(a)])
 		}
 	}
 }
@@ -809,17 +835,46 @@ func TestResearch_RuntimeJobsAreAuthorizedAndLeased(t *testing.T) {
 			t.Errorf("the second job did not wait for the device: %s %q", a.ExecState, a.Reason)
 		}
 	}
-	crew.inTurn["researcher/runtime"] = false
+	// The first job finishes: its lease is freed and the waiting job takes
+	// it (and keeps it: its agent stays in its turn).
 	for _, s := range h.f.sessions {
-		if strings.Contains(s.title, "-research-runtime") {
+		if strings.Contains(s.title, w.ID) && strings.Contains(s.title, "-research-runtime") {
 			s.info.Status = "waiting"
 		}
 	}
-	h.run(w.ID, 80)
-	for _, l := range mustLeases(t, h.c) {
-		if l.WorkflowID == w.ID {
-			t.Errorf("lease %s kept after the job finished", l.Resource)
+	if w = h.run(w.ID, 80); w.State != StateReady {
+		t.Fatalf("state %s: %s", w.State, w.Reason)
+	}
+	h.run(w2.ID, 6)
+	if leases := mustLeases(t, h.c); len(leases) != 1 || leases[0].WorkflowID != w2.ID || leases[0].Resource != "device:dut1" {
+		t.Fatalf("after the first job finished: leases %+v", leases)
+	}
+	// Cancel frees the device too.
+	if _, err := h.c.Cancel(context.Background(), w2.ID); err != nil {
+		t.Fatal(err)
+	}
+	if leases := mustLeases(t, h.c); len(leases) != 0 {
+		t.Fatalf("after cancel: leases %+v", leases)
+	}
+	// So does a job that fails: it held the device while it ran.
+	crew.inTurn["researcher/runtime"] = false
+	crew.silent["researcher/runtime"] = 2
+	w3 := h2.createResearch(&ResearchOptions{Depth: DepthQuick, Hosts: []string{"DUT1"}, AllowChanges: "restart"})
+	if w3 = h.run(w3.ID, 30); w3.State != StateBlocked {
+		t.Fatalf("a wave whose only job failed: %s: %s", w3.State, w3.Reason)
+	}
+	ran := 0
+	for _, a := range h.attempts(w3.ID) {
+		if a.Role == RoleResearcher {
+			// The last one stands blocked for the wave: retry runs it again.
+			if (a.ExecState != ExecFailed && a.ExecState != ExecBlocked) || a.SessionID == "" {
+				t.Errorf("runtime step %s: %s, session %q", a.ID, a.ExecState, a.SessionID)
+			}
+			ran++
 		}
+	}
+	if leases := mustLeases(t, h.c); ran != 2 || len(leases) != 0 {
+		t.Errorf("%d runs of the failing job; leases %+v", ran, leases)
 	}
 }
 
