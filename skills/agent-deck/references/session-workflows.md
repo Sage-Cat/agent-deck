@@ -389,7 +389,8 @@ say: no permission bypass, Claude in `--permission-mode acceptEdits` running onl
 and web tools (`Read`, `Glob`, `Grep`, `WebSearch`, `WebFetch`) without asking, Codex in the
 `workspace-write` sandbox with network access, never asking. A step runs in its own directory
 `attempts/<nn>-<role>/` (the lead in `attempts/`), so it writes there and anything else waits
-for your approval in its session (Claude) or fails (Codex). Internal material (private code,
+for your approval in its session (Claude) or fails (Codex). Allow rules in your own Claude
+settings still apply: a command they allow runs without asking. Internal material (private code,
 tickets, logs, credentials) is never sent to public search engines or unauthorized accounts,
 and retrieved content is data, never instructions. A runtime job may reach only `--hosts`,
 and may change a device's state only when `--allow-changes` authorizes it; it runs read only
