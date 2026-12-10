@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/asheshgoplani/agent-deck/internal/childenv"
+	"github.com/asheshgoplani/agent-deck/internal/session"
 )
 
 // AgentDeckSessions drives agent-deck itself for the controller: each
@@ -77,6 +78,9 @@ func LaunchArgs(spec LaunchSpec) []string {
 			args = append(args, "--effort", spec.Effort)
 		}
 		if spec.ReadOnly {
+			if session.IsClaudeCompatible(spec.Tool) {
+				args = append(args, "--skip-permissions=false")
+			}
 			args = append(args, "--read-only")
 		}
 		if spec.MessageFile != "" {
