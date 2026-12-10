@@ -602,7 +602,7 @@ func (i *Instance) buildCodexForkCommandForTarget(target *Instance, baseCommand 
 	// identities are config-defined — keep the generated fork command injection-safe.
 	envPrefix += target.agentDeckEnvAssignments(target.Tool)
 	command := target.resolveCodexCommand(baseCommand)
-	yoloFlag := codexNoDaemonFlag(command) + target.resolveCodexYoloFlag()
+	yoloFlag := codexNoDaemonFlag(command) + target.resolveCodexYoloFlag() + target.resolveCodexSandboxFlag(command)
 	modelFlag := target.resolveCodexModelFlag()
 	reasoningFlag := target.resolveCodexReasoningEffortFlag()
 	if codexHome := target.codexHomeToExport(); codexHome != "" {

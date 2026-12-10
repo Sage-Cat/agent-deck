@@ -1016,16 +1016,6 @@ func (i *Instance) resolveCodexYoloFlag() string {
 	return ""
 }
 
-// resolveCodexSandboxFlag returns the flags of the session's own sandbox
-// (CodexOptions.Sandbox), or "" when it has none or runs with --yolo.
-func (i *Instance) resolveCodexSandboxFlag() string {
-	var out string
-	for _, a := range i.GetCodexOptions().sandboxArgs(i.resolveCodexYoloFlag() != "") {
-		out += " " + shellescape.Quote(a)
-	}
-	return out
-}
-
 // codexNoDaemonFlag returns " --no-daemon" for a Codex launch command.
 //
 // Codex 0.171+ attaches the TUI by default to one shared managed daemon
@@ -1262,7 +1252,7 @@ func (i *Instance) buildCodexCommand(baseCommand string) string {
 	}
 
 	command := i.resolveCodexCommand(baseCommand)
-	yoloFlag := codexNoDaemonFlag(command) + i.resolveCodexYoloFlag() + i.resolveCodexSandboxFlag()
+	yoloFlag := codexNoDaemonFlag(command) + i.resolveCodexYoloFlag() + i.resolveCodexSandboxFlag(command)
 	modelFlag := i.resolveCodexModelFlag()
 	reasoningFlag := i.resolveCodexReasoningEffortFlag()
 	// Must be the home this launch exports (above), not the process-wide one:

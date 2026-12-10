@@ -189,17 +189,24 @@ type CodexOptions struct {
 	// nil = inherit from global config, true/false = explicit override
 	YoloMode *bool `json:"yolo_mode,omitempty"`
 	// Sandbox, when CodexSandboxWorkspaceWrite and YoloMode is not on,
-	// starts Codex in that sandbox with network access, never asking for
-	// approval; it beats the sandbox in Codex's own configuration.
+	// starts Codex in that sandbox, writing only in its working directory
+	// and never asking for approval; it beats the sandbox and the extra
+	// writable roots in Codex's own configuration. It opens the network
+	// unless that configuration decides the network itself.
 	Sandbox string `json:"sandbox,omitempty"`
 }
 
 // sandboxArgs are the flags of the session's sandbox; none under --yolo.
-func (o *CodexOptions) sandboxArgs(yolo bool) []string {
+// network opens the sandbox's network.
+func (o *CodexOptions) sandboxArgs(yolo, network bool) []string {
 	if o == nil || yolo || o.Sandbox == "" {
 		return nil
 	}
-	return []string{"--sandbox", o.Sandbox, "--ask-for-approval", "never", "--config", "sandbox_workspace_write.network_access=true"}
+	args := []string{"--sandbox", o.Sandbox, "--ask-for-approval", "never", "--config", "sandbox_workspace_write.writable_roots=[]"}
+	if network {
+		args = append(args, "--config", codexNetworkKey+"=true")
+	}
+	return args
 }
 
 // ToolName returns "codex"
@@ -219,7 +226,7 @@ func (o *CodexOptions) ToArgs() []string {
 	if o.YoloMode != nil && *o.YoloMode {
 		args = append(args, "--yolo")
 	}
-	return append(args, o.sandboxArgs(o.YoloMode != nil && *o.YoloMode)...)
+	return append(args, o.sandboxArgs(o.YoloMode != nil && *o.YoloMode, false)...)
 }
 
 // NewCodexOptions creates CodexOptions with defaults from global config
