@@ -64,7 +64,11 @@ func (c *Controller) Cancel(ctx context.Context, id string) (CancelResult, error
 	if err != nil {
 		return res, err
 	}
-	defer unlock()
+	defer func() {
+		if unlock != nil {
+			unlock()
+		}
+	}()
 	w, t, atts, err := c.load(id)
 	if err != nil {
 		return res, err
@@ -161,6 +165,11 @@ func (c *Controller) Cancel(ctx context.Context, id string) (CancelResult, error
 		}
 		return tx.AddEvent(id, "", "cancelled", res)
 	})
+	unlock()
+	unlock = nil
+	if err == nil && !c.DriverOf(w, t).Running {
+		err = c.deliverReport(ctx, w)
+	}
 	return res, err
 }
 

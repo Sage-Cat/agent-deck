@@ -46,6 +46,14 @@ func NewController(db *statedb.StateDB, profileDir, profile, exe string) *Contro
 		Exe:      exe,
 		Profile:  profile,
 		Root:     filepath.Join(profileDir, "workflows"),
+		readReportCommand: func() []string {
+			cfg, err := session.LoadUserConfig()
+			if err != nil {
+				wfLog.Warn("workflow_report_config_unavailable")
+				return nil
+			}
+			return cfg.Workflow.ReportCommand
+		},
 		RunnerCommand: func(spec string) string {
 			return ShellQuote(exe) + " workflow exec-check --spec " + ShellQuote(spec)
 		},

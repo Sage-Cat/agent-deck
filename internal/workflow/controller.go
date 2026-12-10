@@ -45,7 +45,8 @@ type Controller struct {
 	Exe     string
 	Profile string
 	// ReportCommand is an optional local destination for finished reports.
-	ReportCommand []string
+	ReportCommand     []string
+	readReportCommand func() []string
 
 	// stopSeen is when a pass first saw a step's session stopped without a
 	// report, by attempt id (see watchSubAgent).

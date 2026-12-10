@@ -391,11 +391,6 @@ func workflowRun(profile string, args []string) error {
 		}
 		return err
 	}
-	if cfg, cfgErr := session.LoadUserConfig(); cfgErr != nil {
-		fmt.Fprintln(os.Stderr, "workflow report command disabled: could not load user configuration")
-	} else {
-		c.ReportCommand = cfg.Workflow.ReportCommand
-	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	err = c.RunWorkflow(ctx, fs.Arg(0), *interval, *once)
@@ -556,8 +551,12 @@ func workflowStatus(profile string, args []string) error {
 			return err
 		}
 	}
+	reportError := c.ReportDeliveryError(w.ID)
 	if *jsonOut {
 		out := workflowJSON(w)
+		if reportError != "" {
+			out["report_delivery_error"] = reportError
+		}
 		var list []map[string]any
 		for _, a := range atts {
 			rs, _ := v.Receipts(a.ID)
@@ -615,6 +614,9 @@ func workflowStatus(profile string, args []string) error {
 		state += ", paused"
 	}
 	fmt.Printf("  state    %s, phase %s\n", state, w.Phase)
+	if reportError != "" {
+		fmt.Printf("  report delivery failed: %s\n", reportError)
+	}
 	if len(tasks) > 0 {
 		fmt.Printf("  driver   %s\n", c.DriverOf(w, tasks[0]))
 	}
