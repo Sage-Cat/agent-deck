@@ -73,6 +73,10 @@ type TaskSpec struct {
 	// Accounts is the account slot of each agent that runs on its own
 	// account, by label, frozen at creation so reruns use the same one.
 	Accounts map[string]string `json:"accounts,omitempty"`
+	// ClaudeConfigDir is the Claude config dir a new session of the
+	// workflow's group got at creation when it named no account: a Claude
+	// agent without an account runs only while that is still so.
+	ClaudeConfigDir string `json:"claude_config_dir,omitempty"`
 	// Research is a research workflow's frozen input: the question
 	// verbatim, the depth and budget, and the sources it may use.
 	Research *ResearchSpec `json:"research,omitempty"`

@@ -364,6 +364,9 @@ func getMCPInfoUncached(projectPath string) *MCPInfo {
 type resolveOpts struct {
 	inst      *Instance
 	groupPath string
+	// ignoreEnv skips CLAUDE_CONFIG_DIR, as for a session launched by a
+	// process that does not pass it on.
+	ignoreEnv bool
 }
 
 // resolveClaudeConfigDir is the single source of truth for the Claude
@@ -421,7 +424,7 @@ func resolveClaudeConfigDirUnguarded(opts resolveOpts) (path, source string) {
 				return groupDir, "group"
 			}
 		}
-		if envDir := envClaudeConfigDirIgnoringScratchLeak(); envDir != "" {
+		if envDir := envClaudeConfigDirIgnoringScratchLeak(); envDir != "" && !opts.ignoreEnv {
 			return envDir, "env"
 		}
 	} else {
@@ -438,7 +441,7 @@ func resolveClaudeConfigDirUnguarded(opts resolveOpts) (path, source string) {
 				return groupDir, "group"
 			}
 		}
-		if envDir := envClaudeConfigDirIgnoringScratchLeak(); envDir != "" {
+		if envDir := envClaudeConfigDirIgnoringScratchLeak(); envDir != "" && !opts.ignoreEnv {
 			return envDir, "env"
 		}
 	}
@@ -499,6 +502,15 @@ func AmbientClaudeConfigDir() string {
 // GetClaudeConfigDir returns the Claude config directory for the active profile.
 func GetClaudeConfigDir() string {
 	path, _ := resolveClaudeConfigDir(resolveOpts{})
+	return path
+}
+
+// NewSessionClaudeConfigDir is the Claude config dir a new session of
+// groupPath gets when it names no account, launched by a process that does
+// not pass CLAUDE_CONFIG_DIR on (as workflow launches are): the group's
+// config_dir, else the profile's, else [claude].config_dir, else ~/.claude.
+func NewSessionClaudeConfigDir(groupPath string) string {
+	path, _ := resolveClaudeConfigDir(resolveOpts{inst: &Instance{Tool: "claude", GroupPath: groupPath}, ignoreEnv: true})
 	return path
 }
 

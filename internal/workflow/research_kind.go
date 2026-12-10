@@ -227,7 +227,7 @@ func (c *Controller) createResearch(ctx context.Context, o CreateOptions, k Kind
 		return nil, err
 	}
 	specJSON, err := json.Marshal(TaskSpec{Goal: question, DoneWhen: o.DoneWhen, Kind: k.ID, Group: strings.TrimSpace(o.Group),
-		Accounts: accounts, Research: spec})
+		Accounts: accounts, ClaudeConfigDir: session.NewSessionClaudeConfigDir(group), Research: spec})
 	if err != nil {
 		return nil, fmt.Errorf("encoding task spec: %w", err)
 	}
@@ -357,11 +357,28 @@ func defaultResearchAccount(cfg *session.UserConfig, group string) string {
 	if cfg == nil {
 		return ""
 	}
-	acct, err := session.ResolveNewSessionAccount(cfg, "claude", group, nil)
+	acct, err := session.ResolveNewSessionAccountWithoutEnv(cfg, "claude", group)
 	if err != nil {
 		return "" // launch starts it on the default configuration too
 	}
 	return acct
+}
+
+// claudeAccountMoved says why a Claude step created without an account
+// would now run on another one, "" when it would not: new sessions of its
+// group got no account and the config dir dir at creation.
+func claudeAccountMoved(group, dir string) string {
+	cfg, err := session.LoadUserConfig()
+	if err != nil {
+		return "" // launch reads no account from an unreadable configuration either
+	}
+	if now := defaultResearchAccount(cfg, group); now != "" {
+		return fmt.Sprintf("new Claude sessions now get account %q, and this workflow was created when they got none", now)
+	}
+	if now := session.NewSessionClaudeConfigDir(group); dir != "" && now != dir {
+		return fmt.Sprintf("new Claude sessions now start from config dir %s, and this workflow was created when they started from %s", now, dir)
+	}
+	return ""
 }
 
 // --- the run ----------------------------------------------------------------
@@ -468,12 +485,14 @@ func (c *Controller) startResearch(ctx context.Context, k Kind, w *Workflow, t *
 		}
 	}
 	if a.Assignment.Tool == "claude" && a.Assignment.Account == "" && (a.Role != RoleLead || lead == "") {
-		// Created when a new Claude session got no account: a default set
-		// since would move this step onto it.
-		if cfg, err := session.LoadUserConfig(); err == nil {
-			if now := defaultResearchAccount(cfg, leadGroup(w, t)); now != "" {
-				return true, c.blockAttempt(w, a, ExecBlocked, fmt.Sprintf("new Claude sessions now get account %q, and this workflow was created when they got none; it does not change accounts: undo that change and retry, or cancel", now))
-			}
+		// Created when a new Claude session got no account: a default or
+		// a config dir set since would move this step onto another one.
+		spec, err := t.Spec()
+		if err != nil {
+			return false, err
+		}
+		if why := claudeAccountMoved(leadGroup(w, t), spec.ClaudeConfigDir); why != "" {
+			return true, c.blockAttempt(w, a, ExecBlocked, why+"; it does not change accounts: undo that change and retry, or cancel")
 		}
 	}
 	if err := os.MkdirAll(a.Workspace, 0o755); err != nil {
