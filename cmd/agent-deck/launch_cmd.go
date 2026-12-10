@@ -151,6 +151,7 @@ func handleLaunchCommand(profile string, args []string, inspectFlags func(*flag.
 	sandboxImage := fs.String("sandbox-image", "", "Docker image for sandbox (overrides config default)")
 	yoloMode := fs.Bool("yolo", false, "Full auto-approve for Gemini, Codex or Hermes; Kimi: Ask When Needed (middle tier)")
 	autoMode := fs.Bool("auto", false, "Kimi only: Never Ask (full auto-approve)")
+	readOnly := fs.Bool("read-only", false, "Claude or Codex: no permission bypass; the tool may write only in the session's directory (Claude: --permission-mode acceptEdits, reading and web tools allowed; Codex: workspace-write sandbox with network). Persisted")
 	claudeFlags := registerClaudeOptionFlags(fs)
 
 	// Socket isolation (v1.7.50+, issue #687). Same semantics as
@@ -222,6 +223,10 @@ func handleLaunchCommand(profile string, args []string, inspectFlags func(*flag.
 	if *capabilities {
 		writeCreationCatalog(profile, fs, *jsonOutput)
 		return
+	}
+	if err := readOnlyConflict(fs, *readOnly); err != nil {
+		NewCLIOutput(*jsonOutput, false).Error(err.Error(), ErrCodeInvalidOperation)
+		exitCLI(1)
 	}
 	validatedAdditionalPaths, pathValidationErr := validateCreationPaths(additionalPaths)
 	if pathValidationErr != nil {
@@ -755,6 +760,10 @@ func handleLaunchCommand(profile string, args []string, inspectFlags func(*flag.
 		exitCLI(1)
 	}
 	if err := applyCLIClaudeOptionFlags(newInstance, claudeFlags); err != nil {
+		out.Error(err.Error(), ErrCodeInvalidOperation)
+		exitCLI(1)
+	}
+	if err := applyCLIReadOnly(newInstance, *readOnly); err != nil {
 		out.Error(err.Error(), ErrCodeInvalidOperation)
 		exitCLI(1)
 	}

@@ -41,6 +41,13 @@ type ClaudeOptions struct {
 	// Uses a classifier model to auto-approve safe operations while blocking risky ones.
 	// Only used when SkipPermissions is false (SkipPermissions takes precedence).
 	AutoMode bool `json:"auto_mode,omitempty"`
+	// PermissionMode adds --permission-mode <mode> (ClaudePermissionAcceptEdits
+	// and the other modes Claude Code accepts). Only used when
+	// SkipPermissions is false; it beats AutoMode and AllowSkipPermissions.
+	PermissionMode string `json:"permission_mode,omitempty"`
+	// AllowedTools adds --allowedTools with these tool rules, which Claude
+	// then runs without asking.
+	AllowedTools []string `json:"allowed_tools,omitempty"`
 	// UseChrome adds --chrome flag
 	UseChrome bool `json:"use_chrome,omitempty"`
 	// UseTeammateMode adds --teammate-mode tmux flag
@@ -81,13 +88,7 @@ func (o *ClaudeOptions) ToArgs() []string {
 	}
 
 	// Permission flags (mutually exclusive, SkipPermissions takes precedence)
-	if o.SkipPermissions {
-		args = append(args, "--dangerously-skip-permissions")
-	} else if o.AutoMode {
-		args = append(args, "--permission-mode", "auto")
-	} else if o.AllowSkipPermissions {
-		args = append(args, "--allow-dangerously-skip-permissions")
-	}
+	args = append(args, o.permissionArgs()...)
 	if o.UseChrome {
 		args = append(args, "--chrome")
 	}
@@ -109,13 +110,7 @@ func (o *ClaudeOptions) ToArgsForFork() []string {
 	if o.Effort != "" {
 		args = append(args, "--effort", o.Effort)
 	}
-	if o.SkipPermissions {
-		args = append(args, "--dangerously-skip-permissions")
-	} else if o.AutoMode {
-		args = append(args, "--permission-mode", "auto")
-	} else if o.AllowSkipPermissions {
-		args = append(args, "--allow-dangerously-skip-permissions")
-	}
+	args = append(args, o.permissionArgs()...)
 	if o.UseChrome {
 		args = append(args, "--chrome")
 	}
@@ -123,6 +118,40 @@ func (o *ClaudeOptions) ToArgsForFork() []string {
 		args = append(args, "--teammate-mode", "tmux")
 	}
 
+	return args
+}
+
+// Permission modes and tool rules of a session that may only read.
+const (
+	// ClaudePermissionAcceptEdits lets Claude edit files in its working
+	// directories and asks before anything else.
+	ClaudePermissionAcceptEdits = "acceptEdits"
+	// CodexSandboxWorkspaceWrite lets Codex write only in its working
+	// directory (with network access) and never asks for more.
+	CodexSandboxWorkspaceWrite = "workspace-write"
+)
+
+// ClaudeReadOnlyTools are the tools a read-only Claude session runs without
+// asking: reading files and the web.
+var ClaudeReadOnlyTools = []string{"Read", "Glob", "Grep", "WebSearch", "WebFetch"}
+
+// permissionArgs are the permission flags, most permissive first: a
+// bypass, then an explicit mode, then auto mode, then the bypass offer.
+func (o *ClaudeOptions) permissionArgs() []string {
+	var args []string
+	switch {
+	case o.SkipPermissions:
+		args = append(args, "--dangerously-skip-permissions")
+	case o.PermissionMode != "":
+		args = append(args, "--permission-mode", o.PermissionMode)
+	case o.AutoMode:
+		args = append(args, "--permission-mode", "auto")
+	case o.AllowSkipPermissions:
+		args = append(args, "--allow-dangerously-skip-permissions")
+	}
+	if len(o.AllowedTools) > 0 {
+		args = append(args, "--allowedTools", strings.Join(o.AllowedTools, ","))
+	}
 	return args
 }
 
@@ -156,6 +185,18 @@ type CodexOptions struct {
 	// YoloMode enables --yolo flag (bypass approvals and sandbox)
 	// nil = inherit from global config, true/false = explicit override
 	YoloMode *bool `json:"yolo_mode,omitempty"`
+	// Sandbox, when CodexSandboxWorkspaceWrite and YoloMode is not on,
+	// starts Codex in that sandbox with network access, never asking for
+	// approval; it beats the sandbox in Codex's own configuration.
+	Sandbox string `json:"sandbox,omitempty"`
+}
+
+// sandboxArgs are the flags of the session's sandbox; none under --yolo.
+func (o *CodexOptions) sandboxArgs(yolo bool) []string {
+	if o == nil || yolo || o.Sandbox == "" {
+		return nil
+	}
+	return []string{"--sandbox", o.Sandbox, "--ask-for-approval", "never", "--config", "sandbox_workspace_write.network_access=true"}
 }
 
 // ToolName returns "codex"
@@ -175,7 +216,7 @@ func (o *CodexOptions) ToArgs() []string {
 	if o.YoloMode != nil && *o.YoloMode {
 		args = append(args, "--yolo")
 	}
-	return args
+	return append(args, o.sandboxArgs(o.YoloMode != nil && *o.YoloMode)...)
 }
 
 // NewCodexOptions creates CodexOptions with defaults from global config
