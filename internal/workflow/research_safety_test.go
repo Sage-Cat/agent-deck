@@ -506,6 +506,73 @@ func TestResearch_ANewDefaultAccountStopsTheLaunch(t *testing.T) {
 	}
 }
 
+// writeClaudeConfig writes the user's config and drops its cache.
+func writeClaudeConfig(t *testing.T, text string) {
+	t.Helper()
+	path, err := session.GetUserConfigPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeT(t, path, text)
+	session.ClearUserConfigCache()
+}
+
+// A Claude step with no account runs on the configuration directory new
+// sessions got when the workflow was created; when the group's, the
+// profile's or the global config_dir points elsewhere now, it waits for
+// the user instead of running on another account.
+func TestResearch_AChangedClaudeConfigDirStopsTheLaunch(t *testing.T) {
+	for name, key := range map[string]string{"group": "[groups.fixture.claude]", "global": "[claude]"} {
+		t.Run(name, func(t *testing.T) {
+			h, crew := newResearchHarness(t)
+			crew.jobs = crew.jobs[:1]
+			t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+			t.Cleanup(session.ClearUserConfigCache)
+			original, replacement := t.TempDir(), t.TempDir()
+			writeClaudeConfig(t, key+"\nconfig_dir = \""+original+"\"\n")
+			w, err := h.c.Create(context.Background(), CreateOptions{Repo: h.repo, Group: "fixture", Kind: KindResearch, Goal: researchQuestion})
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeClaudeConfig(t, key+"\nconfig_dir = \""+replacement+"\"\n")
+			w = h.run(w.ID, 10)
+			atts := h.attempts(w.ID)
+			if w.State != StateBlocked || len(h.f.launches) != 0 || !strings.Contains(atts[0].Reason, replacement) {
+				t.Fatalf("state %s, %d launches, reason %q", w.State, len(h.f.launches), atts[0].Reason)
+			}
+			// Put back, the step runs.
+			writeClaudeConfig(t, key+"\nconfig_dir = \""+original+"\"\n")
+			if _, err := h.c.Retry(context.Background(), w.ID, RetryOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			if w = h.run(w.ID, 100); w.State != StateReady {
+				t.Fatalf("state %s: %s", w.State, w.Reason)
+			}
+		})
+	}
+}
+
+// The directory is resolved as the launched session resolves it, without
+// the CLAUDE_CONFIG_DIR of the process that creates the workflow: the
+// driver and the launches never see that variable, so it must not stop
+// them.
+func TestResearch_AnAmbientClaudeConfigDirIsNotFrozen(t *testing.T) {
+	h, crew := newResearchHarness(t)
+	crew.jobs = crew.jobs[:1]
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Cleanup(session.ClearUserConfigCache)
+	writeClaudeConfig(t, "")
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	w, err := h.c.Create(context.Background(), CreateOptions{Repo: h.repo, Kind: KindResearch, Goal: researchQuestion})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	if w = h.run(w.ID, 100); w.State != StateReady {
+		t.Fatalf("state %s: %s", w.State, w.Reason)
+	}
+}
+
 // --- read only ------------------------------------------------------------------------
 
 func TestResearch_SessionsRunReadOnlyInTheirOwnDirectory(t *testing.T) {
