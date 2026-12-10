@@ -471,6 +471,17 @@ func (c *Controller) sendBack(ctx context.Context, k Kind, w *Workflow, t *Task,
 	}
 	next := c.newKindAttempt(w, t, k, len(atts)+1, RoleLead, a.Phase, k.Lead, a.CandidateCommit)
 	if k.Family == FamilyResearch {
+		run, err := c.loadResearch(t)
+		if err != nil {
+			return false, err
+		}
+		if b := run.spec.Budget; !rerunFits(b, atts, a) {
+			why += fmt.Sprintf("; the budget's %d steps leave no room to send it back", b.MaxSteps)
+			if a.Phase == PhaseDirect {
+				return true, c.skipToSynthesis(k, w, t, atts, a, why)
+			}
+			return true, c.blockAttempt(w, a, ExecBlocked, "the lead's step cannot be used ("+why+"); cancel, or create the research again with more steps")
+		}
 		next = c.newResearchAttempt(w, t, k, len(atts)+1, RoleLead, a.Phase, k.Lead, researchRef(a))
 	}
 	next.Workspace, next.Branch, next.PrevAttemptID = a.Workspace, a.Branch, a.ID

@@ -81,12 +81,14 @@ func quoteBlock(s string) string {
 
 // researchRules are the rules every research agent works under.
 func researchRules(a *Attempt, active string) string {
-	changes := "Read only. Change nothing outside your directory " + a.Workspace + " and your step directory " + a.ArtifactsDir +
+	changes := "Read only. Write nothing outside your step directory " + a.ArtifactsDir +
 		": no edits, commits or pushes in any repository, no comments or posts in trackers or chats, no state changes on any machine or device."
 	if active != "" {
 		changes = "Your job is authorized to change state, and only this: " + active +
-			". Do nothing else that changes state; leave every machine and device as usable as you found it, and record every change you made as an observation."
+			". Do nothing else that changes state; leave every machine and device as usable as you found it, and record every change you made as an observation." +
+			" On this machine, write nothing outside your step directory " + a.ArtifactsDir + "."
 	}
+	changes += " Your session runs read only: anything else that writes needs the user's approval, or fails."
 	return fmt.Sprintf(`## Rules
 
 - %s
@@ -209,7 +211,7 @@ Write %s, then stop:
  "verdict": "pass|fail", "report_sha256": "%s", "checked": ["C1", "C2"], "reopened": ["S-1a2b3c4d"],
  "findings": [{"id": "A1", "claim": "C2", "problem": "unsupported|misquoted|number|citation|history|causal|overclaim|counterevidence|alternative|wording|outcome", "detail": "...", "evidence": "E1.2", "fix": "synthesis|research", "significant": true}]}
 
-report_sha256 is the hash above: the version you audited. "checked" lists the claims you verified yourself; a claim with a finding need not be in it. Status "incomplete" when you could not check everything, saying what in summary; "blocked" only when you cannot work at all.
+report_sha256 is the hash above: the version you audited. "checked" lists the claims you verified yourself; a claim with a finding need not be in it. "reopened" lists the ids of the ledger (sources "S-…", evidence "E…") you opened again yourself; a pass of an answer with a confirmed or likely claim reopens at least one. Status "incomplete" when you could not check everything, saying what in summary; "blocked" only when you cannot work at all.
 `, c.versionPath(w, synth.ID), sha, c.acceptedPath(w, synth), ledger, accepted(RoleLead, PhasePlan), researchRules(a, ""), report, w.ID, a.ID, sha)
 	default:
 		return nil, fmt.Errorf("no research prompt for %s in phase %s", a.Role, a.Phase)
@@ -442,7 +444,7 @@ Write the answer, then %s, then stop:
  "open": [{"id": "O1", "question": "...", "why": "...", "next_action": "..."}],
  "coverage": [{"subquestion": "Q1", "status": "answered|partial|unanswered", "claims": ["C1"], "note": ""}]}
 
-Answered needs every mandatory subquestion answered. Inconclusive is a legitimate outcome: never fill a gap with a guess.
+Answered needs every mandatory subquestion answered; answered and partial need at least one confirmed or likely claim. The coverage cites only claim ids of this report: an answered subquestion cites a confirmed or likely claim, a partial one at least one claim. Inconclusive is a legitimate outcome: never fill a gap with a guess.
 `, plan, c.LedgerPath(w), orNone(gaps), c.jobsPath(w), revision, draftPath(a), language, format, researchRules(a, ""), report, w.ID, a.ID)
 }
 

@@ -23,6 +23,10 @@ type LaunchSpec struct {
 	// parent is a workflow's lead and must not see a reviewer's work
 	// before the workflow hands it over.
 	Parent string
+	// ReadOnly starts an agent session without any permission bypass, in
+	// its tool's restricted mode: it may write only in Path (launch
+	// --read-only).
+	ReadOnly bool
 }
 
 // LaunchResult is what a launch observed.

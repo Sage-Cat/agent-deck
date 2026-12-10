@@ -115,6 +115,12 @@ func (k Kind) researcher(label string) Slot {
 func (c *Controller) newResearchAttempt(w *Workflow, t *Task, k Kind, seq int, role Role, phase Phase, s Slot, ref string) *Attempt {
 	a := c.newKindAttempt(w, t, k, seq, role, phase, s, "")
 	a.BaseCommit, a.CandidateCommit = "", ""
+	// A step runs read only in its own directory, where it writes its
+	// report; the lead's directory holds the directories of all its steps.
+	a.Workspace = a.ArtifactsDir
+	if role == RoleLead {
+		a.Workspace = filepath.Dir(a.ArtifactsDir)
+	}
 	if spec, err := t.Spec(); err == nil && spec.Accounts[s.Label] != "" {
 		a.Assignment.Account = spec.Accounts[s.Label]
 	}
@@ -208,7 +214,11 @@ func (c *Controller) createResearch(ctx context.Context, o CreateOptions, k Kind
 	for _, r := range trimmed(ro.Repos) {
 		spec.Repos = append(spec.Repos, researchRepo(ctx, r, dir))
 	}
-	accounts, err := researchAccounts(o, k)
+	group := strings.TrimSpace(o.Group)
+	if group == "" {
+		group = session.GroupPathForProject(dir)
+	}
+	accounts, err := researchAccounts(o, k, group)
 	if err != nil {
 		return nil, err
 	}
@@ -289,22 +299,21 @@ func researchRepo(ctx context.Context, r, dir string) ResearchRepo {
 	return repo
 }
 
-// researchAccounts are the accounts of the research roles: the tool's
-// default unless [workflow.accounts.research] names one for a role label.
-// They are frozen at creation, so a rerun never runs on another account.
-func researchAccounts(o CreateOptions, k Kind) (map[string]string, error) {
+// researchAccounts are the accounts of the research roles: the one
+// [workflow.accounts.research] names for a role label, else for a Claude
+// role the account a new session of the workflow's group gets now
+// (defaultResearchAccount). They are frozen at creation, so neither a rerun
+// nor a later change of the default runs a role on another account.
+func researchAccounts(o CreateOptions, k Kind, group string) (map[string]string, error) {
+	cfg, cfgErr := session.LoadUserConfig()
 	given, fromConfig := o.Accounts, o.Accounts == nil
 	if fromConfig {
-		cfg, err := session.LoadUserConfig()
-		if err != nil {
-			return nil, fmt.Errorf("reading the configuration: %w", err)
+		if cfgErr != nil {
+			return nil, fmt.Errorf("reading the configuration: %w", cfgErr)
 		}
 		if cfg != nil {
 			given = cfg.Workflow.Accounts[k.ID]
 		}
-	}
-	if len(given) == 0 {
-		return nil, nil
 	}
 	slots := map[string]Slot{}
 	for _, s := range append([]Slot{k.Lead, k.Analyst, k.Synthesizer, k.Auditor}, k.Peers...) {
@@ -326,7 +335,33 @@ func researchAccounts(o CreateOptions, k Kind) (map[string]string, error) {
 		}
 		out[label] = acct
 	}
+	if def := defaultResearchAccount(cfg, group); def != "" {
+		for label, s := range slots {
+			if out[label] == "" && s.Assignment.Tool == "claude" {
+				out[label] = def
+			}
+		}
+	}
+	if len(out) == 0 {
+		return nil, nil
+	}
 	return out, nil
+}
+
+// defaultResearchAccount is the account `agent-deck launch` gives a new
+// Claude session of the group when none is named: [claude].default_account,
+// or the logged-in account when the default configuration has no login
+// (session.ResolveNewSessionAccount); "" when it starts the session on the
+// default configuration.
+func defaultResearchAccount(cfg *session.UserConfig, group string) string {
+	if cfg == nil {
+		return ""
+	}
+	acct, err := session.ResolveNewSessionAccount(cfg, "claude", group, nil)
+	if err != nil {
+		return "" // launch starts it on the default configuration too
+	}
+	return acct
 }
 
 // --- the run ----------------------------------------------------------------
@@ -387,6 +422,9 @@ func (c *Controller) stepResearch(ctx context.Context, w *Workflow, t *Task, att
 	if changed, err := c.syncKindState(w, atts); changed || err != nil {
 		return changed, err
 	}
+	if released, err := c.releaseEndedLeases(ctx, w, atts); released || err != nil {
+		return released, err
+	}
 	run, err := c.loadResearch(t)
 	if err != nil {
 		return false, err
@@ -429,6 +467,15 @@ func (c *Controller) startResearch(ctx context.Context, k Kind, w *Workflow, t *
 			return true, c.blockAttempt(w, a, ExecBlocked, errLeadDeleted.Error())
 		}
 	}
+	if a.Assignment.Tool == "claude" && a.Assignment.Account == "" && (a.Role != RoleLead || lead == "") {
+		// Created when a new Claude session got no account: a default set
+		// since would move this step onto it.
+		if cfg, err := session.LoadUserConfig(); err == nil {
+			if now := defaultResearchAccount(cfg, leadGroup(w, t)); now != "" {
+				return true, c.blockAttempt(w, a, ExecBlocked, fmt.Sprintf("new Claude sessions now get account %q, and this workflow was created when they got none; it does not change accounts: undo that change and retry, or cancel", now))
+			}
+		}
+	}
 	if err := os.MkdirAll(a.Workspace, 0o755); err != nil {
 		return true, c.blockAttempt(w, a, ExecBlocked, "preparing the step's directory: "+err.Error())
 	}
@@ -458,7 +505,7 @@ func (c *Controller) startResearch(ctx context.Context, k Kind, w *Workflow, t *
 		return c.sendLead(ctx, w, a, lead, path)
 	}
 	ls := LaunchSpec{Path: a.Workspace, Tool: a.Assignment.Tool, Account: a.Assignment.Account, Model: a.Assignment.Model,
-		Effort: a.Assignment.Effort, MessageFile: path, Parent: lead}
+		Effort: a.Assignment.Effort, MessageFile: path, Parent: lead, ReadOnly: true}
 	if a.Role == RoleLead {
 		ls.Parent, ls.Group = "", leadGroup(w, t)
 	}
@@ -530,7 +577,7 @@ func (c *Controller) observeResearch(ctx context.Context, k Kind, w *Workflow, t
 		var r AuditReport
 		r, err = ReadAuditReport(path, a)
 		if err == nil && r.Status != "blocked" {
-			err = c.checkAuditOf(w, atts, a, r)
+			err = c.checkAuditOf(w, run, atts, a, r)
 		}
 		status, summary, accepted = r.Status, r.Summary, r
 	case a.Phase == PhasePlan:
@@ -551,7 +598,9 @@ func (c *Controller) observeResearch(ctx context.Context, k Kind, w *Workflow, t
 		return false, fmt.Errorf("no research step for %s in phase %s", a.Role, a.Phase)
 	}
 	if a.Role != RoleLead {
-		end := func(reason string) error { return c.closeResearchStep(ctx, k, w, t, atts, a, reason, true) }
+		end := func(reason string) error {
+			return c.closeResearchStep(ctx, k, w, t, run.spec.Budget, atts, a, reason, true)
+		}
 		switch {
 		case errors.Is(err, ErrNoReport):
 			return c.watchSubAgent(ctx, w, a, end)
@@ -560,7 +609,7 @@ func (c *Controller) observeResearch(ctx context.Context, k Kind, w *Workflow, t
 		case status == "blocked" && a.Role != RoleResearcher:
 			// The agent saw why it cannot go on; running it again would
 			// meet the same wall.
-			return true, c.closeResearchStep(ctx, k, w, t, atts, a, "it could not go on: "+summary, false)
+			return true, c.closeResearchStep(ctx, k, w, t, run.spec.Budget, atts, a, "it could not go on: "+summary, false)
 		}
 	} else {
 		switch {
@@ -587,12 +636,19 @@ func (c *Controller) observeResearch(ctx context.Context, k Kind, w *Workflow, t
 	case status == "blocked": // a researcher that could not go on: what it found still counts
 		verdict, reason = AccInconclusive, "it could not go on: "+summary
 	}
+	// A job that changes a device keeps its lease while its agent is still
+	// in its turn (a report read once it settled): releaseEndedLeases frees
+	// it when the turn is over.
+	free := true
+	if job := run.byID[researchRef(a)]; a.Role == RoleResearcher && job != nil && job.Request.Active {
+		free = c.stepIdle(ctx, a)
+	}
 	err = c.Store.Update(func(tx *Tx) error {
 		a.ExecState, a.Verdict, a.FinishedAt, a.Reason = ExecFinished, verdict, c.now(), reason
 		if err := tx.UpdateAttempt(a); err != nil {
 			return err
 		}
-		if err := releaseLeases(tx, a.ID); err != nil {
+		if err := releaseOrKeep(tx, w, a, !free, "its agent is still in its turn"); err != nil {
 			return err
 		}
 		return tx.AddEvent(w.ID, a.ID, "finished", map[string]any{"role": a.Role, "phase": a.Phase, "ref": researchRef(a),
@@ -606,45 +662,178 @@ func (c *Controller) observeResearch(ctx context.Context, k Kind, w *Workflow, t
 }
 
 // closeResearchStep ends a step under the lead that gave no usable report
-// and stops its session. It runs once more when rerun allows and it has not
-// already; after that a job fails (the wave goes on without it) and any
-// other step blocks the workflow: it cannot go on without it.
-func (c *Controller) closeResearchStep(ctx context.Context, k Kind, w *Workflow, t *Task, atts []*Attempt, a *Attempt, reason string, rerun bool) error {
-	if a.SessionID != "" {
-		if err := c.Sessions.Stop(ctx, a.SessionID); err != nil {
-			wfLog.Warn("workflow_substep_stop_failed", slog.String("attempt", a.ID), slog.String("error", err.Error()))
+// and stops its session. It runs once more when rerun allows, it has not
+// already and the step budget has room for it; after that a job fails (the
+// wave goes on without it), an analysis the budget cannot repeat gives way
+// to the synthesis, and any other step blocks the workflow: it cannot go
+// on without it. A device lease stays with the step until its session is
+// known to be gone (releaseEndedLeases).
+func (c *Controller) closeResearchStep(ctx context.Context, k Kind, w *Workflow, t *Task, b ResearchBudget, atts []*Attempt, a *Attempt, reason string, rerun bool) error {
+	stopped := c.stopStep(ctx, a)
+	release := func(tx *Tx) error {
+		return releaseOrKeep(tx, w, a, !stopped, "its session is not known to be stopped")
+	}
+	noRoom := false
+	if rerun && !researchRanTwice(atts, a) {
+		if !rerunFits(b, atts, a) {
+			noRoom = true
+			reason += fmt.Sprintf("; the budget's %d steps leave no room to run it again", b.MaxSteps)
+		} else {
+			next := c.newResearchAttempt(w, t, k, len(atts)+1, a.Role, a.Phase, k.slotOf(a), researchRef(a))
+			next.PrevAttemptID, next.SubjectAttemptID = a.ID, a.SubjectAttemptID
+			return c.Store.Update(func(tx *Tx) error {
+				a.ExecState, a.Verdict, a.FinishedAt, a.Reason = ExecFailed, AccInconclusive, c.now(), ranOnceMore+reason
+				if err := tx.UpdateAttempt(a); err != nil {
+					return err
+				}
+				if err := release(tx); err != nil {
+					return err
+				}
+				if err := tx.InsertAttempt(next); err != nil {
+					return err
+				}
+				return tx.AddEvent(w.ID, next.ID, "rerun", map[string]any{"of": a.ID, "why": reason})
+			})
 		}
 	}
-	if rerun && !researchRanTwice(atts, a) {
-		next := c.newResearchAttempt(w, t, k, len(atts)+1, a.Role, a.Phase, k.slotOf(a), researchRef(a))
-		next.PrevAttemptID, next.SubjectAttemptID = a.ID, a.SubjectAttemptID
-		return c.Store.Update(func(tx *Tx) error {
-			a.ExecState, a.Verdict, a.FinishedAt, a.Reason = ExecFailed, AccInconclusive, c.now(), ranOnceMore+reason
-			if err := tx.UpdateAttempt(a); err != nil {
-				return err
-			}
-			if err := releaseLeases(tx, a.ID); err != nil {
-				return err
-			}
-			if err := tx.InsertAttempt(next); err != nil {
-				return err
-			}
-			return tx.AddEvent(w.ID, next.ID, "rerun", map[string]any{"of": a.ID, "why": reason})
-		})
-	}
-	if a.Role == RoleResearcher {
+	switch {
+	case a.Role == RoleResearcher:
 		return c.Store.Update(func(tx *Tx) error {
 			a.ExecState, a.Verdict, a.FinishedAt, a.Reason = ExecFailed, AccInconclusive, c.now(), "the job failed: "+reason
 			if err := tx.UpdateAttempt(a); err != nil {
 				return err
 			}
-			if err := releaseLeases(tx, a.ID); err != nil {
+			if err := release(tx); err != nil {
 				return err
 			}
 			return tx.AddEvent(w.ID, a.ID, "job_failed", map[string]any{"job": researchRef(a), "why": reason})
 		})
+	case noRoom && a.Role == RoleAnalyst:
+		return c.skipToSynthesis(k, w, t, atts, a, reason)
+	case noRoom:
+		return c.blockAttempt(w, a, ExecBlocked, "the "+k.slotOf(a).Name+" step gave no usable report ("+reason+"); cancel, or create the research again with more steps")
 	}
 	return c.blockAttempt(w, a, ExecBlocked, "the "+k.slotOf(a).Name+" step gave no usable report ("+reason+"); retry runs it again, or cancel")
+}
+
+// stepsAfter is how many steps must still fit after a's step for the
+// workflow to reach an audited answer: the synthesis and its audits, after
+// the plan a job and after the analysis the lead's decision. The analysis
+// and the lead's decision are not needed: when they do not fit, the
+// synthesis comes first.
+func stepsAfter(b ResearchBudget, atts []*Attempt, a *Attempt) int {
+	left := reserveLeft(b, atts)
+	switch {
+	case a.Role == RoleLead && a.Phase == PhasePlan, a.Role == RoleAnalyst:
+		return 1 + left
+	case a.Role == RoleSynthesizer: // its round is in the reserve
+		return max(0, left-1)
+	}
+	return left
+}
+
+// rerunFits reports whether a's step may run once more within the step
+// budget.
+func rerunFits(b ResearchBudget, atts []*Attempt, a *Attempt) bool {
+	return len(atts)+1+stepsAfter(b, atts, a) <= b.MaxSteps
+}
+
+// skipToSynthesis ends a step the synthesis can go without (the analysis
+// or the lead's decision) that the budget cannot run again, and starts the
+// synthesis, recording why research stopped.
+func (c *Controller) skipToSynthesis(k Kind, w *Workflow, t *Task, atts []*Attempt, a *Attempt, reason string) error {
+	a.ExecState, a.Verdict, a.FinishedAt, a.Reason = ExecFailed, AccInconclusive, c.now(), reason
+	stop := &researchStop{Code: StopBudget, By: "controller", Step: a.ID,
+		Detail: "the " + k.slotOf(a).Name + " step gave no usable report (" + reason + ")"}
+	next := c.newResearchAttempt(w, t, k, len(atts)+1, RoleSynthesizer, PhaseSynthesize, k.Synthesizer, fmt.Sprintf("r%d", synthRounds(atts)+1))
+	_, err := c.nextResearch(w, t, PhaseSynthesize, stop, next, a)
+	return err
+}
+
+// stopStep stops a step's session and reports whether it is known to be
+// gone.
+func (c *Controller) stopStep(ctx context.Context, a *Attempt) bool {
+	if a.SessionID == "" {
+		return true
+	}
+	if err := c.Sessions.Stop(ctx, a.SessionID); err != nil {
+		wfLog.Warn("workflow_substep_stop_failed", slog.String("attempt", a.ID), slog.String("error", err.Error()))
+		return false
+	}
+	info, err := c.Sessions.Info(ctx, a.SessionID)
+	if err != nil {
+		wfLog.Warn("workflow_substep_info_failed", slog.String("attempt", a.ID), slog.String("error", err.Error()))
+		return false
+	}
+	return sessionEnded(info)
+}
+
+// stepIdle reports whether a finished step's agent is done: its turn is
+// over or its session gone.
+func (c *Controller) stepIdle(ctx context.Context, a *Attempt) bool {
+	if a.SessionID == "" {
+		return true
+	}
+	info, err := c.Sessions.Info(ctx, a.SessionID)
+	if err != nil {
+		wfLog.Warn("workflow_substep_info_failed", slog.String("attempt", a.ID), slog.String("error", err.Error()))
+		return false
+	}
+	return sessionEnded(info) || sessionTurnOver(info)
+}
+
+// releaseOrKeep releases a step's leases or, when keep, records each one
+// it keeps for releaseEndedLeases.
+func releaseOrKeep(tx *Tx, w *Workflow, a *Attempt, keep bool, why string) error {
+	if !keep {
+		return releaseLeases(tx, a.ID)
+	}
+	leases, err := tx.Leases()
+	if err != nil {
+		return err
+	}
+	for _, l := range leases {
+		if l.AttemptID == a.ID {
+			if err := tx.AddEvent(w.ID, a.ID, "lease_kept", map[string]any{"resource": l.Resource, "why": why}); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// releaseEndedLeases releases a device lease that a research step kept
+// after it ended, once its agent can no longer act: a finished step's turn
+// is over, any other step's session is stopped. Until then it stops that
+// session again on every pass. It runs while the workflow is ready or
+// blocked too; Cancel takes over after that.
+func (c *Controller) releaseEndedLeases(ctx context.Context, w *Workflow, atts []*Attempt) (bool, error) {
+	leases, err := c.Store.View().Leases()
+	if err != nil {
+		return false, err
+	}
+	for _, l := range leases {
+		a := byID(atts, l.AttemptID)
+		if l.WorkflowID != w.ID || a == nil || (!a.ExecState.Terminal() && a.ExecState != ExecBlocked) {
+			continue
+		}
+		gone := false
+		if a.ExecState == ExecFinished {
+			gone = c.stepIdle(ctx, a)
+		} else {
+			gone = c.stopStep(ctx, a)
+		}
+		if !gone {
+			continue
+		}
+		return true, c.Store.Update(func(tx *Tx) error {
+			if err := releaseLeases(tx, a.ID); err != nil {
+				return err
+			}
+			return tx.AddEvent(w.ID, a.ID, "lease_released", map[string]any{"why": "its agent can no longer act"})
+		})
+	}
+	return false, nil
 }
 
 // researchRanTwice reports whether a's step already ran once more: the same
@@ -774,7 +963,7 @@ func (c *Controller) versionSHA(w *Workflow, synthID string) (string, []byte, er
 }
 
 // checkAuditOf checks an audit against the version it was given.
-func (c *Controller) checkAuditOf(w *Workflow, atts []*Attempt, a *Attempt, r AuditReport) error {
+func (c *Controller) checkAuditOf(w *Workflow, run *researchRun, atts []*Attempt, a *Attempt, r AuditReport) error {
 	synth := byID(atts, a.SubjectAttemptID)
 	if synth == nil {
 		return fmt.Errorf("the synthesis %s it audits is missing", a.SubjectAttemptID)
@@ -787,7 +976,7 @@ func (c *Controller) checkAuditOf(w *Workflow, atts []*Attempt, a *Attempt, r Au
 	if err := readJSONLoose(c.acceptedPath(w, synth), &s); err != nil {
 		return fmt.Errorf("reading the synthesis it audits: %w", err)
 	}
-	return checkAudit(r, sha, s.Claims)
+	return checkAudit(r, sha, s.Claims, c.researchLedger(w, run, atts))
 }
 
 // --- the ledger -------------------------------------------------------------
@@ -942,16 +1131,23 @@ func (c *Controller) advanceResearch(ctx context.Context, k Kind, w *Workflow, t
 				continue
 			}
 			last = ja[len(ja)-1]
-			var f FindingsReport
-			if last.ExecState == ExecFinished && readJSONLoose(c.acceptedPath(w, last), &f) == nil && f.Status != "blocked" {
+			// Every accepted report counts, a blocked one too: a source
+			// that cannot be reached is a finding the analysis and the
+			// lead weigh.
+			if last.ExecState == ExecFinished {
 				usable++
 			}
 		}
 		if usable == 0 && last != nil {
-			return true, c.blockAttempt(w, last, ExecBlocked, fmt.Sprintf("no job of wave %d gave usable findings (the last: %s); retry runs this job again, or cancel",
+			return true, c.blockAttempt(w, last, ExecBlocked, fmt.Sprintf("no job of wave %d gave a usable report (the last: %s); retry runs this job again, or cancel",
 				wave, orNone(last.Reason)))
 		}
 		c.writeLedger(w, run, atts)
+		if b := run.spec.Budget; len(atts)+2+reserveLeft(b, atts) > b.MaxSteps {
+			stop := &researchStop{Code: StopBudget, By: "controller", Step: last.ID,
+				Detail: fmt.Sprintf("the budget's %d steps leave no room for the analysis and the lead's decision before the synthesis and its audits", b.MaxSteps)}
+			return c.nextResearch(w, t, PhaseSynthesize, stop, step(RoleSynthesizer, PhaseSynthesize, k.Synthesizer, ref("r", synthRounds(atts)+1)))
+		}
 		return c.nextResearch(w, t, PhaseAnalyze, nil, step(RoleAnalyst, PhaseAnalyze, k.Analyst, ref("w", wave)))
 	case PhaseAnalyze:
 		if lastFinished(atts, RoleAnalyst, PhaseAnalyze) == nil {
@@ -1006,14 +1202,20 @@ func (c *Controller) advanceResearch(ctx context.Context, k Kind, w *Workflow, t
 }
 
 // nextResearch moves to a phase with its first step, recording why
-// research stopped when it did.
-func (c *Controller) nextResearch(w *Workflow, t *Task, phase Phase, stop *researchStop, a *Attempt) (bool, error) {
+// research stopped when it did; ended are steps whose end it writes in the
+// same transaction.
+func (c *Controller) nextResearch(w *Workflow, t *Task, phase Phase, stop *researchStop, a *Attempt, ended ...*Attempt) (bool, error) {
 	if stop != nil {
 		if err := c.writeStop(w, *stop); err != nil {
 			return false, err
 		}
 	}
 	return true, c.Store.Update(func(tx *Tx) error {
+		for _, e := range ended {
+			if err := tx.UpdateAttempt(e); err != nil {
+				return err
+			}
+		}
 		w.Phase, t.Phase = phase, phase
 		if err := tx.UpdateWorkflow(w); err != nil {
 			return err
@@ -1197,10 +1399,20 @@ func (c *Controller) retryResearch(ctx context.Context, w *Workflow, t *Task, at
 			return nil, errors.New("the lead's session has ended; start it again in agent-deck (it keeps its conversation), then retry")
 		}
 	}
+	if b := run.spec.Budget; !rerunFits(b, atts, old) {
+		return nil, fmt.Errorf("the budget's %d steps leave no room to run step %s again and still synthesize and audit the answer; cancel, or create the research again with more steps",
+			b.MaxSteps, old.ID)
+	}
+	stopped := true
 	if old.Role != RoleLead && old.SessionID != "" {
 		if err := c.Sessions.Stop(ctx, old.SessionID); err != nil {
 			return nil, fmt.Errorf("stopping %s: %w", old.SessionTitle, err)
 		}
+		info, err := c.Sessions.Info(ctx, old.SessionID)
+		if err != nil {
+			return nil, fmt.Errorf("checking whether %s stopped: %w", old.SessionTitle, err)
+		}
+		stopped = sessionEnded(info)
 	}
 	next := c.newResearchAttempt(w, t, k, len(atts)+1, old.Role, old.Phase, k.slotOf(old), researchRef(old))
 	next.PrevAttemptID, next.SubjectAttemptID = old.ID, old.SubjectAttemptID
@@ -1217,8 +1429,10 @@ func (c *Controller) retryResearch(ctx context.Context, w *Workflow, t *Task, at
 				return err
 			}
 		}
-		if err := releaseLeases(tx, old.ID); err != nil {
-			return err
+		if stopped { // else releaseEndedLeases frees it once the session is gone
+			if err := releaseLeases(tx, old.ID); err != nil {
+				return err
+			}
 		}
 		if err := tx.InsertAttempt(next); err != nil {
 			return err

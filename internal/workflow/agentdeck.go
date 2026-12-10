@@ -76,6 +76,9 @@ func LaunchArgs(spec LaunchSpec) []string {
 		if spec.Effort != "" {
 			args = append(args, "--effort", spec.Effort)
 		}
+		if spec.ReadOnly {
+			args = append(args, "--read-only")
+		}
 		if spec.MessageFile != "" {
 			args = append(args, "--message-file", spec.MessageFile, "--no-assert-done")
 		}

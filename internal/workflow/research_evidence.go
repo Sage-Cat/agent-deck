@@ -723,8 +723,10 @@ func checkCoverage(cov []QuestionCoverage, l Ledger, all bool) error {
 
 // checkSynthesis checks the synthesis against the evidence: every claim has
 // a class and rests on evidence that exists; a confirmed claim rests on at
-// least one direct observation; answered needs every mandatory subquestion
-// answered.
+// least one direct observation; the coverage cites only claims the answer
+// makes, an answered subquestion a confirmed or likely one; answered needs
+// every mandatory subquestion answered, and answered or partial at least
+// one confirmed or likely claim.
 func checkSynthesis(r SynthesisReport, l Ledger) error {
 	switch r.Outcome {
 	case OutcomeAnswered, OutcomePartial, OutcomeInconclusive:
@@ -788,6 +790,34 @@ func checkSynthesis(r SynthesisReport, l Ledger) error {
 	if err := checkCoverage(r.Coverage, l, true); err != nil {
 		return err
 	}
+	strong := map[string]bool{}
+	for _, c := range r.Claims {
+		strong[c.ID] = c.Class == ClassConfirmed || c.Class == ClassLikely
+	}
+	for _, cv := range r.Coverage {
+		supported := false
+		for _, id := range cv.Claims {
+			if !ids[id] {
+				return fmt.Errorf("coverage of %s names claim %s, which the answer does not make", cv.Subquestion, id)
+			}
+			supported = supported || strong[id]
+		}
+		switch {
+		case cv.Status == "answered" && !supported:
+			return fmt.Errorf("coverage of %s is answered without a confirmed or likely claim", cv.Subquestion)
+		case cv.Status == "partial" && len(cv.Claims) == 0:
+			return fmt.Errorf("coverage of %s is partial without a claim", cv.Subquestion)
+		}
+	}
+	if r.Outcome == OutcomeAnswered || r.Outcome == OutcomePartial {
+		supported := false
+		for _, ok := range strong {
+			supported = supported || ok
+		}
+		if !supported {
+			return fmt.Errorf("the outcome is %s without a confirmed or likely claim; with no supported claim it is inconclusive", r.Outcome)
+		}
+	}
 	if r.Outcome == OutcomeAnswered {
 		for _, c := range r.Coverage {
 			if mandatory(l, c.Subquestion) && c.Status != "answered" {
@@ -809,8 +839,11 @@ func mandatory(l Ledger, id string) bool {
 
 // checkAudit checks an audit against the version it was given: it names
 // that version's hash, every confirmed or likely claim was checked or has a
-// finding, and a pass has no significant finding.
-func checkAudit(r AuditReport, version string, claims []Claim) error {
+// finding, it checked only claims the answer makes and reopened only
+// sources and evidence of the ledger, and a pass has no significant
+// finding and, when the answer has a confirmed or likely claim, reopened
+// at least one source or evidence entry.
+func checkAudit(r AuditReport, version string, claims []Claim, l Ledger) error {
 	if r.ReportSHA256 != version {
 		return fmt.Errorf("it audited version %q, not the version it was given (%s)", r.ReportSHA256, version)
 	}
@@ -835,21 +868,44 @@ func checkAudit(r AuditReport, version string, claims []Claim) error {
 		}
 		found[f.Claim] = true
 	}
+	checked := map[string]bool{}
+	for _, id := range r.Checked {
+		if !known[id] {
+			return fmt.Errorf("it checked claim %q, which the answer does not have", id)
+		}
+		checked[id] = true
+	}
+	inLedger := map[string]bool{}
+	for _, s := range l.Sources {
+		inLedger[s.ID] = true
+	}
+	for _, e := range l.Evidence {
+		inLedger[e.ID] = true
+	}
+	for _, id := range r.Reopened {
+		if !inLedger[id] {
+			return fmt.Errorf("it reopened %q, which is no source or evidence of the ledger", id)
+		}
+	}
 	if r.Status != "done" {
 		return nil
 	}
-	checked := map[string]bool{}
-	for _, id := range r.Checked {
-		checked[id] = true
-	}
 	var missing []string
+	supported := false
 	for _, c := range claims {
-		if (c.Class == ClassConfirmed || c.Class == ClassLikely) && !checked[c.ID] && !found[c.ID] {
+		if c.Class != ClassConfirmed && c.Class != ClassLikely {
+			continue
+		}
+		supported = true
+		if !checked[c.ID] && !found[c.ID] {
 			missing = append(missing, c.ID)
 		}
 	}
 	if len(missing) > 0 {
 		return fmt.Errorf("it did not check claims %s", strings.Join(missing, ", "))
+	}
+	if supported && r.Verdict == AuditPass && len(r.Reopened) == 0 {
+		return fmt.Errorf("the verdict is pass, yet it reopened no source or evidence of the claims it checked")
 	}
 	return nil
 }

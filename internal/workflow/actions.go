@@ -125,12 +125,50 @@ func (c *Controller) Cancel(ctx context.Context, id string) (CancelResult, error
 			res.Stopped = append(res.Stopped, a.SessionID)
 		}
 	}
+	// A research step that ended while its session could not be confirmed
+	// stopped kept its device lease: it goes once that session is gone.
+	ended := map[string]bool{}
+	if IsResearchKind(t.Kind) {
+		held, err := c.Store.View().Leases()
+		if err != nil {
+			return res, err
+		}
+		for _, l := range held {
+			a := byID(atts, l.AttemptID)
+			if l.WorkflowID != w.ID || a == nil || !a.ExecState.Terminal() {
+				continue // a step still running or blocked was stopped above
+			}
+			gone := true
+			if a.SessionID != "" {
+				info, err := c.Sessions.Info(ctx, a.SessionID)
+				if err != nil {
+					return res, fmt.Errorf("checking whether %s stopped: %w", a.SessionTitle, err)
+				}
+				gone = sessionEnded(info)
+			}
+			ended[a.ID] = gone
+		}
+	}
 	err = c.Store.Update(func(tx *Tx) error {
 		leases, err := tx.Leases()
 		if err != nil {
 			return err
 		}
 		for _, a := range atts {
+			if gone, ok := ended[a.ID]; ok {
+				for _, l := range leases {
+					switch {
+					case l.AttemptID != a.ID:
+					case gone:
+						if err := tx.ReleaseLease(l.Resource, a.ID); err != nil {
+							return err
+						}
+						res.Released = append(res.Released, l.Resource)
+					default:
+						res.Kept = append(res.Kept, l.Resource)
+					}
+				}
+			}
 			if a.ExecState.Terminal() {
 				continue
 			}
