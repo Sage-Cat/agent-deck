@@ -632,8 +632,8 @@ func workflowStatus(profile string, args []string) error {
 		fmt.Printf("  repo     %s  (target %s since its base %s, merge base %s)\n", w.RepoPath, w.TargetRef, spec.Against, shortCommit(w.BaseCommit))
 	case len(tasks) > 0 && workflow.IsWritingKind(tasks[0].Kind):
 		fmt.Printf("  repo     %s  (manuscript %s, base %s)\n", w.RepoPath, w.TargetRef, shortCommit(w.BaseCommit))
-	case len(tasks) > 0 && workflow.IsResearchKind(tasks[0].Kind):
-		fmt.Printf("  dir      %s  (research, outside git)\n", w.RepoPath)
+	case len(tasks) > 0 && !workflow.KindNeeds(tasks[0].Kind).Git:
+		fmt.Printf("  dir      %s  (%s, outside git)\n", w.RepoPath, tasks[0].Kind)
 	default:
 		fmt.Printf("  repo     %s  (target %s, base %s)\n", w.RepoPath, w.TargetRef, shortCommit(w.BaseCommit))
 	}

@@ -111,8 +111,8 @@ func (r Report) Markdown() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Workflow %s — %s\n\n", r.WorkflowID, r.Title)
 	switch {
-	case IsResearchKind(r.Kind):
-		fmt.Fprintf(&b, "- Directory: `%s` (research needs no repository)\n", r.Repo)
+	case !KindNeeds(r.Kind).Git:
+		fmt.Fprintf(&b, "- Directory: `%s` (%s needs no repository)\n", r.Repo, r.Kind)
 	case r.BaseCommit == "" && IsReviewKind(r.Kind):
 		fmt.Fprintf(&b, "- Repository: `%s`, subject: %s (reviewed as it is, no diff)\n", r.Repo, ReviewSubject(r.Target))
 	default:

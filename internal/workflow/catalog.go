@@ -256,6 +256,15 @@ func IsResearchKind(id string) bool { return familyOf(id) == FamilyResearch }
 // IsCodeKind reports whether a task kind is the built-in code workflow.
 func IsCodeKind(id string) bool { return familyOf(id) == FamilyCode }
 
+// KindNeeds returns what a task kind needs to run. A kind with chosen roles
+// (feature, bugfix, ...) works on a branch, checks it and commits.
+func KindNeeds(id string) Requirements {
+	if k, ok := LookupKind(id); ok {
+		return k.Needs
+	}
+	return Requirements{Git: true, Target: true, Checks: true, Commit: true}
+}
+
 // RunsSteps reports whether a task kind is a built-in workflow whose lead
 // runs several steps at once, each retried on its own, and whose result
 // is result.md: a review, a writing or a research workflow.

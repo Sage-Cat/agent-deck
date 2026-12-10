@@ -583,7 +583,7 @@ func (p *WorkflowPanel) diffCmd(v workflow.View) tea.Cmd {
 		p.setStatus("a review has no diff of its own; its result lists the findings", true)
 		return nil
 	}
-	if workflow.IsResearchKind(v.Kind) {
+	if !workflow.KindNeeds(v.Kind).Git {
 		p.setStatus("a research workflow works outside git and has no diff; its answer is result.md", true)
 		return nil
 	}
@@ -872,7 +872,7 @@ func (p *WorkflowPanel) hints(v *workflow.View, width int) string {
 			pause = "p resume"
 		}
 		kind := v != nil && workflowBuiltIn(v.Kind)
-		diff := v != nil && !workflow.IsReviewKind(v.Kind) && !workflow.IsResearchKind(v.Kind)
+		diff := v != nil && !workflow.IsReviewKind(v.Kind) && workflow.KindNeeds(v.Kind).Git
 		steps := v != nil && len(workflowStuckSteps(*v)) > 1
 		if v != nil && workflow.IsResearchKind(v.Kind) {
 			steps = len(workflowResearchSteps(*v, p.details[v.Workflow.ID])) > 1

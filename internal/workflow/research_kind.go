@@ -146,7 +146,7 @@ func (c *Controller) createResearch(ctx context.Context, o CreateOptions, k Kind
 		return nil, fmt.Errorf("a research workflow needs a question")
 	}
 	switch {
-	case strings.TrimSpace(o.TargetRef) != "":
+	case !k.Needs.Target && strings.TrimSpace(o.TargetRef) != "":
 		return nil, fmt.Errorf("a research workflow has no target: ask the question and name its sources instead")
 	case strings.TrimSpace(o.Rules) != "" || len(o.Materials) > 0:
 		return nil, fmt.Errorf("rules and materials are for a writing workflow; name a research workflow's documents as paths")

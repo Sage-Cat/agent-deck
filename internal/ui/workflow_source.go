@@ -92,7 +92,7 @@ func (s controllerSource) Create(ctx context.Context, o workflow.CreateOptions) 
 }
 
 func (s controllerSource) Diff(ctx context.Context, v workflow.View) (string, error) {
-	if workflow.IsResearchKind(v.Kind) {
+	if !workflow.KindNeeds(v.Kind).Git {
 		return "", errors.New("a research workflow works outside git and has no diff; its answer is " + v.ResultPath)
 	}
 	cand := workflowCandidate(v)
