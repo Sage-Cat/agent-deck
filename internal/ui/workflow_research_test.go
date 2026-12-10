@@ -172,3 +172,18 @@ func TestWorkflowPanel_ResearchStepsOpenRetryAndNoDiff(t *testing.T) {
 	}
 	assertContains(t, stripAnsi(p.View()), "no diff")
 }
+
+// With no session selected the directory is empty: the question alone
+// creates the research, which starts from the current directory as the CLI
+// does.
+func TestWorkflowDialog_ResearchNeedsNoDirectory(t *testing.T) {
+	d := newWorkflowDialog(wfResearchKind(t), "")
+	wfTypeInto(d, wfFieldGoal, "What caused the change?")
+	o, err := d.options()
+	if err != nil {
+		t.Fatalf("the question alone: %v", err)
+	}
+	if o.Repo != "" || o.Goal != "What caused the change?" {
+		t.Errorf("options %+v", o)
+	}
+}
