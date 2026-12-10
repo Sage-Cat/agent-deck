@@ -1,6 +1,10 @@
 package send
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/asheshgoplani/agent-deck/internal/tmux"
+)
 
 // Codex composer introspection for the composer-draft guard (issues #1409,
 // #2536).
@@ -9,6 +13,8 @@ import "strings"
 // the frame (see codexCells). Wrapped and multi-line input continues on rows
 // indented two columns, and the model/context footer under the composer is
 // indented the same way, so the cell's final row is the footer, never input.
+// Codex 0.175 frames the composer with a bare rule below it, and the footer
+// moves under that rule: the cell then ends at the rule and has no footer.
 //
 // An empty composer shows a placeholder in the input row, rendered with the
 // SGR dim attribute ("Ask Codex to do anything", or one of the rotating
@@ -57,6 +63,7 @@ func CodexComposerDraft(raw string, strip func(string) string) (draft string, co
 	// Continuation rows: indented rows, and blank rows inside a multi-line
 	// draft, the same extent codexCells gives the composer cell.
 	var cont []string
+	framed := false
 	for j := start + 1; j < len(rows); j++ {
 		if startsIndented(rows[j]) && strings.TrimSpace(rows[j]) != "" {
 			cont = append(cont, rows[j])
@@ -72,10 +79,11 @@ func CodexComposerDraft(raw string, strip func(string) string) (draft string, co
 				continue
 			}
 		}
+		framed = tmux.CodexFrameRule(rows[j])
 		break
 	}
-	// The last indented row of the cell is Codex's footer.
-	if len(cont) > 0 {
+	// The last indented row of an unframed cell is Codex's footer.
+	if len(cont) > 0 && !framed {
 		cont = cont[:len(cont)-1]
 	}
 

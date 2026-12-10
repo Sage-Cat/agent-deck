@@ -29,6 +29,10 @@ var codexStatusLineRe = regexp.MustCompile(`^(?:[•◦]\s+)?\p{Lu}.*\((?:\d+[hm
 // edit last queued message"). Collapsed questions use "  ? N question(s)"
 // instead of an arrow entry. That block is skipped whole, and only when it
 // ends at its own header, so the status line above it still counts.
+//
+// Codex 0.175 frames the composer: a bare rule right above it (and one below)
+// separates the live slot from the input. That top rule is skipped too; a
+// rule with text in it is transcript and still ends the search.
 func codexLiveStatusLine(content string) bool {
 	lines := lastNLines(content, 60)
 	composer := -1
@@ -38,7 +42,11 @@ func codexLiveStatusLine(content string) bool {
 			break
 		}
 	}
-	for i := composer - 1; i >= 0; i-- {
+	above := composer - 1
+	if above >= 0 && CodexFrameRule(lines[above]) {
+		above--
+	}
+	for i := above; i >= 0; i-- {
 		line := lines[i]
 		if strings.TrimSpace(line) == "" || strings.HasPrefix(line, "  └ ") {
 			continue
@@ -113,4 +121,13 @@ func codexQueuedInputsHeader(lines []string, end int) int {
 func CodexTurnRunning(content string) bool {
 	return codexLiveStatusLine(content) ||
 		hasCodexInterruptBusyProvenance(content, codexInterruptPhrases...)
+}
+
+// CodexFrameRule reports whether a row is a bare rule of Codex's composer
+// frame: column-0 "─" cells only, trailing blanks aside. Codex 0.175 draws one
+// right above and one right below the composer. A rule with text in it
+// ("─ Worked for 9m 41s ─") is transcript, not the frame.
+func CodexFrameRule(line string) bool {
+	line = strings.TrimRight(line, " \t")
+	return line != "" && strings.Trim(line, "─") == ""
 }
