@@ -72,17 +72,30 @@ func TestReadOnlyFlagConflicts(t *testing.T) {
 // The launch a workflow runs for a read-only step parses as launch flags,
 // with --read-only on.
 func TestWorkflowReadOnlyLaunchParses(t *testing.T) {
-	var fs *flag.FlagSet
-	handleLaunchCommand("_test", nil, func(f *flag.FlagSet) { fs = f })
-	args := workflow.LaunchArgs(workflow.LaunchSpec{Title: "step", Path: t.TempDir(), Tool: "claude", Parent: "lead-id",
-		Model: "m", MessageFile: "prompt.md", ReadOnly: true})
-	if err := fs.Parse(normalizeCreationArgs(fs, args[1:])); err != nil {
-		t.Fatal(err)
-	}
-	if f := fs.Lookup("read-only"); f == nil || f.Value.String() != "true" {
-		t.Errorf("--read-only is not set by %v", args)
-	}
-	if err := readOnlyConflict(fs, true); err != nil {
-		t.Error(err)
+	for tool, wantSkip := range map[string]string{"claude": "false", "codex": ""} {
+		var fs *flag.FlagSet
+		handleLaunchCommand("_test", nil, func(f *flag.FlagSet) { fs = f })
+		args := workflow.LaunchArgs(workflow.LaunchSpec{Title: "step", Path: t.TempDir(), Tool: tool, Parent: "lead-id",
+			Model: "m", MessageFile: "prompt.md", ReadOnly: true})
+		if err := fs.Parse(normalizeCreationArgs(fs, args[1:])); err != nil {
+			t.Fatalf("%s: %v", tool, err)
+		}
+		if f := fs.Lookup("read-only"); f == nil || f.Value.String() != "true" {
+			t.Errorf("%s: --read-only is not set by %v", tool, args)
+		}
+		// A Claude step also says outright that it skips no permission
+		// check; the flag is Claude's only.
+		set := ""
+		fs.Visit(func(f *flag.Flag) {
+			if f.Name == "skip-permissions" {
+				set = f.Value.String()
+			}
+		})
+		if set != wantSkip {
+			t.Errorf("%s: --skip-permissions given as %q, want %q: %v", tool, set, wantSkip, args)
+		}
+		if err := readOnlyConflict(fs, true); err != nil {
+			t.Errorf("%s: %v", tool, err)
+		}
 	}
 }

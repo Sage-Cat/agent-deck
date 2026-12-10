@@ -12,14 +12,19 @@ func TestClaudeOptions_PermissionMode(t *testing.T) {
 	o := &ClaudeOptions{PermissionMode: "acceptEdits", AllowSkipPermissions: true, AutoMode: true, AllowedTools: []string{"Read", "WebFetch"}}
 	for name, args := range map[string][]string{"ToArgs": o.ToArgs(), "ToArgsForFork": o.ToArgsForFork()} {
 		got := strings.Join(args, " ")
-		if !strings.Contains(got, "--permission-mode acceptEdits --allowedTools Read,WebFetch") || strings.Contains(got, "skip-permissions") ||
+		if !strings.HasSuffix(got, "--allowedTools=Read,WebFetch --permission-mode acceptEdits") || strings.Contains(got, "skip-permissions") ||
 			strings.Contains(got, "auto") {
 			t.Errorf("%s = %q, want --permission-mode acceptEdits, the allowed tools and no bypass", name, got)
 		}
 	}
 	o.SkipPermissions = true
-	if got := strings.Join(o.ToArgs(), " "); strings.Contains(got, "--permission-mode") || !strings.Contains(got, "--dangerously-skip-permissions") {
+	if got := strings.Join(o.ToArgs(), " "); strings.Contains(got, "--permission-mode") || !strings.HasSuffix(got, "--dangerously-skip-permissions") {
 		t.Errorf("with SkipPermissions: %q", got)
+	}
+	// The allowed tools are one word: a word after them is not a tool.
+	only := &ClaudeOptions{AllowedTools: []string{"Read", "Grep"}}
+	if got := only.ToArgs(); len(got) != 1 || got[0] != "--allowedTools=Read,Grep" {
+		t.Errorf("allowed tools alone: %q", got)
 	}
 }
 
@@ -33,7 +38,7 @@ func TestClaudeCommand_PermissionMode(t *testing.T) {
 		t.Fatal(err)
 	}
 	cmd := inst.buildClaudeCommand("claude")
-	if !strings.Contains(cmd, "--permission-mode acceptEdits --allowedTools Read,Glob,Grep,WebSearch,WebFetch") || strings.Contains(cmd, "--dangerously-skip-permissions") ||
+	if !strings.Contains(cmd, "--allowedTools=Read,Glob,Grep,WebSearch,WebFetch --permission-mode acceptEdits") || strings.Contains(cmd, "--dangerously-skip-permissions") ||
 		strings.Contains(cmd, "--permission-mode auto") {
 		t.Errorf("command: %s", cmd)
 	}

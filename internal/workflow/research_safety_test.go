@@ -136,6 +136,60 @@ func TestResearch_ARerunStaysWithinTheStepBudget(t *testing.T) {
 	}
 }
 
+// The analysis writes nothing, and the budget has no room to run it again:
+// the synthesis comes next, without the lead's decision.
+func TestResearch_AnAnalysisPastTheBudgetGivesWayToTheSynthesis(t *testing.T) {
+	h, crew := newResearchHarness(t)
+	crew.jobs = crew.jobs[:1]
+	crew.silent["analyst/analyst"] = 1
+	w := h.createResearch(&ResearchOptions{Depth: DepthQuick, MaxRevisions: -1, MaxSteps: 6})
+	w = h.run(w.ID, 100)
+	atts := h.attempts(w.ID)
+	if w.State != StateReady || len(atts) != 5 {
+		t.Fatalf("state %s: %s, %d steps: %v", w.State, w.Reason, len(atts), crew.seen)
+	}
+	var analyst *Attempt
+	for _, a := range atts {
+		switch {
+		case a.Role == RoleAnalyst && analyst != nil:
+			t.Errorf("the analysis ran again: %s", a.ID)
+		case a.Role == RoleAnalyst:
+			analyst = a
+		case a.Role == RoleLead && a.Phase == PhaseDirect:
+			t.Errorf("the lead's decision ran past the budget: %s", a.ID)
+		}
+	}
+	res := h.researchResult(w)
+	if analyst == nil || res.Stop.Code != StopBudget || res.Stop.By != "controller" || res.Stop.Step != analyst.ID {
+		t.Errorf("stop %+v", res.Stop)
+	}
+}
+
+// The lead's decision cannot be used, and the budget has no room to send it
+// back: the synthesis comes next.
+func TestResearch_ALeadDecisionPastTheBudgetGivesWayToTheSynthesis(t *testing.T) {
+	h, crew := newResearchHarness(t)
+	crew.jobs = crew.jobs[:1]
+	crew.directions = []DirectionReport{{Decision: "guess"}}
+	w := h.createResearch(&ResearchOptions{Depth: DepthQuick, MaxRevisions: -1, MaxSteps: 6})
+	w = h.run(w.ID, 100)
+	atts := h.attempts(w.ID)
+	if w.State != StateReady || len(atts) != 6 {
+		t.Fatalf("state %s: %s, %d steps: %v", w.State, w.Reason, len(atts), crew.seen)
+	}
+	var direct []*Attempt
+	for _, a := range atts {
+		if a.Role == RoleLead && a.Phase == PhaseDirect {
+			direct = append(direct, a)
+		}
+	}
+	res := h.researchResult(w)
+	if len(direct) != 1 || res.Stop.Code != StopBudget || res.Stop.By != "controller" || res.Stop.Step != direct[0].ID ||
+		!strings.Contains(res.Stop.Detail, "send it back") {
+		t.Errorf("lead decisions %v, stop %+v", direct, res.Stop)
+	}
+}
+
 // Three jobs write nothing the first time: the budget holds back the
 // analysis and the lead's decision for two reruns, not for a third, and
 // that job fails saying so.
@@ -326,6 +380,54 @@ func TestResearch_CancelFreesALeaseOfAnEndedStep(t *testing.T) {
 	}
 	if leases := mustLeases(t, h.c); len(leases) != 0 {
 		t.Errorf("leases after cancel: %+v", leases)
+	}
+}
+
+// A lease kept by a failed job whose session did not stop is freed once
+// the session is gone, while the workflow is blocked on that job.
+func TestResearch_AKeptLeaseIsFreedWhileTheWorkflowIsBlocked(t *testing.T) {
+	h, crew := newResearchHarness(t)
+	crew.jobs = []JobRequest{{Role: ResearchRuntime, Question: "observe the fixture", Sources: []string{"fixture"}, Targets: []string{"fixture"}, Active: true}}
+	crew.inTurn["researcher/runtime"] = true
+	crew.findings = func(job *ResearchJob, a *Attempt, n int) *FindingsReport {
+		r := defaultFindings(job, a)
+		r.Sources[0].Access = "invalid"
+		return r
+	}
+	settled := func(a *Attempt) {
+		t.Helper()
+		stale := time.Now().Add(-reportSettle - time.Minute)
+		if err := os.Chtimes(filepath.Join(a.ArtifactsDir, ReportFile), stale, stale); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w := h.createResearch(&ResearchOptions{Depth: DepthQuick, Hosts: []string{"fixture"}, AllowChanges: "run the fixture experiment"})
+	h.run(w.ID, 5)
+	settled(h.attempts(w.ID)[1])
+	h.run(w.ID, 5)
+	atts := h.attempts(w.ID)
+	if len(atts) != 3 || atts[2].SessionID == "" {
+		t.Fatalf("the job did not run again: %+v", atts[len(atts)-1])
+	}
+	rerun := atts[2]
+	stop := &stopFails{fakeSessions: h.f, id: rerun.SessionID, fail: true}
+	h.c.Sessions = stop
+	settled(rerun)
+	if w = h.run(w.ID, 5); w.State != StateBlocked {
+		t.Fatalf("state %s: %s", w.State, w.Reason)
+	}
+	if leases := mustLeases(t, h.c); len(leases) != 1 || leases[0].AttemptID != rerun.ID {
+		t.Fatalf("the rerun's session may still run, but the leases are %+v", leases)
+	}
+	stop.fail = false
+	if err := h.c.Tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if leases := mustLeases(t, h.c); len(leases) != 0 {
+		t.Errorf("leases once the session stopped: %+v", leases)
+	}
+	if w, _ = h.c.Store.View().Workflow(w.ID); w.State != StateBlocked {
+		t.Errorf("state %s: %s", w.State, w.Reason)
 	}
 }
 
