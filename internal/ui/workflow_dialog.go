@@ -133,7 +133,7 @@ func newWorkflowDialog(kind workflow.Kind, repo string) *workflowDialog {
 		d.order = workflowCodeDialogOrder
 	case workflow.FamilyResearch:
 		d.order = workflowResearchDialogOrder
-		d.project = newWorkflowInput("directory the research starts from (read only); need not be a repository", 512)
+		d.project = newWorkflowInput("directory the research starts from, read only (default: the current one); need not be a repository", 512)
 	default:
 		// A review looks at anything, not only a branch; a branch is
 		// compared with its base.
@@ -292,16 +292,15 @@ func (d *workflowDialog) options() (workflow.CreateOptions, error) {
 }
 
 // researchOptions builds a research workflow's options: the question as
-// typed (it is kept verbatim), the depth, the context and the directory.
+// typed (it is kept verbatim), the depth, the context and the directory,
+// all but the question optional.
 func (d *workflowDialog) researchOptions(o workflow.CreateOptions) (workflow.CreateOptions, error) {
 	o.Goal = d.goal.Value()
 	if strings.TrimSpace(o.Goal) == "" {
 		return o, fmt.Errorf("a research workflow needs a question")
 	}
+	// An empty directory is the current one, as for `workflow create`.
 	o.Repo = expandWorkflowPath(strings.TrimSpace(d.project.Value()))
-	if o.Repo == "" {
-		return o, fmt.Errorf("a research workflow needs a directory to start from")
-	}
 	depth := strings.ToLower(strings.TrimSpace(d.depth.Value()))
 	if _, ok := workflow.DepthBudget(depth); depth != "" && !ok {
 		return o, fmt.Errorf("depth is quick, deep or exhaustive, not %q", d.depth.Value())
