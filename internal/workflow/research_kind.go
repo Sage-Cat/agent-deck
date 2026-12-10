@@ -1,0 +1,1439 @@
+package workflow
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/asheshgoplani/agent-deck/internal/atomicfile"
+	"github.com/asheshgoplani/agent-deck/internal/session"
+)
+
+// The research kind answers a question with evidence, outside Git: no
+// branch, commit, diff, checkout or verification command, only plain
+// directories for the agents and the workflow's own artifacts.
+//
+//	lead: plan ─▶ wave of research jobs ─▶ analyst: gaps ─▶ lead: direct ─┬─▶ next wave …
+//	                                                                       └─▶ synthesis ─▶ fresh audit ─┬─▶ result.md
+//	                                                                                                      ├─▶ revision ─▶ audit …
+//	                                                                                                      └─▶ lead: targeted research …
+//
+// The lead is the workflow's controller agent and the parent of every
+// other session. The jobs of a wave are rows of wf_research_jobs, each run
+// by researcher attempts of the workflow's one task, so the controller runs
+// them like any other step. Only the controller writes the evidence ledger,
+// from the accepted report of the newest finished attempt of each job.
+
+// researchPromptVersion is recorded with every research workflow.
+const researchPromptVersion = 1
+
+// ranOnceMore prefixes the reason of a step that ran once more.
+const ranOnceMore = "runs once more: "
+
+func (c *Controller) researchDir(w *Workflow) string { return filepath.Join(c.Root, w.ID, "research") }
+
+// LedgerPath is where a research workflow keeps its evidence.
+func (c *Controller) LedgerPath(w *Workflow) string {
+	return filepath.Join(c.researchDir(w), "evidence.json")
+}
+
+// researchResultJSON is the machine-readable result of a research workflow.
+func (c *Controller) researchResultJSON(w *Workflow) string {
+	return filepath.Join(c.Root, w.ID, "result.json")
+}
+
+// acceptedPath is the controller's copy of a step's report, taken when it
+// was accepted: what the agent writes later changes nothing.
+func (c *Controller) acceptedPath(w *Workflow, a *Attempt) string {
+	return filepath.Join(c.researchDir(w), "accepted", a.ID+".json")
+}
+
+// versionPath is the frozen copy of the answer a synthesis wrote.
+func (c *Controller) versionPath(w *Workflow, synthID string) string {
+	return filepath.Join(c.researchDir(w), "versions", synthID+".md")
+}
+
+func (c *Controller) stopPath(w *Workflow) string {
+	return filepath.Join(c.researchDir(w), "stop.json")
+}
+
+// researchRef is what a research step works on, from its dispatch key: a
+// researcher's job id, the wave of an analysis or a lead decision, the
+// round of a synthesis, the synthesis an audit checks.
+func researchRef(a *Attempt) string {
+	if parts := strings.SplitN(a.DispatchKey, "/", 4); len(parts) == 4 {
+		return parts[3]
+	}
+	return ""
+}
+
+// researchLabel is a research step's role label.
+func researchLabel(a *Attempt) string {
+	if parts := strings.SplitN(a.DispatchKey, "/", 4); len(parts) >= 3 {
+		return parts[2]
+	}
+	return ""
+}
+
+// researchSlot is the slot a research attempt runs, by its role and the
+// role label it carries: never by its model, which several roles share.
+func (k Kind) researchSlot(a *Attempt) Slot {
+	switch a.Role {
+	case RoleLead:
+		return k.Lead
+	case RoleAnalyst:
+		return k.Analyst
+	case RoleSynthesizer:
+		return k.Synthesizer
+	case RoleAuditor:
+		return k.Auditor
+	}
+	return k.researcher(researchLabel(a))
+}
+
+// researcher is the researcher slot of a role label.
+func (k Kind) researcher(label string) Slot {
+	for _, p := range k.Peers {
+		if p.Label == label {
+			return p
+		}
+	}
+	return Slot{}
+}
+
+// newResearchAttempt builds a queued step of a research workflow: its
+// role's assignment with the account frozen at creation, a plain
+// directory to work in, a title that names the role and a dispatch key
+// that carries the role label and what it works on.
+func (c *Controller) newResearchAttempt(w *Workflow, t *Task, k Kind, seq int, role Role, phase Phase, s Slot, ref string) *Attempt {
+	a := c.newKindAttempt(w, t, k, seq, role, phase, s, "")
+	a.BaseCommit, a.CandidateCommit = "", ""
+	if spec, err := t.Spec(); err == nil && spec.Accounts[s.Label] != "" {
+		a.Assignment.Account = spec.Accounts[s.Label]
+	}
+	switch role {
+	case RoleResearcher:
+		a.SessionTitle = fmt.Sprintf("%s-research-%s", a.ID, s.Label)
+	case RoleAnalyst:
+		a.SessionTitle = a.ID + "-gaps"
+	case RoleSynthesizer:
+		a.SessionTitle = a.ID + "-synthesis"
+	case RoleAuditor:
+		a.SessionTitle = a.ID + "-audit"
+	}
+	a.DispatchKey = a.ID + "/" + string(role) + "/" + s.Label
+	if ref != "" {
+		a.DispatchKey += "/" + ref
+	}
+	return a
+}
+
+// --- creation ---------------------------------------------------------------
+
+// createResearch validates a research workflow's inputs and stores it with
+// its first step, the lead's plan. Nothing here needs Git: the directory
+// may be any directory.
+func (c *Controller) createResearch(ctx context.Context, o CreateOptions, k Kind) (*Workflow, error) {
+	question := o.Goal
+	if strings.TrimSpace(question) == "" {
+		return nil, fmt.Errorf("a research workflow needs a question")
+	}
+	switch {
+	case strings.TrimSpace(o.TargetRef) != "":
+		return nil, fmt.Errorf("a research workflow has no target: ask the question and name its sources instead")
+	case strings.TrimSpace(o.Rules) != "" || len(o.Materials) > 0:
+		return nil, fmt.Errorf("rules and materials are for a writing workflow; name a research workflow's documents as paths")
+	case o.Roles.Code.Tool != "" || o.Roles.Review.Tool != "" || o.Roles.Think != nil || o.Preset != "":
+		return nil, fmt.Errorf("workflow %s has fixed agents; its roles cannot be chosen", k.ID)
+	}
+	var ro ResearchOptions
+	if o.Research != nil {
+		ro = *o.Research
+	}
+	depth := strings.ToLower(strings.TrimSpace(ro.Depth))
+	if depth == "" {
+		depth = DepthDeep
+	}
+	budget, ok := DepthBudget(depth)
+	if !ok {
+		return nil, fmt.Errorf("research depth %q is not quick, deep or exhaustive", ro.Depth)
+	}
+	for _, l := range []struct {
+		v   int
+		dst *int
+	}{{ro.MaxWaves, &budget.MaxWaves}, {ro.MaxParallel, &budget.MaxParallel}, {ro.MaxJobs, &budget.MaxJobs},
+		{ro.MaxRevisions, &budget.MaxRevisions}, {ro.MaxSteps, &budget.MaxSteps}} {
+		if l.v != 0 {
+			*l.dst = l.v
+		}
+	}
+	if ro.MaxRevisions < 0 {
+		budget.MaxRevisions = 0
+	}
+	if err := budget.validate(); err != nil {
+		return nil, err
+	}
+	dir := strings.TrimSpace(o.Repo)
+	if dir == "" {
+		dir = "."
+	}
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, fmt.Errorf("resolving %s: %w", o.Repo, err)
+	}
+	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
+		return nil, fmt.Errorf("the research directory %s is not a directory", dir)
+	}
+	spec := &ResearchSpec{Question: question, Context: strings.TrimSpace(ro.Context), Depth: depth, Budget: budget, Directory: dir,
+		URLs: trimmed(ro.URLs), Tickets: trimmed(ro.Tickets), Hosts: trimmed(ro.Hosts), Period: strings.TrimSpace(ro.Period),
+		Restrict: strings.TrimSpace(ro.Restrict), Format: strings.TrimSpace(ro.Format), Language: strings.TrimSpace(ro.Language),
+		AllowChanges: strings.TrimSpace(ro.AllowChanges)}
+	if spec.AllowChanges != "" && len(spec.Hosts) == 0 {
+		return nil, fmt.Errorf("changes are authorized only on named machines or devices: name them as hosts")
+	}
+	for _, p := range trimmed(ro.Paths) {
+		abs := resolvePath(dir, p)
+		if _, err := os.Stat(abs); err != nil {
+			return nil, fmt.Errorf("research path %s: %w", p, err)
+		}
+		spec.Paths = append(spec.Paths, abs)
+	}
+	for _, r := range trimmed(ro.Repos) {
+		spec.Repos = append(spec.Repos, researchRepo(ctx, r, dir))
+	}
+	accounts, err := researchAccounts(o, k)
+	if err != nil {
+		return nil, err
+	}
+	profileJSON, profileDigest, err := o.Profile.JSON()
+	if err != nil {
+		return nil, err
+	}
+	specJSON, err := json.Marshal(TaskSpec{Goal: question, DoneWhen: o.DoneWhen, Kind: k.ID, Group: strings.TrimSpace(o.Group),
+		Accounts: accounts, Research: spec})
+	if err != nil {
+		return nil, fmt.Errorf("encoding task spec: %w", err)
+	}
+	id, err := newID("wf")
+	if err != nil {
+		return nil, err
+	}
+	if o.Title == "" {
+		o.Title = firstLine(question, 60)
+	}
+	if o.Title, err = c.uniqueTitle(ctx, o.Title, k); err != nil {
+		return nil, err
+	}
+	w := &Workflow{
+		ID: id, Title: o.Title, RepoPath: dir, Goal: question, DoneWhen: o.DoneWhen, ProfileName: o.ProfileName,
+		ProfileJSON: profileJSON, ProfileDigest: profileDigest, State: StateActive, Phase: PhasePlan,
+	}
+	task := &Task{
+		ID: id + "-t1", WorkflowID: id, Title: o.Title, Kind: k.ID, SpecJSON: string(specJSON), SpecDigest: BytesSHA256(specJSON),
+		SpecVersion: 1, ExecState: ExecRunning, Phase: PhasePlan, Acceptance: AccPending,
+	}
+	lead := c.newResearchAttempt(w, task, k, 1, RoleLead, PhasePlan, k.Lead, "")
+	err = c.Store.Update(func(tx *Tx) error {
+		if err := titleStillUnique(tx, w); err != nil {
+			return err
+		}
+		if err := tx.InsertWorkflow(w); err != nil {
+			return err
+		}
+		if err := tx.InsertTask(task); err != nil {
+			return err
+		}
+		if err := tx.InsertAttempt(lead); err != nil {
+			return err
+		}
+		return tx.AddEvent(id, "", "created", map[string]any{"directory": dir, "kind": k.ID, "question": question, "depth": depth,
+			"budget": budget, "agents": k.Agents(), "prompt_version": researchPromptVersion})
+	})
+	if err != nil {
+		return nil, err
+	}
+	return w, nil
+}
+
+func trimmed(in []string) []string {
+	var out []string
+	for _, s := range in {
+		if s = strings.TrimSpace(s); s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// researchRepo records a repository the user named with the revision it
+// is at now, so evidence from it can be tied to a commit. It reads the
+// repository and changes nothing; a directory outside Git is kept as it is.
+func researchRepo(ctx context.Context, r, dir string) ResearchRepo {
+	if strings.Contains(r, "://") || strings.HasPrefix(r, "git@") {
+		return ResearchRepo{Path: r}
+	}
+	repo := ResearchRepo{Path: resolvePath(dir, r)}
+	if rev, err := gitCmd(ctx, repo.Path, "rev-parse", "--verify", "--quiet", "HEAD"); err == nil {
+		repo.Revision = strings.TrimSpace(rev)
+		if b, err := gitCmd(ctx, repo.Path, "symbolic-ref", "--quiet", "--short", "HEAD"); err == nil {
+			repo.Branch = strings.TrimSpace(b)
+		}
+	}
+	return repo
+}
+
+// researchAccounts are the accounts of the research roles: the tool's
+// default unless [workflow.accounts.research] names one for a role label.
+// They are frozen at creation, so a rerun never runs on another account.
+func researchAccounts(o CreateOptions, k Kind) (map[string]string, error) {
+	given, fromConfig := o.Accounts, o.Accounts == nil
+	if fromConfig {
+		cfg, err := session.LoadUserConfig()
+		if err != nil {
+			return nil, fmt.Errorf("reading the configuration: %w", err)
+		}
+		if cfg != nil {
+			given = cfg.Workflow.Accounts[k.ID]
+		}
+	}
+	if len(given) == 0 {
+		return nil, nil
+	}
+	slots := map[string]Slot{}
+	for _, s := range append([]Slot{k.Lead, k.Analyst, k.Synthesizer, k.Auditor}, k.Peers...) {
+		slots[s.Label] = s
+	}
+	out := map[string]string{}
+	for label, acct := range given {
+		s, ok := slots[label]
+		if !ok {
+			return nil, fmt.Errorf("[workflow.accounts.%s] names %q, which is not a research role (lead, web, internal, code, runtime, analyst, synthesizer, auditor)", k.ID, label)
+		}
+		if acct = strings.TrimSpace(acct); acct == "" {
+			continue
+		}
+		if fromConfig {
+			if err := session.ValidateAccountSlot(acct, s.Assignment.Tool); err != nil {
+				return nil, fmt.Errorf("workflow %s, role %s: %w", k.ID, label, err)
+			}
+		}
+		out[label] = acct
+	}
+	return out, nil
+}
+
+// --- the run ----------------------------------------------------------------
+
+// researchRun is what a research step needs besides the attempts: the
+// frozen input and the jobs asked for so far.
+type researchRun struct {
+	spec *ResearchSpec
+	jobs []*ResearchJob
+	byID map[string]*ResearchJob
+}
+
+func (c *Controller) loadResearch(t *Task) (*researchRun, error) {
+	spec, err := t.Spec()
+	if err != nil {
+		return nil, err
+	}
+	if spec.Research == nil {
+		return nil, fmt.Errorf("task %s of kind research has no research input", t.ID)
+	}
+	jobs, err := c.Store.View().ResearchJobs(t.WorkflowID)
+	if err != nil {
+		return nil, err
+	}
+	run := &researchRun{spec: spec.Research, jobs: jobs, byID: map[string]*ResearchJob{}}
+	for _, j := range jobs {
+		run.byID[j.ID] = j
+	}
+	return run, nil
+}
+
+// wave is the newest wave of jobs, 0 before the first.
+func (r *researchRun) wave() int {
+	n := 0
+	for _, j := range r.jobs {
+		n = max(n, j.Wave)
+	}
+	return n
+}
+
+// jobAttempts are a job's attempts, oldest first.
+func jobAttempts(atts []*Attempt, jobID string) []*Attempt {
+	var out []*Attempt
+	for _, a := range atts {
+		if a.Role == RoleResearcher && researchRef(a) == jobID {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// stepResearch makes at most one transition of a research workflow.
+func (c *Controller) stepResearch(ctx context.Context, w *Workflow, t *Task, atts []*Attempt) (bool, error) {
+	k, ok := LookupKind(t.Kind)
+	if !ok {
+		return false, fmt.Errorf("unknown workflow kind %q", t.Kind)
+	}
+	if changed, err := c.syncKindState(w, atts); changed || err != nil {
+		return changed, err
+	}
+	run, err := c.loadResearch(t)
+	if err != nil {
+		return false, err
+	}
+	for _, a := range atts {
+		var progressed bool
+		switch a.ExecState {
+		case ExecFinished, ExecFailed, ExecCancelled, ExecBlocked:
+			continue
+		case ExecQueued:
+			if w.Paused {
+				continue
+			}
+			progressed, err = c.startResearch(ctx, k, w, t, run, atts, a)
+		default:
+			progressed, err = c.observeResearch(ctx, k, w, t, run, atts, a)
+		}
+		if err != nil || progressed {
+			return progressed, err
+		}
+	}
+	return c.advanceResearch(ctx, k, w, t, run, atts)
+}
+
+// startResearch prepares a step's directory and prompt and starts it: the
+// lead's first step launches its session, its later steps are sent to it;
+// every other step is a fresh sub-session of the lead. A job that changes
+// a device's state first takes the device's lease.
+func (c *Controller) startResearch(ctx context.Context, k Kind, w *Workflow, t *Task, run *researchRun, atts []*Attempt, a *Attempt) (bool, error) {
+	lead := leadSession(atts)
+	if a.Role != RoleLead && lead == "" {
+		return false, c.noteWaiting(a, "waiting for the lead's session")
+	}
+	if a.Role != RoleLead {
+		info, err := c.Sessions.Info(ctx, lead)
+		if err != nil {
+			return false, err
+		}
+		if !info.Exists {
+			return true, c.blockAttempt(w, a, ExecBlocked, errLeadDeleted.Error())
+		}
+	}
+	if err := os.MkdirAll(a.Workspace, 0o755); err != nil {
+		return true, c.blockAttempt(w, a, ExecBlocked, "preparing the step's directory: "+err.Error())
+	}
+	if a.Role == RoleResearcher {
+		job := run.byID[researchRef(a)]
+		if job == nil {
+			return true, c.blockAttempt(w, a, ExecBlocked, "its research job "+researchRef(a)+" is missing; cancel the workflow")
+		}
+		if job.Request.Active {
+			if wait, err := c.takeDeviceLeases(w, a, job); err != nil || wait != "" {
+				if err != nil {
+					return false, err
+				}
+				return false, c.noteWaiting(a, wait)
+			}
+		}
+	}
+	prompt, err := c.researchPrompt(k, w, t, run, atts, a)
+	if err != nil {
+		return true, c.blockAttempt(w, a, ExecBlocked, "preparing the step: "+err.Error()+"; fix it, then retry")
+	}
+	path, err := writePrompt(a, prompt)
+	if err != nil {
+		return false, err
+	}
+	if a.Role == RoleLead && lead != "" {
+		return c.sendLead(ctx, w, a, lead, path)
+	}
+	ls := LaunchSpec{Path: a.Workspace, Tool: a.Assignment.Tool, Account: a.Assignment.Account, Model: a.Assignment.Model,
+		Effort: a.Assignment.Effort, MessageFile: path, Parent: lead}
+	if a.Role == RoleLead {
+		ls.Parent, ls.Group = "", leadGroup(w, t)
+	}
+	return c.dispatch(ctx, w, a, ls)
+}
+
+// deviceResource is the lease of a machine or device.
+func deviceResource(target string) string {
+	return "device:" + strings.ToLower(strings.TrimSpace(target))
+}
+
+// takeDeviceLeases takes the lease of every target of a job that changes
+// their state, all or none. It returns why the job must wait when another
+// step holds one.
+func (c *Controller) takeDeviceLeases(w *Workflow, a *Attempt, job *ResearchJob) (string, error) {
+	var held *LeaseHeldError
+	err := c.Store.Update(func(tx *Tx) error {
+		for _, target := range job.Request.Targets {
+			if err := tx.AcquireLease(deviceResource(target), w.ID, a.ID, "research job "+job.ID+" changes "+target); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if errors.As(err, &held) {
+		return fmt.Sprintf("waiting for %s: step %s of workflow %s holds it", held.Resource, held.AttemptID, held.WorkflowID), nil
+	}
+	return "", err
+}
+
+// observeResearch reads the report of a running step once its agent's turn
+// is over and accepts it when it holds up against the evidence. A lead
+// step that cannot be used goes back to the lead once; any other step runs
+// once more, then a job fails and a step the workflow cannot go without
+// blocks it.
+func (c *Controller) observeResearch(ctx context.Context, k Kind, w *Workflow, t *Task, run *researchRun, atts []*Attempt, a *Attempt) (bool, error) {
+	if settling, err := c.reportSettling(ctx, a); err != nil || settling {
+		return false, err
+	}
+	path := filepath.Join(a.ArtifactsDir, ReportFile)
+	var status, summary, why string
+	var accepted any
+	var err error
+	switch {
+	case a.Role == RoleResearcher:
+		var r FindingsReport
+		r, err = ReadFindingsReport(path, a)
+		if err == nil {
+			err = checkFindings(r, run.byID[researchRef(a)])
+		}
+		status, summary, accepted = r.Status, r.Summary, r
+	case a.Role == RoleAnalyst:
+		var r GapsReport
+		r, err = ReadGapsReport(path, a)
+		if err == nil && r.Status == "done" {
+			err = checkGaps(r, c.researchLedger(w, run, atts), run.spec)
+		}
+		status, summary, accepted = r.Status, r.Summary, r
+	case a.Role == RoleSynthesizer:
+		var r SynthesisReport
+		r, err = ReadSynthesisReport(path, a)
+		if err == nil && r.Status == "done" {
+			if err = checkSynthesis(r, c.researchLedger(w, run, atts)); err == nil {
+				err = c.freezeVersion(w, run, a)
+			}
+		}
+		status, summary, accepted = r.Status, r.Summary, r
+	case a.Role == RoleAuditor:
+		var r AuditReport
+		r, err = ReadAuditReport(path, a)
+		if err == nil && r.Status != "blocked" {
+			err = c.checkAuditOf(w, atts, a, r)
+		}
+		status, summary, accepted = r.Status, r.Summary, r
+	case a.Phase == PhasePlan:
+		var r ResearchPlanReport
+		r, err = ReadResearchPlanReport(path, a)
+		if err == nil && r.Status == "done" {
+			why = checkPlan(r, run.spec)
+		}
+		status, summary, accepted = r.Status, r.Summary, r
+	case a.Phase == PhaseDirect:
+		var r DirectionReport
+		r, err = ReadDirectionReport(path, a)
+		if err == nil && r.Status == "done" {
+			why = checkDirection(r, run.spec, c.researchLedger(w, run, atts))
+		}
+		status, summary, accepted = r.Status, r.Summary, r
+	default:
+		return false, fmt.Errorf("no research step for %s in phase %s", a.Role, a.Phase)
+	}
+	if a.Role != RoleLead {
+		end := func(reason string) error { return c.closeResearchStep(ctx, k, w, t, atts, a, reason, true) }
+		switch {
+		case errors.Is(err, ErrNoReport):
+			return c.watchSubAgent(ctx, w, a, end)
+		case err != nil:
+			return true, end("its report is not valid: " + err.Error())
+		case status == "blocked" && a.Role != RoleResearcher:
+			// The agent saw why it cannot go on; running it again would
+			// meet the same wall.
+			return true, c.closeResearchStep(ctx, k, w, t, atts, a, "it could not go on: "+summary, false)
+		}
+	} else {
+		switch {
+		case errors.Is(err, ErrNoReport):
+			return c.watchAgent(ctx, w, a)
+		case err != nil:
+			return c.sendBack(ctx, k, w, t, atts, a, "the report is not valid: "+err.Error())
+		case status == "blocked":
+			return true, c.blockAttempt(w, a, ExecBlocked, "the lead asks: "+summary+"; answer in its session, then retry")
+		case why != "":
+			return c.sendBack(ctx, k, w, t, atts, a, why)
+		}
+	}
+	if err := os.MkdirAll(filepath.Dir(c.acceptedPath(w, a)), 0o755); err != nil {
+		return false, fmt.Errorf("creating the accepted reports directory: %w", err)
+	}
+	if err := writeJSONFile(c.acceptedPath(w, a), accepted); err != nil {
+		return false, err
+	}
+	verdict, reason := AccAccepted, ""
+	switch {
+	case status == "incomplete":
+		verdict, reason = AccInconclusive, "incomplete: "+summary
+	case status == "blocked": // a researcher that could not go on: what it found still counts
+		verdict, reason = AccInconclusive, "it could not go on: "+summary
+	}
+	err = c.Store.Update(func(tx *Tx) error {
+		a.ExecState, a.Verdict, a.FinishedAt, a.Reason = ExecFinished, verdict, c.now(), reason
+		if err := tx.UpdateAttempt(a); err != nil {
+			return err
+		}
+		if err := releaseLeases(tx, a.ID); err != nil {
+			return err
+		}
+		return tx.AddEvent(w.ID, a.ID, "finished", map[string]any{"role": a.Role, "phase": a.Phase, "ref": researchRef(a),
+			"status": status, "summary": summary})
+	})
+	if err != nil {
+		return false, err
+	}
+	c.writeLedger(w, run, atts)
+	return true, nil
+}
+
+// closeResearchStep ends a step under the lead that gave no usable report
+// and stops its session. It runs once more when rerun allows and it has not
+// already; after that a job fails (the wave goes on without it) and any
+// other step blocks the workflow: it cannot go on without it.
+func (c *Controller) closeResearchStep(ctx context.Context, k Kind, w *Workflow, t *Task, atts []*Attempt, a *Attempt, reason string, rerun bool) error {
+	if a.SessionID != "" {
+		if err := c.Sessions.Stop(ctx, a.SessionID); err != nil {
+			wfLog.Warn("workflow_substep_stop_failed", slog.String("attempt", a.ID), slog.String("error", err.Error()))
+		}
+	}
+	if rerun && !researchRanTwice(atts, a) {
+		next := c.newResearchAttempt(w, t, k, len(atts)+1, a.Role, a.Phase, k.slotOf(a), researchRef(a))
+		next.PrevAttemptID, next.SubjectAttemptID = a.ID, a.SubjectAttemptID
+		return c.Store.Update(func(tx *Tx) error {
+			a.ExecState, a.Verdict, a.FinishedAt, a.Reason = ExecFailed, AccInconclusive, c.now(), ranOnceMore+reason
+			if err := tx.UpdateAttempt(a); err != nil {
+				return err
+			}
+			if err := releaseLeases(tx, a.ID); err != nil {
+				return err
+			}
+			if err := tx.InsertAttempt(next); err != nil {
+				return err
+			}
+			return tx.AddEvent(w.ID, next.ID, "rerun", map[string]any{"of": a.ID, "why": reason})
+		})
+	}
+	if a.Role == RoleResearcher {
+		return c.Store.Update(func(tx *Tx) error {
+			a.ExecState, a.Verdict, a.FinishedAt, a.Reason = ExecFailed, AccInconclusive, c.now(), "the job failed: "+reason
+			if err := tx.UpdateAttempt(a); err != nil {
+				return err
+			}
+			if err := releaseLeases(tx, a.ID); err != nil {
+				return err
+			}
+			return tx.AddEvent(w.ID, a.ID, "job_failed", map[string]any{"job": researchRef(a), "why": reason})
+		})
+	}
+	return c.blockAttempt(w, a, ExecBlocked, "the "+k.slotOf(a).Name+" step gave no usable report ("+reason+"); retry runs it again, or cancel")
+}
+
+// researchRanTwice reports whether a's step already ran once more: the same
+// role on the same job, wave, round or version.
+func researchRanTwice(atts []*Attempt, a *Attempt) bool {
+	for _, p := range atts {
+		if p.ID != a.ID && p.Role == a.Role && p.Phase == a.Phase && researchRef(p) == researchRef(a) &&
+			p.ExecState == ExecFailed && strings.HasPrefix(p.Reason, ranOnceMore) {
+			return true
+		}
+	}
+	return false
+}
+
+// --- checks of the lead's steps ---------------------------------------------
+
+// checkPlan checks the lead's plan: the question kept verbatim, what is
+// actually needed, the subquestions with at least one mandatory, every
+// hypothesis with what would contradict it, completion criteria, and a
+// first wave of jobs that each hold up.
+func checkPlan(r ResearchPlanReport, spec *ResearchSpec) string {
+	if strings.TrimSpace(r.Question) != strings.TrimSpace(spec.Question) {
+		return "the plan must keep the question verbatim, and its question differs from the user's"
+	}
+	if strings.TrimSpace(r.Need) == "" {
+		return "the plan does not say what information the user actually needs"
+	}
+	if strings.TrimSpace(r.Language) == "" {
+		return "the plan does not name the language of the answer"
+	}
+	if spec.Language != "" && !strings.EqualFold(strings.TrimSpace(r.Language), spec.Language) {
+		return "the user asked for the answer in " + spec.Language + ", and the plan names " + r.Language
+	}
+	ids := map[string]bool{}
+	mandatory := false
+	for i, q := range r.Subquestions {
+		if strings.TrimSpace(q.ID) == "" || ids[q.ID] || strings.TrimSpace(q.Text) == "" {
+			return fmt.Sprintf("subquestion %d has no text, or a missing or repeated id", i+1)
+		}
+		ids[q.ID] = true
+		mandatory = mandatory || q.Mandatory
+	}
+	if !mandatory {
+		return "the plan has no mandatory subquestion: say what the answer cannot go without"
+	}
+	for i, h := range r.Hypotheses {
+		if strings.TrimSpace(h.ID) == "" || strings.TrimSpace(h.Statement) == "" || strings.TrimSpace(h.Disconfirming) == "" {
+			return fmt.Sprintf("hypothesis %d needs an id, a statement and the evidence that would contradict it", i+1)
+		}
+	}
+	if len(trimmed(r.Completion)) == 0 {
+		return "the plan has no completion criteria"
+	}
+	if len(r.Jobs) == 0 {
+		return "the plan asks for no research jobs"
+	}
+	for i, j := range r.Jobs {
+		if err := checkJobRequest(j, false, spec, nil); err != nil {
+			return fmt.Sprintf("job %d: %s", i+1, err.Error())
+		}
+		for _, q := range j.Subquestions {
+			if !ids[q] {
+				return fmt.Sprintf("job %d serves subquestion %q, which the plan does not have", i+1, q)
+			}
+		}
+	}
+	return ""
+}
+
+// checkDirection checks the lead's decision after a wave or an audit.
+func checkDirection(r DirectionReport, spec *ResearchSpec, l Ledger) string {
+	switch r.Decision {
+	case DecisionResearch:
+		if len(r.Jobs) == 0 {
+			return "the decision is research but it asks for no jobs"
+		}
+		ev := evidenceSet(l)
+		for i, j := range r.Jobs {
+			if err := checkJobRequest(j, true, spec, ev); err != nil {
+				return fmt.Sprintf("job %d: %s", i+1, err.Error())
+			}
+		}
+	case DecisionSynthesize:
+		if !stopReasons[r.Stop] {
+			return "say why research stops: stop is one of " + strings.ReplaceAll(stopReasonsByTheLeads, " ", ", ")
+		}
+	default:
+		return fmt.Sprintf("decision %q is neither research nor synthesize", r.Decision)
+	}
+	return ""
+}
+
+// --- versions and the audit -------------------------------------------------
+
+// draftPath is where a synthesis writes its version of the answer.
+func draftPath(a *Attempt) string { return filepath.Join(a.ArtifactsDir, ResultFile) }
+
+// freezeVersion copies a synthesis's draft to the workflow's versions: the
+// audit checks that copy, and the delivered answer is that copy.
+func (c *Controller) freezeVersion(w *Workflow, run *researchRun, a *Attempt) error {
+	b, err := os.ReadFile(draftPath(a))
+	if err != nil || len(bytes.TrimSpace(b)) == 0 {
+		return fmt.Errorf("the answer %s is missing or empty", draftPath(a))
+	}
+	for _, line := range strings.Split(run.spec.Question, "\n") {
+		if line = strings.TrimSpace(line); line != "" && !bytes.Contains(b, []byte(line)) {
+			return fmt.Errorf("the answer must quote the question verbatim, and it lacks %q", line)
+		}
+	}
+	path := c.versionPath(w, a.ID)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return fmt.Errorf("creating the versions directory: %w", err)
+	}
+	if err := atomicfile.WriteFileDurable(path, b, 0o644); err != nil {
+		return fmt.Errorf("keeping the version: %w", err)
+	}
+	return nil
+}
+
+// versionSHA is the hash of a frozen version.
+func (c *Controller) versionSHA(w *Workflow, synthID string) (string, []byte, error) {
+	b, err := os.ReadFile(c.versionPath(w, synthID))
+	if err != nil {
+		return "", nil, fmt.Errorf("reading version %s: %w", synthID, err)
+	}
+	return BytesSHA256(b), b, nil
+}
+
+// checkAuditOf checks an audit against the version it was given.
+func (c *Controller) checkAuditOf(w *Workflow, atts []*Attempt, a *Attempt, r AuditReport) error {
+	synth := byID(atts, a.SubjectAttemptID)
+	if synth == nil {
+		return fmt.Errorf("the synthesis %s it audits is missing", a.SubjectAttemptID)
+	}
+	sha, _, err := c.versionSHA(w, synth.ID)
+	if err != nil {
+		return err
+	}
+	var s SynthesisReport
+	if err := readJSONLoose(c.acceptedPath(w, synth), &s); err != nil {
+		return fmt.Errorf("reading the synthesis it audits: %w", err)
+	}
+	return checkAudit(r, sha, s.Claims)
+}
+
+// --- the ledger -------------------------------------------------------------
+
+// researchLedger builds the ledger from the accepted reports: the plan,
+// the newest finished attempt of every job, and the latest analysis,
+// synthesis and audit.
+func (c *Controller) researchLedger(w *Workflow, run *researchRun, atts []*Attempt) Ledger {
+	in := ledgerInput{workflowID: w.ID, question: run.spec.Question}
+	read := func(a *Attempt, v any) bool {
+		return a != nil && readJSONLoose(c.acceptedPath(w, a), v) == nil
+	}
+	var plan ResearchPlanReport
+	if read(lastFinished(atts, RoleLead, PhasePlan), &plan) {
+		in.plan = &plan
+	}
+	for _, j := range run.jobs {
+		jf := jobFindings{job: j}
+		ja := jobAttempts(atts, j.ID)
+		if len(ja) > 0 {
+			jf.latest = ja[len(ja)-1]
+		}
+		for i := len(ja) - 1; i >= 0; i-- {
+			var f FindingsReport
+			if ja[i].ExecState == ExecFinished && read(ja[i], &f) {
+				jf.from, jf.findings = ja[i], &f
+				break
+			}
+		}
+		in.jobs = append(in.jobs, jf)
+	}
+	var gaps GapsReport
+	if read(lastFinished(atts, RoleAnalyst, PhaseAnalyze), &gaps) {
+		in.gaps = &gaps
+	}
+	var synth SynthesisReport
+	if read(lastFinished(atts, RoleSynthesizer, PhaseSynthesize), &synth) {
+		in.synthesis = &synth
+	}
+	var audit AuditReport
+	if au := lastFinished(atts, RoleAuditor, PhaseAudit); read(au, &audit) {
+		in.audit, in.auditOf = &audit, au
+	}
+	return buildLedger(in)
+}
+
+// writeLedger writes the ledger as it stands. It is rebuilt from the
+// accepted reports every time, so a failed write is made good by the next.
+func (c *Controller) writeLedger(w *Workflow, run *researchRun, atts []*Attempt) {
+	path := c.LedgerPath(w)
+	err := os.MkdirAll(filepath.Dir(path), 0o755)
+	if err == nil {
+		err = writeJSONFile(path, c.researchLedger(w, run, atts))
+	}
+	if err != nil {
+		wfLog.Warn("research_ledger_write_failed", slog.String("workflow", w.ID), slog.String("error", err.Error()))
+	}
+}
+
+// --- moving on --------------------------------------------------------------
+
+// researchStop is why research stopped, and who decided it.
+type researchStop struct {
+	Code   string `json:"code"`
+	Detail string `json:"detail,omitempty"`
+	By     string `json:"by"`             // lead or controller
+	Step   string `json:"step,omitempty"` // the step that decided it
+}
+
+// droppedJob is a job the controller did not run, and why.
+type droppedJob struct {
+	Step     string `json:"step"`
+	Index    int    `json:"index"`
+	Role     string `json:"role"`
+	Question string `json:"question"`
+	Why      string `json:"why"`
+}
+
+// synthRounds counts the syntheses that finished: the first and every
+// revision, a rerun of the same round counted once.
+func synthRounds(atts []*Attempt) int {
+	rounds := map[string]bool{}
+	for _, a := range atts {
+		if a.Role == RoleSynthesizer && a.ExecState == ExecFinished {
+			rounds[researchRef(a)] = true
+		}
+	}
+	return len(rounds)
+}
+
+// reserveLeft is how many steps the synthesis and the audit rounds still
+// need.
+func reserveLeft(b ResearchBudget, atts []*Attempt) int {
+	return max(0, 2*(b.MaxRevisions+1-synthRounds(atts)))
+}
+
+// admission is how many jobs a new wave may have, and why no more.
+func admission(b ResearchBudget, run *researchRun, atts []*Attempt, wave int) (int, string) {
+	if wave > b.MaxWaves {
+		return 0, fmt.Sprintf("the budget allows %d waves", b.MaxWaves)
+	}
+	left := b.MaxJobs - len(run.jobs)
+	if left <= 0 {
+		return 0, fmt.Sprintf("all %d jobs of the budget are used", b.MaxJobs)
+	}
+	n, why := b.MaxParallel, fmt.Sprintf("a wave runs at most %d researchers", b.MaxParallel)
+	if left < n {
+		n, why = left, fmt.Sprintf("%d of the budget's %d jobs are left", left, b.MaxJobs)
+	}
+	// The wave, its analysis and the lead's decision, then the synthesis
+	// and every audit round that may still come.
+	if steps := b.MaxSteps - len(atts) - 2 - reserveLeft(b, atts); steps < n {
+		n, why = max(0, steps), fmt.Sprintf("the budget's %d steps are needed for the synthesis and its audits", b.MaxSteps)
+	}
+	return n, why
+}
+
+// advanceResearch moves a research workflow on once no step of the
+// current phase is left running.
+func (c *Controller) advanceResearch(ctx context.Context, k Kind, w *Workflow, t *Task, run *researchRun, atts []*Attempt) (bool, error) {
+	for _, a := range atts {
+		if !a.ExecState.Terminal() {
+			return false, nil
+		}
+	}
+	wave := run.wave()
+	ref := func(prefix string, n int) string { return fmt.Sprintf("%s%d", prefix, n) }
+	step := func(role Role, phase Phase, s Slot, r string) *Attempt {
+		a := c.newResearchAttempt(w, t, k, len(atts)+1, role, phase, s, r)
+		if role == RoleLead {
+			a.Workspace = atts[0].Workspace
+		}
+		return a
+	}
+	switch w.Phase {
+	case PhasePlan:
+		plan := lastFinished(atts, RoleLead, PhasePlan)
+		var rep ResearchPlanReport
+		if plan == nil || readJSONLoose(c.acceptedPath(w, plan), &rep) != nil {
+			return false, nil
+		}
+		return c.startWave(k, w, t, run, atts, 1, plan, rep.Jobs)
+	case PhaseExplore:
+		var last *Attempt
+		usable := 0
+		for _, j := range run.jobs {
+			if j.Wave != wave {
+				continue
+			}
+			ja := jobAttempts(atts, j.ID)
+			if len(ja) == 0 {
+				continue
+			}
+			last = ja[len(ja)-1]
+			var f FindingsReport
+			if last.ExecState == ExecFinished && readJSONLoose(c.acceptedPath(w, last), &f) == nil && f.Status != "blocked" {
+				usable++
+			}
+		}
+		if usable == 0 && last != nil {
+			return true, c.blockAttempt(w, last, ExecBlocked, fmt.Sprintf("no job of wave %d gave usable findings (the last: %s); retry runs this job again, or cancel",
+				wave, orNone(last.Reason)))
+		}
+		c.writeLedger(w, run, atts)
+		return c.nextResearch(w, t, PhaseAnalyze, nil, step(RoleAnalyst, PhaseAnalyze, k.Analyst, ref("w", wave)))
+	case PhaseAnalyze:
+		if lastFinished(atts, RoleAnalyst, PhaseAnalyze) == nil {
+			return false, nil
+		}
+		c.writeLedger(w, run, atts)
+		return c.nextResearch(w, t, PhaseDirect, nil, step(RoleLead, PhaseDirect, k.Lead, ref("w", wave)))
+	case PhaseDirect:
+		d := lastFinished(atts, RoleLead, PhaseDirect)
+		var rep DirectionReport
+		if d == nil || readJSONLoose(c.acceptedPath(w, d), &rep) != nil {
+			return false, nil
+		}
+		if rep.Decision == DecisionResearch {
+			return c.startWave(k, w, t, run, atts, wave+1, d, rep.Jobs)
+		}
+		stop := &researchStop{Code: rep.Stop, Detail: rep.StopDetail, By: "lead", Step: d.ID}
+		return c.nextResearch(w, t, PhaseSynthesize, stop, step(RoleSynthesizer, PhaseSynthesize, k.Synthesizer, ref("r", synthRounds(atts)+1)))
+	case PhaseSynthesize:
+		s := lastFinished(atts, RoleSynthesizer, PhaseSynthesize)
+		if s == nil {
+			return false, nil
+		}
+		au := step(RoleAuditor, PhaseAudit, k.Auditor, s.ID)
+		au.SubjectAttemptID = s.ID
+		return c.nextResearch(w, t, PhaseAudit, nil, au)
+	case PhaseAudit:
+		au := lastFinished(atts, RoleAuditor, PhaseAudit)
+		var rep AuditReport
+		if au == nil || readJSONLoose(c.acceptedPath(w, au), &rep) != nil {
+			return false, nil
+		}
+		if rep.Passed() {
+			return c.researchReady(ctx, w, t, run, atts, au, rep, nil)
+		}
+		b := run.spec.Budget
+		rounds := synthRounds(atts)
+		if rounds > b.MaxRevisions || len(atts)+2 > b.MaxSteps {
+			return c.researchReady(ctx, w, t, run, atts, au, rep, &researchStop{Code: StopAuditRounds, By: "controller", Step: au.ID,
+				Detail: fmt.Sprintf("the audit did not pass after %d revisions of the answer", rounds-1)})
+		}
+		research := false
+		for _, f := range rep.Findings {
+			research = research || (f.Significant && f.Fix == "research")
+		}
+		if n, _ := admission(b, run, atts, wave+1); research && n > 0 {
+			return c.nextResearch(w, t, PhaseDirect, nil, step(RoleLead, PhaseDirect, k.Lead, "audit-"+au.ID))
+		}
+		return c.nextResearch(w, t, PhaseSynthesize, nil, step(RoleSynthesizer, PhaseSynthesize, k.Synthesizer, ref("r", rounds+1)))
+	}
+	return false, nil
+}
+
+// nextResearch moves to a phase with its first step, recording why
+// research stopped when it did.
+func (c *Controller) nextResearch(w *Workflow, t *Task, phase Phase, stop *researchStop, a *Attempt) (bool, error) {
+	if stop != nil {
+		if err := c.writeStop(w, *stop); err != nil {
+			return false, err
+		}
+	}
+	return true, c.Store.Update(func(tx *Tx) error {
+		w.Phase, t.Phase = phase, phase
+		if err := tx.UpdateWorkflow(w); err != nil {
+			return err
+		}
+		if err := tx.UpdateTask(t); err != nil {
+			return err
+		}
+		if err := tx.InsertAttempt(a); err != nil {
+			return err
+		}
+		detail := map[string]any{"phase": phase}
+		if stop != nil {
+			detail["stop"] = stop
+		}
+		return tx.AddEvent(w.ID, a.ID, "phase", detail)
+	})
+}
+
+func (c *Controller) writeStop(w *Workflow, s researchStop) error {
+	if err := os.MkdirAll(c.researchDir(w), 0o755); err != nil {
+		return fmt.Errorf("creating %s: %w", c.researchDir(w), err)
+	}
+	return writeJSONFile(c.stopPath(w), s)
+}
+
+// startWave turns the jobs a step asked for into a wave: each job a row
+// and a queued researcher step, with the phase change, in one transaction.
+// A job that repeats one that ran, or was asked twice, is dropped, and so
+// is every job past the budget; each with its reason. When nothing is
+// left, research stops and the synthesis starts. A step whose jobs were
+// already created creates none again.
+func (c *Controller) startWave(k Kind, w *Workflow, t *Task, run *researchRun, atts []*Attempt, wave int, origin *Attempt, reqs []JobRequest) (bool, error) {
+	prefix := origin.ID + "#"
+	for _, j := range run.jobs {
+		if strings.HasPrefix(j.Origin, prefix) {
+			return false, nil // created by an earlier pass; the phase moved with them
+		}
+	}
+	limit, why := admission(run.spec.Budget, run, atts, wave)
+	ran := map[string]string{} // content of a job that ran or runs -> its id
+	for _, j := range run.jobs {
+		if ja := jobAttempts(atts, j.ID); len(ja) == 0 || ja[len(ja)-1].ExecState != ExecFailed {
+			ran[j.DedupeKey] = j.ID
+		}
+	}
+	type pick struct {
+		index int
+		key   string
+		req   JobRequest
+	}
+	var picked []pick
+	var dropped []droppedJob
+	repeats := 0
+	asked := map[string]bool{}
+	for i, r := range reqs {
+		key := jobDedupeKey(r)
+		reason := ""
+		switch {
+		case ran[key] != "":
+			reason = "repeats job " + ran[key] + " without a change in method or evidence"
+			repeats++
+		case asked[key]:
+			reason = "asked twice in the same step"
+		case len(picked) >= limit:
+			reason = "over the budget: " + why
+		}
+		if reason != "" {
+			dropped = append(dropped, droppedJob{Step: origin.ID, Index: i + 1, Role: r.Role, Question: r.Question, Why: reason})
+			continue
+		}
+		asked[key] = true
+		picked = append(picked, pick{index: i + 1, key: key, req: r})
+	}
+	if len(picked) == 0 {
+		stop := researchStop{Code: StopBudget, Detail: "no further research job fits the budget: " + why, By: "controller", Step: origin.ID}
+		if repeats > 0 && repeats == len(reqs) {
+			stop = researchStop{Code: StopDiminishing, Detail: "every job asked for repeats one that already ran", By: "controller", Step: origin.ID}
+		}
+		if err := c.recordDropped(w, origin, dropped); err != nil {
+			return false, err
+		}
+		a := c.newResearchAttempt(w, t, k, len(atts)+1, RoleSynthesizer, PhaseSynthesize, k.Synthesizer, fmt.Sprintf("r%d", synthRounds(atts)+1))
+		return c.nextResearch(w, t, PhaseSynthesize, &stop, a)
+	}
+	return true, c.Store.Update(func(tx *Tx) error {
+		existing, err := tx.ResearchJobs(w.ID)
+		if err != nil {
+			return err
+		}
+		for _, j := range existing {
+			if strings.HasPrefix(j.Origin, prefix) {
+				return nil
+			}
+		}
+		var ids []string
+		for i, p := range picked {
+			job := &ResearchJob{ID: fmt.Sprintf("%s-j%02d", w.ID, len(existing)+i+1), WorkflowID: w.ID, TaskID: t.ID,
+				Seq: len(existing) + i + 1, Wave: wave, Role: p.req.Role, Origin: fmt.Sprintf("%s%d", prefix, p.index),
+				DedupeKey: p.key, Request: p.req}
+			if err := tx.InsertResearchJob(job); err != nil {
+				return err
+			}
+			a := c.newResearchAttempt(w, t, k, len(atts)+1+i, RoleResearcher, PhaseExplore, k.researcher(p.req.Role), job.ID)
+			if err := tx.InsertAttempt(a); err != nil {
+				return err
+			}
+			ids = append(ids, job.ID)
+		}
+		w.Phase, t.Phase = PhaseExplore, PhaseExplore
+		if err := tx.UpdateWorkflow(w); err != nil {
+			return err
+		}
+		if err := tx.UpdateTask(t); err != nil {
+			return err
+		}
+		if len(dropped) > 0 {
+			if err := tx.AddEvent(w.ID, origin.ID, "research_jobs_dropped", dropped); err != nil {
+				return err
+			}
+		}
+		return tx.AddEvent(w.ID, origin.ID, "research_wave", map[string]any{"wave": wave, "jobs": ids})
+	})
+}
+
+func (c *Controller) recordDropped(w *Workflow, origin *Attempt, dropped []droppedJob) error {
+	if len(dropped) == 0 {
+		return nil
+	}
+	return c.Store.Update(func(tx *Tx) error { return tx.AddEvent(w.ID, origin.ID, "research_jobs_dropped", dropped) })
+}
+
+// --- retry ------------------------------------------------------------------
+
+// retryResearch reruns a step of a research workflow: one that is blocked
+// or waits for the user (the first, or the one named), or a job of the
+// running wave that failed, while its wave is still exploring. A job of an
+// earlier wave is not rerun: the lead decides whether to ask for it again.
+// A rerun is a new attempt in a fresh session; a lead step is sent to the
+// lead's session again.
+func (c *Controller) retryResearch(ctx context.Context, w *Workflow, t *Task, atts []*Attempt, o RetryOptions) (*Attempt, error) {
+	if o.Assignment != nil {
+		return nil, errors.New("a built-in workflow has fixed agents; its steps cannot be reassigned")
+	}
+	k, ok := LookupKind(t.Kind)
+	if !ok {
+		return nil, fmt.Errorf("unknown workflow kind %q", t.Kind)
+	}
+	run, err := c.loadResearch(t)
+	if err != nil {
+		return nil, err
+	}
+	old := retryTarget(atts, o.Attempt)
+	if old == nil && o.Attempt != "" {
+		if a := byID(atts, o.Attempt); a != nil && a.Role == RoleResearcher && a.ExecState == ExecFailed {
+			job := run.byID[researchRef(a)]
+			ja := jobAttempts(atts, researchRef(a))
+			switch {
+			case job == nil || ja[len(ja)-1] != a:
+				return nil, fmt.Errorf("step %s is not the newest attempt of its job", a.ID)
+			case w.Phase != PhaseExplore || job.Wave != run.wave():
+				return nil, fmt.Errorf("job %s failed in wave %d, which is over; the lead decides in its next step whether to ask for it again", job.ID, job.Wave)
+			}
+			old = a
+		}
+	}
+	if old == nil {
+		if o.Attempt != "" {
+			return nil, fmt.Errorf("step %s of workflow %s is not blocked or waiting, nor a failed job of the running wave", o.Attempt, w.ID)
+		}
+		return nil, fmt.Errorf("workflow %s has no blocked or waiting step to retry", w.ID)
+	}
+	if lead := leadSession(atts); lead != "" {
+		info, err := c.Sessions.Info(ctx, lead)
+		if err != nil {
+			return nil, err
+		}
+		if !info.Exists {
+			return nil, errLeadDeleted
+		}
+		if old.Role == RoleLead && sessionEnded(info) {
+			return nil, errors.New("the lead's session has ended; start it again in agent-deck (it keeps its conversation), then retry")
+		}
+	}
+	if old.Role != RoleLead && old.SessionID != "" {
+		if err := c.Sessions.Stop(ctx, old.SessionID); err != nil {
+			return nil, fmt.Errorf("stopping %s: %w", old.SessionTitle, err)
+		}
+	}
+	next := c.newResearchAttempt(w, t, k, len(atts)+1, old.Role, old.Phase, k.slotOf(old), researchRef(old))
+	next.PrevAttemptID, next.SubjectAttemptID = old.ID, old.SubjectAttemptID
+	if old.Role == RoleLead {
+		next.Workspace = old.Workspace
+	}
+	err = c.Store.Update(func(tx *Tx) error {
+		if old.ExecState != ExecFailed { // a failed job keeps its reason
+			old.ExecState, old.FinishedAt = ExecFailed, c.now()
+			if old.Reason == "" {
+				old.Reason = "retried"
+			}
+			if err := tx.UpdateAttempt(old); err != nil {
+				return err
+			}
+		}
+		if err := releaseLeases(tx, old.ID); err != nil {
+			return err
+		}
+		if err := tx.InsertAttempt(next); err != nil {
+			return err
+		}
+		w.State, w.Reason = StateActive, ""
+		if err := tx.UpdateWorkflow(w); err != nil {
+			return err
+		}
+		return tx.AddEvent(w.ID, next.ID, "retry", map[string]any{"of": old.ID, "ref": researchRef(old)})
+	})
+	if err != nil {
+		return nil, err
+	}
+	return next, nil
+}
+
+// --- the result -------------------------------------------------------------
+
+// ResearchResult is result.json of a research workflow.
+type ResearchResult struct {
+	SchemaVersion int    `json:"schema_version"`
+	WorkflowID    string `json:"workflow_id"`
+	Question      string `json:"question"`
+	Language      string `json:"language,omitempty"`
+	Depth         string `json:"depth"`
+	// Outcome is how far the question is answered; answered only with a
+	// passed audit of the delivered version.
+	Outcome string `json:"outcome"`
+	// SynthesisOutcome is what the synthesis said before the audit.
+	SynthesisOutcome string             `json:"synthesis_outcome"`
+	Stop             researchStop       `json:"stop_reason"`
+	Audit            ResearchAudit      `json:"audit"`
+	Claims           map[string]int     `json:"claims"` // by class
+	Coverage         []QuestionCoverage `json:"coverage"`
+	OpenQuestions    int                `json:"open_questions"`
+	// UnresolvedContradictions counts the significant ones.
+	UnresolvedContradictions int               `json:"unresolved_contradictions"`
+	Availability             map[string]int    `json:"source_availability"`
+	Budget                   ResearchBudget    `json:"budget"`
+	Used                     ResearchUsed      `json:"used"`
+	DroppedJobs              []droppedJob      `json:"dropped_jobs"`
+	Files                    map[string]string `json:"files"`
+}
+
+// ResearchAudit is the audit of the delivered version.
+type ResearchAudit struct {
+	Attempt  string         `json:"attempt"`
+	Verdict  string         `json:"verdict"`
+	Passed   bool           `json:"passed"`
+	Status   string         `json:"status"`
+	Version  string         `json:"version_sha256"`
+	Checked  []string       `json:"checked"`
+	Reopened []string       `json:"reopened"`
+	Findings []AuditFinding `json:"findings"`
+	Rounds   int            `json:"rounds"` // syntheses audited: the first and every revision
+}
+
+// ResearchUsed is what the research used of its budget.
+type ResearchUsed struct {
+	Waves     int `json:"waves"`
+	Jobs      int `json:"jobs"`
+	Steps     int `json:"steps"`
+	Revisions int `json:"revisions"`
+}
+
+// AuditTrailerMarker starts the part of result.md the controller adds
+// after the audited answer.
+const AuditTrailerMarker = "\n\n---\n\n## Audit (added by the workflow)\n"
+
+// researchReady ends a research workflow with its answer: the audited
+// version byte for byte, then the controller's audit trailer; result.json;
+// the final ledger. Execution is over whatever the outcome; the outcome
+// says how far the question is answered, and only a passed audit of the
+// delivered version makes it answered.
+func (c *Controller) researchReady(ctx context.Context, w *Workflow, t *Task, run *researchRun, atts []*Attempt, au *Attempt, rep AuditReport, forced *researchStop) (bool, error) {
+	synth := byID(atts, au.SubjectAttemptID)
+	if synth == nil {
+		return true, c.blockAttempt(w, au, ExecBlocked, "the synthesis this audit checked is missing; cancel the workflow")
+	}
+	sha, body, err := c.versionSHA(w, synth.ID)
+	if err != nil {
+		return true, c.blockAttempt(w, au, ExecBlocked, "reading the audited answer: "+err.Error()+"; fix it, then retry")
+	}
+	if sha != rep.ReportSHA256 {
+		return true, c.blockAttempt(w, au, ExecBlocked, "the audited answer changed after its audit; retry runs the audit again")
+	}
+	var s SynthesisReport
+	if err := readJSONLoose(c.acceptedPath(w, synth), &s); err != nil {
+		return true, c.blockAttempt(w, au, ExecBlocked, "reading the synthesis: "+err.Error()+"; fix it, then retry")
+	}
+	passed := rep.Passed()
+	outcome := s.Outcome
+	if !passed && outcome == OutcomeAnswered {
+		outcome = OutcomePartial
+	}
+	var stop researchStop
+	if forced != nil {
+		stop = *forced
+	} else if err := readJSONLoose(c.stopPath(w), &stop); err != nil {
+		stop = researchStop{Code: StopCriteriaMet, By: "controller", Detail: "no stop was recorded"}
+	}
+	ledger := c.researchLedger(w, run, atts)
+	res := ResearchResult{SchemaVersion: 1, WorkflowID: w.ID, Question: run.spec.Question, Language: s.Language, Depth: run.spec.Depth,
+		Outcome: outcome, SynthesisOutcome: s.Outcome, Stop: stop,
+		Audit: ResearchAudit{Attempt: au.ID, Verdict: rep.Verdict, Passed: passed, Status: rep.Status, Version: sha,
+			Checked: nonNil(rep.Checked), Reopened: nonNil(rep.Reopened), Findings: rep.Findings, Rounds: synthRounds(atts)},
+		Claims: map[string]int{}, Coverage: s.Coverage, OpenQuestions: len(s.Open), Availability: ledger.Availability,
+		Budget: run.spec.Budget, Used: ResearchUsed{Waves: run.wave(), Jobs: len(run.jobs), Steps: len(atts), Revisions: synthRounds(atts) - 1},
+		DroppedJobs: []droppedJob{},
+		Files: map[string]string{"report": c.ResultPath(w), "result": c.researchResultJSON(w), "evidence": c.LedgerPath(w),
+			"versions": filepath.Dir(c.versionPath(w, synth.ID)), "audited_version": c.versionPath(w, synth.ID)}}
+	if res.Audit.Findings == nil {
+		res.Audit.Findings = []AuditFinding{}
+	}
+	if res.Coverage == nil {
+		res.Coverage = []QuestionCoverage{}
+	}
+	for _, cl := range s.Claims {
+		res.Claims[cl.Class]++
+	}
+	for _, x := range s.Contradictions {
+		if x.Significant && x.Status == "unresolved" {
+			res.UnresolvedContradictions++
+		}
+	}
+	if events, err := c.Store.View().Events(w.ID); err == nil {
+		for _, e := range events {
+			if e.Kind != "research_jobs_dropped" {
+				continue
+			}
+			var d []droppedJob
+			if json.Unmarshal([]byte(e.Detail), &d) == nil {
+				res.DroppedJobs = append(res.DroppedJobs, d...)
+			}
+		}
+	}
+	if err := writeJSONFile(c.LedgerPath(w), ledger); err != nil {
+		return false, err
+	}
+	if err := writeJSONFile(res.Files["result"], res); err != nil {
+		return false, err
+	}
+	doc := append(append([]byte{}, body...), []byte(auditTrailer(res))...)
+	if err := atomicfile.WriteFileDurable(c.ResultPath(w), doc, 0o644); err != nil {
+		return false, fmt.Errorf("writing the answer: %w", err)
+	}
+	headline := outcome + ": "
+	if passed {
+		headline += "the audit of the delivered answer passed"
+	} else {
+		headline += "the audit of the delivered answer did not pass; nothing in it is verified by the audit"
+	}
+	headline += "; stopped: " + stop.Code
+	acc := AccInconclusive
+	if outcome == OutcomeAnswered && passed {
+		acc = AccAccepted
+	}
+	return true, c.Store.Update(func(tx *Tx) error {
+		t.ExecState, t.Phase, t.Acceptance, t.Reason = ExecFinished, PhaseDone, acc, headline
+		if err := tx.UpdateTask(t); err != nil {
+			return err
+		}
+		w.State, w.Phase, w.Reason = StateReady, PhaseDone, headline
+		if err := tx.UpdateWorkflow(w); err != nil {
+			return err
+		}
+		return tx.AddEvent(w.ID, au.ID, "ready", map[string]any{"result": c.ResultPath(w), "outcome": outcome, "stop": stop.Code,
+			"audit": rep.Verdict, "version": sha})
+	})
+}
+
+func nonNil(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
+}
+
+// auditTrailer is what the controller adds after the audited answer: the
+// outcome, why research stopped and what the audit found.
+func auditTrailer(r ResearchResult) string {
+	var b strings.Builder
+	b.WriteString(AuditTrailerMarker + "\n")
+	if r.Audit.Passed {
+		fmt.Fprintf(&b, "- Audit: **passed**, by a fresh auditor (%s) of exactly this answer (sha256 %s): %d claims checked, %d sources reopened.\n",
+			r.Audit.Attempt, r.Audit.Version, len(r.Audit.Checked), len(r.Audit.Reopened))
+	} else {
+		fmt.Fprintf(&b, "- Audit: **not passed** (%s, %s) of this answer (sha256 %s). Nothing above is verified by the audit; read it with the findings below.\n",
+			r.Audit.Attempt, orNone(r.Audit.Verdict), r.Audit.Version)
+	}
+	fmt.Fprintf(&b, "- Outcome: **%s**", r.Outcome)
+	if r.Outcome != r.SynthesisOutcome {
+		fmt.Fprintf(&b, " (the synthesis said %s; an answer is answered only with a passed audit)", r.SynthesisOutcome)
+	}
+	fmt.Fprintf(&b, ".\n- Research stopped: %s (by the %s)", r.Stop.Code, r.Stop.By)
+	if r.Stop.Detail != "" {
+		fmt.Fprintf(&b, ": %s", r.Stop.Detail)
+	}
+	fmt.Fprintf(&b, ".\n- Used: %d of %d waves, %d of %d jobs, %d of %d steps, %d of %d revisions.\n",
+		r.Used.Waves, r.Budget.MaxWaves, r.Used.Jobs, r.Budget.MaxJobs, r.Used.Steps, r.Budget.MaxSteps, max(0, r.Used.Revisions), r.Budget.MaxRevisions)
+	if n := len(r.DroppedJobs); n > 0 {
+		fmt.Fprintf(&b, "- Jobs not run: %d (reasons in result.json).\n", n)
+	}
+	open := append([]AuditFinding{}, r.Audit.Findings...)
+	sort.SliceStable(open, func(i, j int) bool { return open[i].Significant && !open[j].Significant })
+	if len(open) > 0 {
+		b.WriteString("\nAudit findings:\n\n")
+		for _, f := range open {
+			sig := ""
+			if f.Significant {
+				sig = " (significant)"
+			}
+			fmt.Fprintf(&b, "- %s on %s: %s%s — %s\n", f.ID, f.Claim, f.Problem, sig, f.Detail)
+		}
+	}
+	fmt.Fprintf(&b, "\nEvidence: %s · result: %s\n", r.Files["evidence"], r.Files["result"])
+	return b.String()
+}

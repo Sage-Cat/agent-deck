@@ -223,8 +223,11 @@ func (c *Controller) Retry(ctx context.Context, id string, o RetryOptions) (*Att
 	if w.State == StateCancelled || w.State == StateReady {
 		return nil, fmt.Errorf("workflow %s is %s", id, w.State)
 	}
-	if IsReviewKind(t.Kind) || IsWritingKind(t.Kind) {
+	switch familyOf(t.Kind) {
+	case FamilyReview, FamilyWriting:
 		return c.retryKind(ctx, w, t, atts, o)
+	case FamilyResearch:
+		return c.retryResearch(ctx, w, t, atts, o)
 	}
 	lead := ""
 	if codeLeadMode(t) {

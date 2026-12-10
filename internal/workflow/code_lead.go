@@ -108,7 +108,7 @@ func (c *Controller) placement(ctx context.Context, w *Workflow, a *Attempt) (pa
 // reviewFocus is what a code kind's reviewer looks at first, "" for the
 // older kinds.
 func reviewFocus(t *Task) string {
-	if k, ok := LookupKind(t.Kind); ok && k.Code {
+	if k, ok := LookupKind(t.Kind); ok && k.Family == FamilyCode {
 		return k.Peers[0].Focus
 	}
 	return ""

@@ -170,11 +170,13 @@ func (c *Controller) step(ctx context.Context, id string) (bool, error) {
 	if w.State == StateCancelled || w.State == StateFailed {
 		return false, nil
 	}
-	if IsReviewKind(t.Kind) {
+	switch familyOf(t.Kind) {
+	case FamilyReview:
 		return c.stepReview(ctx, w, t, atts)
-	}
-	if IsWritingKind(t.Kind) {
+	case FamilyWriting:
 		return c.stepWriting(ctx, w, t, atts)
+	case FamilyResearch:
+		return c.stepResearch(ctx, w, t, atts)
 	}
 	a := live(atts)
 	if a == nil {

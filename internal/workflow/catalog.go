@@ -16,28 +16,69 @@ type Kind struct {
 	// Price is a rough cost of one run at list API prices; subscription
 	// use is not billed this way, so it is a comparison, not a quote.
 	Price string
+	// Family is what the kind does, and so how the controller runs it.
+	Family Family
+	// Needs is what the kind needs before it can start.
+	Needs Requirements
 	Lead  Slot
 	Peers []Slot
 	// Probe runs targeted checks when the lead asks for them, at most once.
 	Probe Slot
-	// Code marks an implementation workflow: the lead writes the change on
-	// the workflow's branch and gets every fix request as a new message;
-	// the verifier and the reviewer are its sub-sessions; the result is a
-	// local integration commit. It needs at least one check command.
-	Code bool
-	// Writing marks a scientific-writing workflow: the lead writes and
-	// later integrates the text on the workflow's branch; Evidence builds
-	// the registers first; the Peers review one fixed version in parallel;
-	// a fresh Validator checks every version the lead finishes.
-	Writing   bool
+	// A writing kind: Evidence builds the registers first; the Peers
+	// review one fixed version in parallel; a fresh Validator checks every
+	// version the lead finishes.
 	Evidence  Slot
 	Validator Slot
+	// A research kind: the Peers are the researcher roles the lead may
+	// give jobs to; the Analyst looks for gaps and contradictions after
+	// every wave; the Synthesizer writes the answer; a fresh Auditor
+	// checks every version of it.
+	Analyst     Slot
+	Synthesizer Slot
+	Auditor     Slot
+}
+
+// Family is what a built-in workflow does. It is stated for every kind:
+// a kind is never a review only because it is nothing else.
+type Family string
+
+const (
+	// FamilyReview judges a subject and writes result.md.
+	FamilyReview Family = "review"
+	// FamilyCode implements a change: the lead writes it on the workflow's
+	// branch and gets every fix request as a new message; the verifier and
+	// the reviewer are its sub-sessions; the result is a local integration
+	// commit.
+	FamilyCode Family = "code"
+	// FamilyWriting writes or edits a text on the workflow's branch: the
+	// lead writes and later integrates it.
+	FamilyWriting Family = "writing"
+	// FamilyResearch answers a question with evidence and writes
+	// result.md. It needs neither a repository nor a target.
+	FamilyResearch Family = "research"
+)
+
+// Requirements are what a kind needs before it can run.
+type Requirements struct {
+	// Git: it works on commits of a git repository and refuses a
+	// directory outside one.
+	Git bool `json:"git"`
+	// Target: it takes what it works on as the target (the subject of a
+	// review, the branch a change is for, the manuscript).
+	Target bool `json:"target"`
+	// Checks: its result must pass at least one verification command.
+	Checks bool `json:"checks"`
+	// Commit: its result is a commit on a workflow branch.
+	Commit bool `json:"commit"`
 }
 
 // Slot is one agent of a kind.
 type Slot struct {
 	Label      string // short name in session titles: sol, sonnet, opus, astra
 	Assignment Assignment
+	// Name is a research role's name, which is its identity: several
+	// roles may run the same model with the same account and effort.
+	Name string
 	// Focus is the reviewer's extra focus on top of the shared checklist.
 	Focus string
 	// Duty names a writing reviewer's prompt: science, claims or editing.
@@ -75,6 +116,20 @@ const (
 	KindReviewDeep = "review-deep"
 	KindCode       = "code"
 	KindWriting    = "scientific-writing"
+	KindResearch   = "research"
+)
+
+// Labels of the research roles: the identity of each role, in session
+// titles and job records, whatever model it runs.
+const (
+	ResearchLead        = "lead"
+	ResearchWeb         = "web"
+	ResearchInternal    = "internal"
+	ResearchCode        = "code"
+	ResearchRuntime     = "runtime"
+	ResearchAnalyst     = "analyst"
+	ResearchSynthesizer = "synthesizer"
+	ResearchAuditor     = "auditor"
 )
 
 // Catalog lists the built-in kinds in menu order.
@@ -85,6 +140,8 @@ func Catalog() []Kind {
 			Title:   "Review",
 			Summary: "Sol and Sonnet review independently; Opus maps the risks first, rules on every finding and writes the report",
 			Price:   "~$0.80, +$0.36 with targeted checks",
+			Family:  FamilyReview,
+			Needs:   Requirements{Git: true, Target: true},
 			Lead:    Slot{Label: "opus", Assignment: agentOpus},
 			Peers: []Slot{
 				{Label: "sol", Assignment: agentSol, Focus: focusLifecycle},
@@ -97,6 +154,8 @@ func Catalog() []Kind {
 			Title:   "Deep review",
 			Summary: "for state machines, timers, concurrency and recovery: Sol and Opus review independently; Astra maps the risks, rules and writes the report",
 			Price:   "~$1.30, +$0.18 with targeted checks",
+			Family:  FamilyReview,
+			Needs:   Requirements{Git: true, Target: true},
 			Lead:    Slot{Label: "astra", Assignment: agentAstra},
 			Peers: []Slot{
 				{Label: "sol", Assignment: agentSol, Focus: focusLifecycle},
@@ -109,15 +168,18 @@ func Catalog() []Kind {
 			Title:   "Code",
 			Summary: "Opus writes the change and fixes what the checks and Sol's review find; the result is a local commit on a workflow branch",
 			Price:   "~$1.35, +~$0.60 per fix round",
+			Family:  FamilyCode,
+			Needs:   Requirements{Git: true, Target: true, Checks: true, Commit: true},
 			Lead:    Slot{Label: "opus", Assignment: agentOpus},
 			Peers:   []Slot{{Label: "sol", Assignment: agentSol, Focus: "the fit to the requirements, regressions and reachable faulty scenarios"}},
-			Code:    true,
 		},
 		{
 			ID:       KindWriting,
 			Title:    "Writing publication",
 			Summary:  "an article or thesis chapter: Sol builds the evidence, Opus writes; Astra, Sol and Sonnet review one version in parallel; Opus integrates; a fresh Astra validates",
 			Price:    "~$4.00, +~$1.50 per fix round",
+			Family:   FamilyWriting,
+			Needs:    Requirements{Git: true, Target: true, Commit: true},
 			Lead:     Slot{Label: "opus", Assignment: agentOpus, OwnAccount: true},
 			Evidence: Slot{Label: "sol", Assignment: agentSol},
 			Peers: []Slot{
@@ -129,7 +191,27 @@ func Catalog() []Kind {
 					Focus: "readability, coherence, terminology, repetition and the rules"},
 			},
 			Validator: Slot{Label: "astra", Assignment: agentAstra},
-			Writing:   true,
+		},
+		{
+			ID:      KindResearch,
+			Title:   "Research",
+			Summary: "answers a question with evidence: Opus plans and directs waves of researchers it picks (web Opus; internal, code and runtime Astra); Astra looks for gaps and contradictions; Opus synthesizes; a fresh Astra audits every claim",
+			Price:   "~$2 quick, ~$5 deep, ~$10 exhaustive",
+			Family:  FamilyResearch,
+			Lead:    Slot{Label: ResearchLead, Name: "research lead", Assignment: agentOpus},
+			Peers: []Slot{
+				{Label: ResearchWeb, Name: "web and literature research", Assignment: agentOpus,
+					Focus: "web search, official documentation, specifications and standards, scientific publications, public repositories, forums, alternative implementations, release notes"},
+				{Label: ResearchInternal, Name: "internal research", Assignment: agentAstra,
+					Focus: "internal documentation and wiki, issue trackers, merge and pull requests with their reviews, CI pipelines and logs, internal discussions, local notes"},
+				{Label: ResearchCode, Name: "code and history research", Assignment: agentAstra,
+					Focus: "the current implementation, architecture, branches, tags and releases, commit history, blame, historical diffs, removed and renamed code, reverts and backports"},
+				{Label: ResearchRuntime, Name: "runtime research", Assignment: agentAstra,
+					Focus: "authorized machines and devices: running versions, build identity, processes and services, configuration, logs, interfaces, events, existing test results"},
+			},
+			Analyst:     Slot{Label: ResearchAnalyst, Name: "gaps and contradictions", Assignment: agentAstra},
+			Synthesizer: Slot{Label: ResearchSynthesizer, Name: "synthesis", Assignment: agentOpus},
+			Auditor:     Slot{Label: ResearchAuditor, Name: "evidence audit", Assignment: agentAstra},
 		},
 	}
 }
@@ -151,18 +233,38 @@ func IsCatalogKind(id string) bool {
 	return ok
 }
 
+// familyOf is the family of a built-in kind, "" for any other task kind.
+func familyOf(id string) Family {
+	if k, ok := LookupKind(id); ok {
+		return k.Family
+	}
+	return ""
+}
+
 // IsReviewKind reports whether a task kind is a built-in review workflow,
 // one whose result is a report file rather than a commit.
-func IsReviewKind(id string) bool {
-	k, ok := LookupKind(id)
-	return ok && !k.Code && !k.Writing
-}
+func IsReviewKind(id string) bool { return familyOf(id) == FamilyReview }
 
 // IsWritingKind reports whether a task kind is the built-in writing
 // workflow, whose result is a text on the workflow's branch.
-func IsWritingKind(id string) bool {
-	k, ok := LookupKind(id)
-	return ok && k.Writing
+func IsWritingKind(id string) bool { return familyOf(id) == FamilyWriting }
+
+// IsResearchKind reports whether a task kind is the built-in research
+// workflow, whose result is an answer with its evidence.
+func IsResearchKind(id string) bool { return familyOf(id) == FamilyResearch }
+
+// IsCodeKind reports whether a task kind is the built-in code workflow.
+func IsCodeKind(id string) bool { return familyOf(id) == FamilyCode }
+
+// RunsSteps reports whether a task kind is a built-in workflow whose lead
+// runs several steps at once, each retried on its own, and whose result
+// is result.md: a review, a writing or a research workflow.
+func RunsSteps(id string) bool {
+	switch familyOf(id) {
+	case FamilyReview, FamilyWriting, FamilyResearch:
+		return true
+	}
+	return false
 }
 
 // roles are the fixed assignments of a code kind.
@@ -170,19 +272,28 @@ func (k Kind) roles() Roles { return Roles{Code: k.Lead.Assignment, Review: k.Pe
 
 // Agents describes the kind's agents in one line, lead first.
 func (k Kind) Agents() string {
-	if k.Writing {
+	switch k.Family {
+	case FamilyWriting:
 		parts := []string{"lead: writer and integrator " + k.Lead.describe(), "evidence " + k.Evidence.describe()}
 		for _, p := range k.Peers {
 			parts = append(parts, p.Duty+" review "+p.describe())
 		}
 		return strings.Join(append(parts, "validation "+k.Validator.describe()), ", ")
-	}
-	if k.Code {
+	case FamilyCode:
 		parts := []string{"lead and code " + k.Lead.describe()}
 		for _, p := range k.Peers {
 			parts = append(parts, "review "+p.describe())
 		}
 		return strings.Join(append(parts, "checks by the agent-deck verifier"), ", ")
+	case FamilyResearch:
+		parts := []string{"lead " + k.Lead.describe()}
+		for _, p := range k.Peers {
+			parts = append(parts, p.Name+" "+p.describe())
+		}
+		for _, s := range []Slot{k.Analyst, k.Synthesizer, k.Auditor} {
+			parts = append(parts, s.Name+" "+s.describe())
+		}
+		return strings.Join(parts, ", ")
 	}
 	parts := []string{"lead " + k.Lead.describe()}
 	for _, p := range k.Peers {
@@ -226,8 +337,12 @@ func ModelName(model string) string {
 	return model
 }
 
-// slotOf finds the slot of a kind an attempt runs, by role and assignment.
+// slotOf finds the slot of a kind an attempt runs: by role and assignment,
+// and for a research attempt by the role label it carries.
 func (k Kind) slotOf(a *Attempt) Slot {
+	if k.Family == FamilyResearch {
+		return k.researchSlot(a)
+	}
 	switch a.Role {
 	case RoleLead:
 		return k.Lead
