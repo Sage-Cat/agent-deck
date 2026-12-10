@@ -188,8 +188,17 @@ func (r *researchCrew) act(f *fakeSessions, s *fakeSession) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		// It reopens the evidence the answer's claims cite.
+		var syn SynthesisReport
+		if err := readJSONLoose(r.c.acceptedPath(w, &Attempt{ID: a.SubjectAttemptID}), &syn); err != nil {
+			t.Fatal(err)
+		}
+		reopened := []string{}
+		for _, c := range syn.Claims {
+			reopened = append(reopened, c.Supports...)
+		}
 		au := AuditReport{SchemaVersion: 1, ReportType: "research_audit", WorkflowID: a.WorkflowID, AttemptID: a.ID, Status: "done",
-			Summary: "checked", Verdict: AuditPass, ReportSHA256: sha, Checked: []string{"C1"}, Reopened: []string{"S-1"}, Findings: []AuditFinding{}}
+			Summary: "checked", Verdict: AuditPass, ReportSHA256: sha, Checked: []string{"C1"}, Reopened: reopened, Findings: []AuditFinding{}}
 		if r.audit != nil {
 			r.audit(&au, n)
 		}
@@ -931,7 +940,7 @@ func TestSynthesisAndAudit_Integrity(t *testing.T) {
 		Evidence: []LedgerEvidence{{ID: "E1.1", Kind: "observation"}, {ID: "E1.2", Kind: "interpretation"}}}
 	good := func() SynthesisReport {
 		return SynthesisReport{Outcome: OutcomeAnswered, Claims: []Claim{{ID: "C1", Statement: "s", Class: ClassConfirmed, Supports: []string{"E1.1"}, Basis: "b"}},
-			Coverage: []QuestionCoverage{{Subquestion: "Q1", Status: "answered"}}}
+			Coverage: []QuestionCoverage{{Subquestion: "Q1", Status: "answered", Claims: []string{"C1"}}}}
 	}
 	if err := checkSynthesis(good(), l); err != nil {
 		t.Fatal(err)
@@ -956,8 +965,8 @@ func TestSynthesisAndAudit_Integrity(t *testing.T) {
 		}
 	}
 	claims := good().Claims
-	ok := AuditReport{Status: "done", Verdict: AuditPass, ReportSHA256: "v1", Checked: []string{"C1"}}
-	if err := checkAudit(ok, "v1", claims); err != nil {
+	ok := AuditReport{Status: "done", Verdict: AuditPass, ReportSHA256: "v1", Checked: []string{"C1"}, Reopened: []string{"E1.1"}}
+	if err := checkAudit(ok, "v1", claims, l); err != nil {
 		t.Fatal(err)
 	}
 	for name, edit := range map[string]func(*AuditReport){
@@ -975,7 +984,7 @@ func TestSynthesisAndAudit_Integrity(t *testing.T) {
 	} {
 		r := ok
 		edit(&r)
-		if err := checkAudit(r, "v1", claims); err == nil {
+		if err := checkAudit(r, "v1", claims, l); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
 	}
@@ -1235,7 +1244,7 @@ func TestResearch_WaveWithoutFindingsBlocksAndRetryRunsTheJob(t *testing.T) {
 	crew.silent["researcher/web"] = 2
 	w := h.createResearch(&ResearchOptions{Depth: DepthQuick})
 	w = h.run(w.ID, 30)
-	if w.State != StateBlocked || !strings.Contains(w.Reason, "no job of wave 1 gave usable findings") {
+	if w.State != StateBlocked || !strings.Contains(w.Reason, "no job of wave 1 gave a usable report") {
 		t.Fatalf("state %s: %s", w.State, w.Reason)
 	}
 	if _, err := h.c.Retry(context.Background(), w.ID, RetryOptions{}); err != nil {
