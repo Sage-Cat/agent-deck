@@ -55,12 +55,13 @@ type CreateOptions struct {
 // TaskSpec is the frozen requirement of a task; its digest is part of every
 // snapshot, so changing it makes earlier evidence stale.
 type TaskSpec struct {
-	Goal     string `json:"goal"`
-	DoneWhen string `json:"done_when"`
-	Kind     string `json:"kind"`
-	Head     string `json:"head,omitempty"`    // a review: the commit the agents check out
-	Against  string `json:"against,omitempty"` // a review of a change: the base it is compared with
-	Group    string `json:"group,omitempty"`   // where the lead goes; "" is the repository's group
+	Goal      string `json:"goal"`
+	DoneWhen  string `json:"done_when"`
+	Kind      string `json:"kind"`
+	Head      string `json:"head,omitempty"`       // a review: the commit the agents check out
+	Against   string `json:"against,omitempty"`    // a review of a change: the base it is compared with
+	Group     string `json:"group,omitempty"`      // where the lead goes; "" is the repository's group
+	SourceDir string `json:"source_dir,omitempty"` // original --repo directory when narrower than the Git root
 	// A writing workflow: the manuscript, rules and materials as paths in
 	// the repository at the base commit.
 	Manuscript string   `json:"manuscript,omitempty"`
@@ -69,6 +70,15 @@ type TaskSpec struct {
 	// Accounts is the account slot of each agent that runs on its own
 	// account, by label, frozen at creation so reruns use the same one.
 	Accounts map[string]string `json:"accounts,omitempty"`
+}
+
+// sourceDirectory preserves a project subdirectory for report routing.
+func sourceDirectory(dir, repo string) string {
+	absolute, err := filepath.Abs(dir)
+	if err != nil || absolute == repo {
+		return ""
+	}
+	return absolute
 }
 
 // leadGroup is the agent-deck group of the workflow's lead: the group it
@@ -168,7 +178,7 @@ func (c *Controller) Create(ctx context.Context, o CreateOptions) (*Workflow, er
 	if o.Kind == "" {
 		o.Kind = "feature"
 	}
-	spec, err := json.Marshal(TaskSpec{Goal: o.Goal, DoneWhen: o.DoneWhen, Kind: o.Kind, Group: strings.TrimSpace(o.Group)})
+	spec, err := json.Marshal(TaskSpec{Goal: o.Goal, DoneWhen: o.DoneWhen, Kind: o.Kind, Group: strings.TrimSpace(o.Group), SourceDir: sourceDirectory(o.Repo, repo)})
 	if err != nil {
 		return nil, fmt.Errorf("encoding task spec: %w", err)
 	}

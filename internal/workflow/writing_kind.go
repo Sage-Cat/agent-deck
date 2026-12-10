@@ -210,7 +210,7 @@ func (c *Controller) createWriting(ctx context.Context, o CreateOptions, k Kind)
 		return nil, err
 	}
 	spec := TaskSpec{Goal: o.Goal, DoneWhen: o.DoneWhen, Kind: k.ID, Head: base, Group: strings.TrimSpace(o.Group),
-		Manuscript: manuscript, Rules: rulesPath, Materials: materials, Accounts: accounts}
+		SourceDir: sourceDirectory(o.Repo, repo), Manuscript: manuscript, Rules: rulesPath, Materials: materials, Accounts: accounts}
 	specJSON, err := json.Marshal(spec)
 	if err != nil {
 		return nil, fmt.Errorf("encoding task spec: %w", err)

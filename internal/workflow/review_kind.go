@@ -117,7 +117,7 @@ func (c *Controller) createReview(ctx context.Context, o CreateOptions, k Kind) 
 		return nil, err
 	}
 	spec, err := json.Marshal(TaskSpec{Goal: o.Goal, DoneWhen: o.DoneWhen, Kind: k.ID, Head: head, Against: scope.Against,
-		Group: strings.TrimSpace(o.Group)})
+		Group: strings.TrimSpace(o.Group), SourceDir: sourceDirectory(o.Repo, repo)})
 	if err != nil {
 		return nil, fmt.Errorf("encoding task spec: %w", err)
 	}

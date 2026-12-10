@@ -44,6 +44,8 @@ type Controller struct {
 	// resolved profile (see ProcessStarter).
 	Exe     string
 	Profile string
+	// ReportCommand is an optional local destination for finished reports.
+	ReportCommand []string
 
 	// stopSeen is when a pass first saw a step's session stopped without a
 	// report, by attempt id (see watchSubAgent).

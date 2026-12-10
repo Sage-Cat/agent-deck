@@ -7130,6 +7130,10 @@ type WatcherSettings struct {
 
 // WorkflowSettings configures `agent-deck workflow`.
 type WorkflowSettings struct {
+	// ReportCommand receives the terminal workflow report as JSON on stdin.
+	// Its executable must be an absolute path in trusted user config.
+	ReportCommand []string `toml:"report_command,omitempty"`
+
 	// DefaultPreset names the preset `workflow create` uses when no --preset
 	// is given. Empty: no default; roles must be given.
 	DefaultPreset string `toml:"default_preset,omitempty"`

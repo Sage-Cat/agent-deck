@@ -247,14 +247,17 @@ func (c *Controller) RunWorkflow(ctx context.Context, id string, interval time.D
 		if err != nil && !errors.Is(err, context.Canceled) {
 			wfLog.Warn("workflow_tick_failed", slog.String("workflow", id), slog.String("error", err.Error()))
 		}
+		if once || !progressed || len(c.ReportCommand) > 0 {
+			w, err := c.Store.View().Workflow(id)
+			if err != nil {
+				return err
+			}
+			if finished(w) {
+				return c.deliverReport(ctx, w)
+			}
+		}
 		if once {
 			return nil
-		}
-		if !progressed {
-			w, err := c.Store.View().Workflow(id)
-			if err == nil && finished(w) {
-				return nil
-			}
 		}
 		timer.Reset(interval)
 	}

@@ -21,6 +21,7 @@ type Report struct {
 	WorkflowID    string    `json:"workflow_id"`
 	Title         string    `json:"title"`
 	Repo          string    `json:"repo"`
+	SourceDir     string    `json:"source_dir,omitempty"`
 	Target        string    `json:"target"`
 	BaseCommit    string    `json:"base_commit"`
 	Goal          string    `json:"goal"`
@@ -80,6 +81,9 @@ func (c *Controller) BuildReport(id string) (Report, error) {
 		Profile: w.ProfileName, ProfileDigest: w.ProfileDigest, Roles: w.Roles, State: w.State, Phase: w.Phase,
 		Verification: w.Verification, Reason: w.Reason, ResultCommit: w.ResultCommit, ResultBranch: w.ResultBranch,
 		FixIterations: t.FixIterations, Events: events}
+	if spec, err := t.Spec(); err == nil {
+		r.SourceDir = spec.SourceDir
+	}
 	if IsCatalogKind(t.Kind) {
 		r.Kind = t.Kind
 	}

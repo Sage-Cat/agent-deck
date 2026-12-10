@@ -391,6 +391,11 @@ func workflowRun(profile string, args []string) error {
 		}
 		return err
 	}
+	cfg, err := session.LoadUserConfig()
+	if err != nil {
+		return err
+	}
+	c.ReportCommand = cfg.Workflow.ReportCommand
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	err = c.RunWorkflow(ctx, fs.Arg(0), *interval, *once)
