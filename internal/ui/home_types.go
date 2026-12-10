@@ -63,6 +63,7 @@ type statusUpdateMsg struct {
 	attachedSessionID string    // Session that just returned from attach (if local attach)
 	attachedWorkDir   string    // pane_current_path captured after attach returns
 	detachedAt        time.Time // tui.detach stamp; zero unless timings are on
+	attachErr         error     // why the attach did not hold; shown in the status line
 } // Triggers immediate status update without reloading
 
 // storageChangedMsg signals that state.db was modified externally

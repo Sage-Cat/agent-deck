@@ -4384,6 +4384,9 @@ func (h *Home) updateInner(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case statusUpdateMsg:
 		// Clear attach flag - we've returned from the attached session
 		h.isAttaching.Store(false) // Atomic store for thread safety
+		if msg.attachErr != nil {
+			h.setError(msg.attachErr)
+		}
 		// Back from an attached session: hint step 2 (Ctrl+Q) is done.
 		if msg.attachedSessionID != "" {
 			h.advanceOnboardingHint(hintStepBack)
@@ -6707,7 +6710,7 @@ func (h *Home) handleMainKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				onExit:  func() { h.isAttaching.Store(false) },
 			}, func(err error) tea.Msg {
 				h.isAttaching.Store(false)
-				return statusUpdateMsg{}
+				return statusUpdateMsg{attachErr: attachFailure(selected.Title, err, tmux.AttachEnd{})}
 			})
 		} else if selected != nil {
 			h.setError(fmt.Errorf("exec shell: '%s' is not sandboxed (no container to open a shell in)", selected.Title))
@@ -7557,7 +7560,7 @@ func (h *Home) attachSelectedLegacy() tea.Cmd {
 		}, func(err error) tea.Msg {
 			h.isAttaching.Store(false)
 			parentInst.MarkAccessed()
-			return statusUpdateMsg{}
+			return statusUpdateMsg{attachErr: attachFailure(parentInst.Title, err, tmux.AttachEnd{})}
 		})
 	case session.ItemTypeRemoteSession:
 		if item.RemoteSession != nil && !h.showRemoteQueueNotice(item.RemoteName, item.RemoteSession) {
@@ -8118,6 +8121,8 @@ func (h *Home) attachSession(inst *session.Instance) tea.Cmd {
 	h.isAttaching.Store(true) // Prevent View() output only during actual attach transition
 	res := &attachResult{}
 	opts := h.attachOptions(tmuxSess)
+	ended := &tmux.AttachEnd{}
+	opts.Ended = ended
 	if !attachStart.IsZero() {
 		opts.TimingStart, opts.DetachedAt = attachStart, &detachedAt
 	}
@@ -8163,6 +8168,11 @@ func (h *Home) attachSession(inst *session.Instance) tea.Cmd {
 
 		// Update last accessed time to detach time (more accurate than attach time)
 		h.markDetachAccessed(inst)
+
+		// An attach that did not hold used to bring the list back and say
+		// nothing: record how every attach ended and show a failed one.
+		attachErr := attachFailure(inst.Title, err, *ended)
+		logAttachEnd(inst.ID, err, *ended)
 
 		// NOTE: We don't acknowledge on detach anymore.
 		// Acknowledgment happens on ATTACH (only if session was waiting/yellow).
@@ -8226,7 +8236,7 @@ func (h *Home) attachSession(inst *session.Instance) tea.Cmd {
 			}
 		}
 
-		return statusUpdateMsg{attachedSessionID: inst.ID, attachedWorkDir: currentWorkDir, detachedAt: detachedAt}
+		return statusUpdateMsg{attachedSessionID: inst.ID, attachedWorkDir: currentWorkDir, detachedAt: detachedAt, attachErr: attachErr}
 	})
 }
 
