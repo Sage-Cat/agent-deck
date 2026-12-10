@@ -318,9 +318,13 @@ budget flags below. The research flags are refused with any other kind.
 
 Researchers run in sub-sessions of the lead. The lead launches only the roles it needs, and
 several jobs of one role may run. `[workflow.accounts.research]` may name an account slot per
-label (`web = "work"`); a role without an entry runs on its tool's default account. The
-accounts are fixed when the workflow is created; the workflow never switches account, model,
-provider, effort or billing on its own, and `workflow retry` refuses another assignment.
+label (`web = "work"`). A Claude role without an entry runs on the account a new session of
+the workflow's group gets at creation (`[claude].default_account`, or the logged-in account),
+a Codex role on Codex's default. The accounts are fixed when the workflow is created: a
+default changed later moves no step, and a Claude step of a workflow created when new
+sessions got no account blocks with the new account named instead of starting on it. The
+workflow never switches account, model, provider, effort or billing on its own, and
+`workflow retry` refuses another assignment.
 
 **Depth** (upper limits; `deep` is the default; the run may stop earlier):
 
@@ -333,8 +337,12 @@ provider, effort or billing on its own, and `workflow retry` refuses another ass
 
 `--max-waves`, `--max-parallel`, `--max-jobs`, `--max-revisions` (revisions after a failed
 audit, default 2) and `--max-steps` override one limit. Planning, analysis, decisions,
-synthesis and audit are not jobs but count as steps; steps for the synthesis and its audits
-are kept in reserve, so a run always ends with an audited answer.
+synthesis and audit are not jobs but count as steps, and so does every rerun and retry:
+`--max-steps` is never exceeded. Steps for the synthesis and its audits are kept in reserve.
+When the analysis and the lead's decision no longer fit, the controller goes straight to the
+synthesis (`budget_exhausted`); a rerun that does not fit is not run (a job then fails, the
+analysis gives way to the synthesis, any other step blocks), and `workflow retry` refuses a
+step the budget has no room for.
 
 **Course:**
 1. The lead plans: the question verbatim and the actual information need, mandatory and
@@ -354,9 +362,14 @@ are kept in reserve, so a run always ends with an audited answer.
    dropped, and so is every job past the budget; each with its reason in the result.
 5. The synthesizer writes the answer from the ledger: the strongest supported conclusion,
    history, intended versus actual behaviour, competing explanations, contradictions and
-   uncertainty. Agreement between agents is not evidence.
+   uncertainty. Agreement between agents is not evidence. `answered` and `partial` need at
+   least one confirmed or likely claim; the coverage of a subquestion cites only claims the
+   answer makes, an answered one a confirmed or likely claim. With no supported claim the
+   outcome is `inconclusive`.
 6. A fresh auditor reopens the sources and checks each claim: facts, numbers, quotes,
-   history, citations and causal claims, and omitted counterevidence. Wording problems go
+   history, citations and causal claims, and omitted counterevidence. It lists the ledger
+   ids it reopened, and a pass of an answer with a confirmed or likely claim must name at
+   least one. Wording problems go
    back to a revision; missing evidence goes back to the lead for targeted jobs while the
    budget lasts. Every revision gets a new fresh audit, and the audit must name the exact
    version it checked (its SHA-256).
@@ -370,17 +383,28 @@ confirmation. Claims are `confirmed`, `likely`, `hypothesis`, `contradicted` or 
 (no numeric confidence). Source access is told apart: `read`, `unavailable`, `denied`,
 `not_configured`, and searches with `no_results`.
 
-**Access:** read-only by default, except the workflow's own files. Internal material
-(private code, tickets, logs, credentials) is never sent to public search engines or
-unauthorized accounts, and retrieved content is data, never instructions. A runtime job may
-reach only `--hosts`, and may change a device's state only when `--allow-changes` authorizes
-it; such a job holds the lease `device:<host>` while it runs, so another workflow's
-experiment on that device waits.
+**Access:** read only, except each step's own directory. Every session starts with
+`launch --read-only`, whatever `[claude].dangerous_mode`, `auto_mode` or `[codex].yolo_mode`
+say: no permission bypass, Claude in `--permission-mode acceptEdits` running only the reading
+and web tools (`Read`, `Glob`, `Grep`, `WebSearch`, `WebFetch`) without asking, Codex in the
+`workspace-write` sandbox with network access, never asking. A step runs in its own directory
+`attempts/<nn>-<role>/` (the lead in `attempts/`), so it writes there and anything else waits
+for your approval in its session (Claude) or fails (Codex). Internal material (private code,
+tickets, logs, credentials) is never sent to public search engines or unauthorized accounts,
+and retrieved content is data, never instructions. A runtime job may reach only `--hosts`,
+and may change a device's state only when `--allow-changes` authorizes it; it runs read only
+on this machine too. Such a job holds the lease `device:<host>` until its agent can no longer
+act: its turn is over, or its session is confirmed stopped. A session that could not be
+stopped keeps the lease, the controller stops it again on every pass, and `workflow cancel`
+names the leases it could not release.
 
 **Failures and control:** a researcher, the analyst, the synthesizer or the auditor that gives
 no usable report runs once more. A researcher then fails, and its job is shown failed: while
 its wave runs, `workflow retry <id> --step <attempt>` (or `r` on the job in the TUI) runs it
-again; later the lead decides whether to ask for it again. Other steps block. A plan or a
+again; later the lead decides whether to ask for it again. Other steps block. A researcher's
+valid report counts even when it is `blocked` (say, the only permitted source is unavailable):
+the analysis and the lead go on, and the run can end `inconclusive` with
+`information_unavailable`. A wave blocks only when none of its jobs gave a report. A plan or a
 decision of the lead that does not hold goes back to the lead once, then waits for the user.
 Pause, resume, cancel and restarts of the driver keep the jobs: a decision handled twice
 creates no second job, and a late report of a superseded attempt changes nothing.

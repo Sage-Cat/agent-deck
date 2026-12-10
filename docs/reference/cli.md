@@ -2171,6 +2171,8 @@ Options:
   -q	Minimal output (short)
   -quiet
     	Minimal output
+  -read-only
+    	Claude or Codex: no permission bypass; the tool may write only in the session's directory (Claude: --permission-mode acceptEdits, reading and web tools allowed; Codex: workspace-write sandbox with network). Persisted
   -resume-session string
     	Claude session ID to resume
   -sandbox
