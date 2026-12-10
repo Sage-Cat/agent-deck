@@ -138,15 +138,7 @@ func (c *Controller) Cancel(ctx context.Context, id string) (CancelResult, error
 			if l.WorkflowID != w.ID || a == nil || !a.ExecState.Terminal() {
 				continue // a step still running or blocked was stopped above
 			}
-			gone := true
-			if a.SessionID != "" {
-				info, err := c.Sessions.Info(ctx, a.SessionID)
-				if err != nil {
-					return res, fmt.Errorf("checking whether %s stopped: %w", a.SessionTitle, err)
-				}
-				gone = sessionEnded(info)
-			}
-			ended[a.ID] = gone
+			ended[a.ID] = c.stepGone(ctx, a)
 		}
 	}
 	err = c.Store.Update(func(tx *Tx) error {

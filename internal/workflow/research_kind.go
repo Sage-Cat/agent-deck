@@ -753,33 +753,65 @@ func (c *Controller) skipToSynthesis(k Kind, w *Workflow, t *Task, atts []*Attem
 // stopStep stops a step's session and reports whether it is known to be
 // gone.
 func (c *Controller) stopStep(ctx context.Context, a *Attempt) bool {
-	if a.SessionID == "" {
+	id, ok := c.stepSession(ctx, a)
+	if !ok {
+		return false
+	}
+	if id == "" {
 		return true
 	}
-	if err := c.Sessions.Stop(ctx, a.SessionID); err != nil {
+	if err := c.Sessions.Stop(ctx, id); err != nil {
 		wfLog.Warn("workflow_substep_stop_failed", slog.String("attempt", a.ID), slog.String("error", err.Error()))
 		return false
 	}
-	info, err := c.Sessions.Info(ctx, a.SessionID)
-	if err != nil {
-		wfLog.Warn("workflow_substep_info_failed", slog.String("attempt", a.ID), slog.String("error", err.Error()))
-		return false
-	}
-	return sessionEnded(info)
+	return c.stepState(ctx, a, id, sessionEnded)
 }
 
 // stepIdle reports whether a finished step's agent is done: its turn is
 // over or its session gone.
 func (c *Controller) stepIdle(ctx context.Context, a *Attempt) bool {
-	if a.SessionID == "" {
-		return true
+	id, ok := c.stepSession(ctx, a)
+	if !ok {
+		return false
 	}
-	info, err := c.Sessions.Info(ctx, a.SessionID)
+	return id == "" || c.stepState(ctx, a, id, func(i SessionInfo) bool { return sessionEnded(i) || sessionTurnOver(i) })
+}
+
+// stepGone reports whether a step's session is gone, without stopping it.
+func (c *Controller) stepGone(ctx context.Context, a *Attempt) bool {
+	id, ok := c.stepSession(ctx, a)
+	if !ok {
+		return false
+	}
+	return id == "" || c.stepState(ctx, a, id, sessionEnded)
+}
+
+// stepSession is the id of a step's session: the one its launch returned,
+// else the one with its title, which a launch that failed after creating
+// the session leaves behind; "" when there is none. ok is false when it
+// cannot be told.
+func (c *Controller) stepSession(ctx context.Context, a *Attempt) (id string, ok bool) {
+	if a.SessionID != "" || a.SessionTitle == "" {
+		return a.SessionID, true
+	}
+	id, found, err := c.Sessions.Find(ctx, a.SessionTitle)
+	if err != nil {
+		wfLog.Warn("workflow_substep_find_failed", slog.String("attempt", a.ID), slog.String("error", err.Error()))
+		return "", false
+	}
+	if !found {
+		return "", true
+	}
+	return id, true
+}
+
+func (c *Controller) stepState(ctx context.Context, a *Attempt, id string, test func(SessionInfo) bool) bool {
+	info, err := c.Sessions.Info(ctx, id)
 	if err != nil {
 		wfLog.Warn("workflow_substep_info_failed", slog.String("attempt", a.ID), slog.String("error", err.Error()))
 		return false
 	}
-	return sessionEnded(info) || sessionTurnOver(info)
+	return test(info)
 }
 
 // releaseOrKeep releases a step's leases or, when keep, records each one
@@ -805,8 +837,10 @@ func releaseOrKeep(tx *Tx, w *Workflow, a *Attempt, keep bool, why string) error
 // releaseEndedLeases releases a device lease that a research step kept
 // after it ended, once its agent can no longer act: a finished step's turn
 // is over, any other step's session is stopped. Until then it stops that
-// session again on every pass. It runs while the workflow is ready or
-// blocked too; Cancel takes over after that.
+// session again on every pass, except the session of a launch that gave no
+// answer: that one waits for the user's retry or cancel, which stop it. It
+// runs while the workflow is ready or blocked too; Cancel takes over after
+// that.
 func (c *Controller) releaseEndedLeases(ctx context.Context, w *Workflow, atts []*Attempt) (bool, error) {
 	leases, err := c.Store.View().Leases()
 	if err != nil {
@@ -818,9 +852,12 @@ func (c *Controller) releaseEndedLeases(ctx context.Context, w *Workflow, atts [
 			continue
 		}
 		gone := false
-		if a.ExecState == ExecFinished {
+		switch {
+		case a.ExecState == ExecFinished:
 			gone = c.stepIdle(ctx, a)
-		} else {
+		case a.ExecState == ExecBlocked && a.SessionID == "":
+			gone = c.stepGone(ctx, a)
+		default:
 			gone = c.stopStep(ctx, a)
 		}
 		if !gone {
@@ -1404,15 +1441,21 @@ func (c *Controller) retryResearch(ctx context.Context, w *Workflow, t *Task, at
 			b.MaxSteps, old.ID)
 	}
 	stopped := true
-	if old.Role != RoleLead && old.SessionID != "" {
-		if err := c.Sessions.Stop(ctx, old.SessionID); err != nil {
-			return nil, fmt.Errorf("stopping %s: %w", old.SessionTitle, err)
+	if old.Role != RoleLead {
+		id, ok := c.stepSession(ctx, old)
+		if !ok {
+			return nil, fmt.Errorf("looking for the session %s", old.SessionTitle)
 		}
-		info, err := c.Sessions.Info(ctx, old.SessionID)
-		if err != nil {
-			return nil, fmt.Errorf("checking whether %s stopped: %w", old.SessionTitle, err)
+		if id != "" {
+			if err := c.Sessions.Stop(ctx, id); err != nil {
+				return nil, fmt.Errorf("stopping %s: %w", old.SessionTitle, err)
+			}
+			info, err := c.Sessions.Info(ctx, id)
+			if err != nil {
+				return nil, fmt.Errorf("checking whether %s stopped: %w", old.SessionTitle, err)
+			}
+			stopped = sessionEnded(info)
 		}
-		stopped = sessionEnded(info)
 	}
 	next := c.newResearchAttempt(w, t, k, len(atts)+1, old.Role, old.Phase, k.slotOf(old), researchRef(old))
 	next.PrevAttemptID, next.SubjectAttemptID = old.ID, old.SubjectAttemptID

@@ -103,6 +103,32 @@ func finished(w *Workflow) bool {
 	return w.State == StateCancelled || w.State == StateFailed || w.State == StateReady
 }
 
+// driverDone reports whether a workflow needs no driver: it is finished
+// and, when its result is ready, no step of it still holds a lease. A
+// research job's device lease can outlast the workflow while its agent
+// ends its turn, and only a pass of the driver frees it.
+func (c *Controller) driverDone(w *Workflow) bool {
+	return finished(w) && !c.leaseOutlives(w)
+}
+
+// leaseOutlives reports whether a workflow whose result is ready still
+// holds a lease; when that cannot be read, it does.
+func (c *Controller) leaseOutlives(w *Workflow) bool {
+	if w.State != StateReady {
+		return false
+	}
+	leases, err := c.Store.View().Leases()
+	if err != nil {
+		return true
+	}
+	for _, l := range leases {
+		if l.WorkflowID == w.ID {
+			return true
+		}
+	}
+	return false
+}
+
 func (c *Controller) driverLockPath(id string) string {
 	return filepath.Join(c.Root, id, "driver.lock")
 }
@@ -195,7 +221,7 @@ func (c *Controller) driverOf(w *Workflow, t *Task) Driver {
 		}
 		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
 	}
-	if finished(w) {
+	if c.driverDone(w) {
 		return Driver{Done: true}
 	}
 	if ok, why := CanDrive(t); !ok {
@@ -210,12 +236,16 @@ func (c *Controller) driverOf(w *Workflow, t *Task) Driver {
 // RunWorkflow drives workflow id until it is finished or ctx ends: it holds
 // the workflow's driver lock (ErrDriverBusy when another process does) and
 // passes every interval. once makes a single pass. It returns only after
-// its last pass has finished.
+// its last pass has finished. A workflow whose result is ready while a
+// step still holds a lease gets its report at once and passes on until the
+// lease is free; a driver started only for such a lease does not deliver
+// the report again unless its last delivery failed.
 func (c *Controller) RunWorkflow(ctx context.Context, id string, interval time.Duration, once bool) error {
-	_, t, _, err := c.load(id)
+	w0, t, _, err := c.load(id)
 	if err != nil {
 		return err
 	}
+	deliver := once || !finished(w0) || !c.leaseOutlives(w0) || c.ReportDeliveryError(id) != ""
 	if ok, why := CanDrive(t); !ok {
 		return fmt.Errorf("workflow %s: %s", id, why)
 	}
@@ -235,6 +265,7 @@ func (c *Controller) RunWorkflow(ctx context.Context, id string, interval time.D
 		return fmt.Errorf("workflow %s: %w", id, ErrDriverBusy)
 	}
 	defer release()
+	var deliveryErr error
 	timer := time.NewTimer(0)
 	defer timer.Stop()
 	for {
@@ -253,7 +284,12 @@ func (c *Controller) RunWorkflow(ctx context.Context, id string, interval time.D
 				return err
 			}
 			if finished(w) {
-				return c.deliverReport(ctx, w)
+				if deliver {
+					deliver, deliveryErr = false, c.deliverReport(ctx, w)
+				}
+				if once || !c.leaseOutlives(w) {
+					return deliveryErr
+				}
 			}
 		}
 		if once {
@@ -313,7 +349,7 @@ func (c *Controller) EnsureDriver(id string, start DriverStarter) (Driver, error
 		return Driver{}, err
 	}
 	d := c.DriverOf(w, t)
-	if d.Running || d.Blocked != "" || finished(w) {
+	if d.Running || d.Blocked != "" || c.driverDone(w) {
 		return d, nil
 	}
 	if err := start(id); err != nil {
@@ -331,7 +367,7 @@ func (c *Controller) EnsureDrivers(start DriverStarter) (map[string]Driver, erro
 	out := map[string]Driver{}
 	var errs []error
 	for _, w := range wfs {
-		if finished(w) {
+		if c.driverDone(w) {
 			continue
 		}
 		d, err := c.EnsureDriver(w.ID, start)
