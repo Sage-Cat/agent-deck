@@ -353,4 +353,36 @@ func TestDriver_DeliversReportAfterFinishing(t *testing.T) {
 	if err := h.c.RunWorkflow(context.Background(), w.ID, time.Millisecond, true); err == nil {
 		t.Fatal("expected a delivery error for a failing command")
 	}
+	if h.c.ReportDeliveryError(w.ID) == "" {
+		t.Fatal("delivery error is missing from workflow status")
+	}
+	h.c.ReportCommand = []string{"/bin/true"}
+	if err := h.c.RunWorkflow(context.Background(), w.ID, time.Millisecond, true); err != nil {
+		t.Fatal(err)
+	}
+	if h.c.ReportDeliveryError(w.ID) != "" {
+		t.Fatal("successful retry did not clear the delivery error")
+	}
+
+}
+
+func TestCancelDeliversReportWithoutDriver(t *testing.T) {
+	h := newHarness(t)
+	w := h.create(goodCheck)
+	out := filepath.Join(t.TempDir(), "cancelled.json")
+	h.c.ReportCommand = []string{"/bin/sh", "-c", `cat > "$1"`, "report", out}
+	if _, err := h.c.Cancel(context.Background(), w.ID); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var report Report
+	if err := json.Unmarshal(data, &report); err != nil {
+		t.Fatal(err)
+	}
+	if report.State != StateCancelled {
+		t.Fatalf("reported state %q", report.State)
+	}
 }

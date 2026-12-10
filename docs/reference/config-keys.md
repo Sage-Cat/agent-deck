@@ -616,6 +616,7 @@ What each key does, defaults and examples: the [config reference](../../skills/a
 | `workflow.presets.<name>.think.effort` | `string` | is the reasoning effort. Empty: the tool's default. |
 | `workflow.presets.<name>.think.model` | `string` | is the model the role runs with. Empty: the tool's default. |
 | `workflow.presets.<name>.think.tool` | `string` | is the agent tool: claude, codex or another configured tool. |
+| `workflow.report_command` | `[]string` | receives the terminal workflow report as JSON on stdin. Its executable must be an absolute path in trusted user config. |
 | `worktree` | `WorktreeSettings` | defines git worktree preferences |
 | `worktree.auto_cleanup` | `*bool` | AutoCleanup: remove worktree when session is deleted (default: true, nil = true) |
 | `worktree.branch_prefix` | `*string` | is the prefix for auto-generated branch names when creating worktree sessions. For example, "feature/" produces "feature/my-session". Set to "" to disable auto-prefixing (just the session name). Default: "feature/" when not set. |

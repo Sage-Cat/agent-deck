@@ -1658,7 +1658,7 @@ review = { tool = "claude", account = "personal" }
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
-| `report_command` | array of strings | none | Optional local executable and arguments for a finished workflow. The executable path must be absolute. The driver sends the workflow report as JSON on stdin, with the terminal timestamp in `finished_at`. A delivery error is recorded in the driver log. Retry delivery with `agent-deck workflow run <id> --once`. |
+| `report_command` | array of strings | none | Optional local executable and arguments for a finished workflow. The executable path must be absolute. The driver sends the workflow report as JSON on stdin, with the terminal timestamp in `finished_at`. A delivery error appears in `workflow status` and in the driver log. Use an idempotent destination command. Retry delivery with `agent-deck workflow run <id> --once`. |
 | `default_preset` | string | `""` | Preset `workflow create` uses without `--preset`. Empty: roles must come from `--preset` or `--code` and `--review`. Must name a defined preset. |
 | `fix_limit` | int | `2` | Fix iterations a new code workflow allows (built-in `code` included), 0 to 10. At the limit the workflow is `blocked`; `workflow retry` allows one more. `--fix-limit` overrides it. |
 | `presets.<name>.think` | table | none | Optional planner: runs first on a read-only checkout of the base and writes a plan the implementer follows. |
