@@ -391,11 +391,11 @@ func workflowRun(profile string, args []string) error {
 		}
 		return err
 	}
-	cfg, err := session.LoadUserConfig()
-	if err != nil {
-		return err
+	if cfg, cfgErr := session.LoadUserConfig(); cfgErr != nil {
+		fmt.Fprintln(os.Stderr, "workflow report command disabled: could not load user configuration")
+	} else {
+		c.ReportCommand = cfg.Workflow.ReportCommand
 	}
-	c.ReportCommand = cfg.Workflow.ReportCommand
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	err = c.RunWorkflow(ctx, fs.Arg(0), *interval, *once)
