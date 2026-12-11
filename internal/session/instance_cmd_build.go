@@ -735,7 +735,7 @@ func (i *Instance) buildClaudeExtraFlagsWithName(opts *ClaudeOptions, launchName
 
 	// Options-level flags
 	if opts != nil {
-		for _, a := range opts.permissionArgs() {
+		for _, a := range opts.permissionArgs(i.EffectiveWorkingDir()) {
 			flags = append(flags, shellescape.Quote(a))
 		}
 		if opts.UseChrome {

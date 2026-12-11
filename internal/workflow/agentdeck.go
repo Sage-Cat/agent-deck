@@ -80,6 +80,9 @@ func LaunchArgs(spec LaunchSpec) []string {
 		if spec.ReadOnly {
 			if session.IsClaudeCompatible(spec.Tool) {
 				args = append(args, "--skip-permissions=false")
+				for _, d := range spec.ReadDirs {
+					args = append(args, "--read-dir", d)
+				}
 			}
 			args = append(args, "--read-only")
 		}

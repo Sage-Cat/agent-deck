@@ -3,6 +3,8 @@ package main
 import (
 	"flag"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -10,10 +12,12 @@ import (
 )
 
 // Flags that would undo --read-only when a custom command or an extra
-// argument passes them to the tool.
+// argument passes them to the tool: for Claude also those that bring back
+// settings files (and their allow rules), more tools or more allow rules.
 var (
-	claudeBypassFlags = []string{"--dangerously-skip-permissions", "--allow-dangerously-skip-permissions", "--permission-mode"}
-	codexBypassFlags  = []string{"--dangerously-bypass-approvals-and-sandbox", "--yolo", "--full-auto", "--approve-for-me",
+	claudeBypassFlags = []string{"--dangerously-skip-permissions", "--allow-dangerously-skip-permissions", "--permission-mode",
+		"--settings", "--setting-sources", "--tools", "--allowedTools", "--allowed-tools"}
+	codexBypassFlags = []string{"--dangerously-bypass-approvals-and-sandbox", "--yolo", "--full-auto", "--approve-for-me",
 		"--sandbox", "-s", "--ask-for-approval", "-a"}
 )
 
@@ -21,7 +25,13 @@ var (
 // bypass of the tool's checks on.
 func readOnlyConflict(fs *flag.FlagSet, readOnly bool) error {
 	if !readOnly {
-		return nil
+		var err error
+		fs.Visit(func(f *flag.Flag) {
+			if f.Name == "read-dir" {
+				err = fmt.Errorf("--read-dir needs --read-only")
+			}
+		})
+		return err
 	}
 	for _, name := range []string{"skip-permissions", "auto-mode", "yolo", "auto"} {
 		if f := fs.Lookup(name); f != nil && f.Value.String() == "true" {
@@ -34,11 +44,13 @@ func readOnlyConflict(fs *flag.FlagSet, readOnly bool) error {
 // applyCLIReadOnly makes a new session read only: it drops every bypass
 // the configuration gives new sessions and starts the tool in its own
 // restricted mode, stored with the session so a restart keeps it. Claude
-// runs with --permission-mode acceptEdits (edits only in its working
-// directories, asks before anything else) and runs only the reading and
-// web tools without asking; Codex runs in the workspace-write sandbox with
-// network access and never asks for more. Other tools have no such mode.
-func applyCLIReadOnly(inst *session.Instance, readOnly bool) error {
+// runs --restricted, without the settings files and their allow rules,
+// with only the reading, web and file-writing tools, in --permission-mode
+// dontAsk: it reads its directory and readDirs, writes only in its
+// directory and refuses everything else without asking. Codex runs in the
+// workspace-write sandbox and never asks for more. Other tools have no
+// such mode.
+func applyCLIReadOnly(inst *session.Instance, readOnly bool, readDirs []string) error {
 	if inst == nil || !readOnly {
 		return nil
 	}
@@ -52,8 +64,16 @@ func applyCLIReadOnly(inst *session.Instance, readOnly bool) error {
 			cfg, _ := session.LoadUserConfig()
 			opts = session.NewClaudeOptions(cfg)
 		}
+		if dir := inst.EffectiveWorkingDir(); !session.ClaudeEditRuleFits(dir) {
+			return fmt.Errorf("--read-only cannot hold: no Claude tool rule can let it write in %q only", dir)
+		}
+		dirs, err := readOnlyDirs(readDirs)
+		if err != nil {
+			return err
+		}
 		opts.SkipPermissions, opts.AllowSkipPermissions, opts.AutoMode = false, false, false
-		opts.PermissionMode, opts.AllowedTools = session.ClaudePermissionAcceptEdits, slices.Clone(session.ClaudeReadOnlyTools)
+		opts.Restricted, opts.PermissionMode, opts.ReadDirs = true, session.ClaudePermissionDontAsk, dirs
+		opts.Tools, opts.AllowedTools = slices.Clone(session.ClaudeReadOnlyToolset), slices.Clone(session.ClaudeReadOnlyTools)
 		return inst.SetClaudeOptions(opts)
 	case session.IsCodexCompatible(inst.Tool):
 		if cmd := strings.TrimSpace(inst.Command); inst.Tool == "codex" && cmd != "" && cmd != "codex" {
@@ -68,6 +88,22 @@ func applyCLIReadOnly(inst *session.Instance, readOnly bool) error {
 		return inst.SetCodexOptions(opts)
 	}
 	return fmt.Errorf("--read-only works with Claude or Codex sessions (tool is %q)", inst.Tool)
+}
+
+// readOnlyDirs are the --read-dir directories, absolute.
+func readOnlyDirs(dirs []string) ([]string, error) {
+	var out []string
+	for _, d := range dirs {
+		abs, err := filepath.Abs(d)
+		if err != nil {
+			return nil, fmt.Errorf("--read-dir %q: %w", d, err)
+		}
+		if fi, err := os.Stat(abs); err != nil || !fi.IsDir() {
+			return nil, fmt.Errorf("--read-dir %q is not a directory", d)
+		}
+		out = append(out, abs)
+	}
+	return out, nil
 }
 
 // readOnlyBypass returns a bypass flag the session's own command, its

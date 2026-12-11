@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -525,10 +526,42 @@ func (c *Controller) startResearch(ctx context.Context, k Kind, w *Workflow, t *
 	}
 	ls := LaunchSpec{Path: a.Workspace, Tool: a.Assignment.Tool, Account: a.Assignment.Account, Model: a.Assignment.Model,
 		Effort: a.Assignment.Effort, MessageFile: path, Parent: lead, ReadOnly: true}
+	if session.IsClaudeCompatible(ls.Tool) {
+		ls.ReadDirs = c.researchReadDirs(w, run.spec)
+	}
 	if a.Role == RoleLead {
 		ls.Parent, ls.Group = "", leadGroup(w, t)
 	}
 	return c.dispatch(ctx, w, a, ls)
+}
+
+// researchReadDirs are the directories a read-only Claude step reads
+// besides its own: the workflow's files, the directory the research
+// started from and the sources the user named, a document by its
+// directory. One that is gone is left out: Claude does not start with it.
+func (c *Controller) researchReadDirs(w *Workflow, spec *ResearchSpec) []string {
+	paths := []string{filepath.Join(c.Root, w.ID)}
+	if spec != nil {
+		paths = append(paths, spec.Directory)
+		for _, r := range spec.Repos {
+			paths = append(paths, r.Path)
+		}
+		paths = append(paths, spec.Paths...)
+	}
+	var dirs []string
+	for _, p := range paths {
+		fi, err := os.Stat(p)
+		if err != nil || !filepath.IsAbs(p) {
+			continue
+		}
+		if !fi.IsDir() {
+			p = filepath.Dir(p)
+		}
+		if p = filepath.Clean(p); !slices.Contains(dirs, p) {
+			dirs = append(dirs, p)
+		}
+	}
+	return dirs
 }
 
 // deviceResource is the lease of a machine or device.

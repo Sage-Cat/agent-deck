@@ -2,6 +2,8 @@ package session
 
 import (
 	"encoding/json"
+	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -41,13 +43,25 @@ type ClaudeOptions struct {
 	// Uses a classifier model to auto-approve safe operations while blocking risky ones.
 	// Only used when SkipPermissions is false (SkipPermissions takes precedence).
 	AutoMode bool `json:"auto_mode,omitempty"`
-	// PermissionMode adds --permission-mode <mode> (ClaudePermissionAcceptEdits
+	// PermissionMode adds --permission-mode <mode> (ClaudePermissionDontAsk
 	// and the other modes Claude Code accepts). Only used when
 	// SkipPermissions is false; it beats AutoMode and AllowSkipPermissions.
 	PermissionMode string `json:"permission_mode,omitempty"`
 	// AllowedTools adds --allowedTools with these tool rules, which Claude
-	// then runs without asking.
+	// runs without asking.
 	AllowedTools []string `json:"allowed_tools,omitempty"`
+	// Restricted adds --restricted: Claude ignores the user's, the
+	// project's and the local settings files (their allow rules included),
+	// keeps its file tools in its working directories and refuses every
+	// permission bypass, which is then never passed. The session's command
+	// also allows it to write files in its own working directory.
+	Restricted bool `json:"restricted,omitempty"`
+	// Tools adds --tools: the only built-in tools Claude has.
+	Tools []string `json:"tools,omitempty"`
+	// ReadDirs adds an --add-dir for each: more working directories, which
+	// a session in ClaudePermissionDontAsk reads but writes only where an
+	// allow rule lets it.
+	ReadDirs []string `json:"read_dirs,omitempty"`
 	// UseChrome adds --chrome flag
 	UseChrome bool `json:"use_chrome,omitempty"`
 	// UseTeammateMode adds --teammate-mode tmux flag
@@ -88,7 +102,7 @@ func (o *ClaudeOptions) ToArgs() []string {
 	}
 
 	// Permission flags (mutually exclusive, SkipPermissions takes precedence)
-	args = append(args, o.permissionArgs()...)
+	args = append(args, o.permissionArgs("")...)
 	if o.UseChrome {
 		args = append(args, "--chrome")
 	}
@@ -110,7 +124,7 @@ func (o *ClaudeOptions) ToArgsForFork() []string {
 	if o.Effort != "" {
 		args = append(args, "--effort", o.Effort)
 	}
-	args = append(args, o.permissionArgs()...)
+	args = append(args, o.permissionArgs("")...)
 	if o.UseChrome {
 		args = append(args, "--chrome")
 	}
@@ -123,9 +137,10 @@ func (o *ClaudeOptions) ToArgsForFork() []string {
 
 // Permission modes and tool rules of a session that may only read.
 const (
-	// ClaudePermissionAcceptEdits lets Claude edit files in its working
-	// directories and asks before anything else.
-	ClaudePermissionAcceptEdits = "acceptEdits"
+	// ClaudePermissionDontAsk lets Claude run only the tools its rules
+	// allow and refuses the rest without asking, so an unattended session
+	// never waits on a prompt.
+	ClaudePermissionDontAsk = "dontAsk"
 	// CodexSandboxWorkspaceWrite lets Codex write only in its working
 	// directory (with network access) and never asks for more.
 	CodexSandboxWorkspaceWrite = "workspace-write"
@@ -135,24 +150,68 @@ const (
 // asking: reading files and the web.
 var ClaudeReadOnlyTools = []string{"Read", "Glob", "Grep", "WebSearch", "WebFetch"}
 
+// ClaudeReadOnlyToolset is every built-in tool a read-only Claude session
+// has: the reading and web tools, and the file tools it writes its own
+// directory with.
+var ClaudeReadOnlyToolset = append(slices.Clone(ClaudeReadOnlyTools), "Edit", "Write")
+
+// claudeRuleUnsafe are the characters a directory in a Claude tool rule
+// cannot hold: they end the rule or the list, or match other paths.
+const claudeRuleUnsafe = "(),*?[]\\"
+
+// ClaudeEditRuleFits reports whether a restricted session in dir can be
+// allowed to write there: Claude's tool rules cannot name every path.
+func ClaudeEditRuleFits(dir string) bool {
+	return filepath.IsAbs(dir) && !strings.ContainsAny(dir, claudeRuleUnsafe)
+}
+
+// claudeEditRule is the rule that lets Claude write files under dir, an
+// absolute path, and nowhere else.
+func claudeEditRule(dir string) string {
+	return "Edit(/" + filepath.ToSlash(filepath.Clean(dir)) + "/**)"
+}
+
+// allowedToolsArg is the --allowedTools argument, "" for none.
+func (o *ClaudeOptions) allowedToolsArg(writeDir string) string {
+	allowed := o.AllowedTools
+	if o.Restricted && ClaudeEditRuleFits(writeDir) {
+		allowed = append(slices.Clone(allowed), claudeEditRule(writeDir))
+	}
+	if len(allowed) == 0 {
+		return ""
+	}
+	return "--allowedTools=" + strings.Join(allowed, ",")
+}
+
 // permissionArgs are the permission flags: the allowed tools, then the
 // mode, most permissive first: a bypass, then an explicit mode, then auto
-// mode, then the bypass offer. --allowedTools takes every value up to the
-// next option when its value is a separate word, so it is given as
-// --allowedTools=a,b and never swallows a word that follows.
-func (o *ClaudeOptions) permissionArgs() []string {
+// mode, then the bypass offer. A restricted session in writeDir (its
+// working directory, "" when unknown) may write there. --allowedTools,
+// --tools and --add-dir take every value up to the next option when their
+// value is a separate word, so each is given as --flag=value and never
+// swallows a word that follows.
+func (o *ClaudeOptions) permissionArgs(writeDir string) []string {
 	var args []string
-	if len(o.AllowedTools) > 0 {
-		args = append(args, "--allowedTools="+strings.Join(o.AllowedTools, ","))
+	if o.Restricted {
+		args = append(args, "--restricted")
+	}
+	if len(o.Tools) > 0 {
+		args = append(args, "--tools="+strings.Join(o.Tools, ","))
+	}
+	if a := o.allowedToolsArg(writeDir); a != "" {
+		args = append(args, a)
+	}
+	for _, d := range o.ReadDirs {
+		args = append(args, "--add-dir="+d)
 	}
 	switch {
-	case o.SkipPermissions:
+	case o.SkipPermissions && !o.Restricted:
 		args = append(args, "--dangerously-skip-permissions")
 	case o.PermissionMode != "":
 		args = append(args, "--permission-mode", o.PermissionMode)
-	case o.AutoMode:
+	case o.AutoMode && !o.Restricted:
 		args = append(args, "--permission-mode", "auto")
-	case o.AllowSkipPermissions:
+	case o.AllowSkipPermissions && !o.Restricted:
 		args = append(args, "--allow-dangerously-skip-permissions")
 	}
 	return args

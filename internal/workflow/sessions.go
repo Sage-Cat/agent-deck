@@ -27,6 +27,9 @@ type LaunchSpec struct {
 	// its tool's restricted mode: it may write only in Path (launch
 	// --read-only).
 	ReadOnly bool
+	// ReadDirs are the directories a read-only Claude session may read
+	// besides Path (launch --read-dir); Codex reads everywhere.
+	ReadDirs []string
 }
 
 // LaunchResult is what a launch observed.

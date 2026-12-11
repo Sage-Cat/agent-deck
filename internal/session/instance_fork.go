@@ -246,6 +246,10 @@ func (i *Instance) buildClaudeForkCommandForTarget(target *Instance, opts *Claud
 	if parentFlag := i.claudeIdentityFlag(); parentFlag != "" {
 		extraFlags = strings.Replace(extraFlags, " "+parentFlag, "", 1)
 	}
+	// A restricted fork writes in its own directory, not the parent's.
+	if from, to := opts.allowedToolsArg(i.EffectiveWorkingDir()), opts.allowedToolsArg(target.EffectiveWorkingDir()); from != to && from != "" {
+		extraFlags = strings.Replace(extraFlags, shellescape.Quote(from), shellescape.Quote(to), 1)
+	}
 	if targetFlag := target.claudeIdentityFlag(); targetFlag != "" {
 		extraFlags += " " + targetFlag
 	}
