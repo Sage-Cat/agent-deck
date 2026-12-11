@@ -2171,8 +2171,10 @@ Options:
   -q	Minimal output (short)
   -quiet
     	Minimal output
+  -read-dir value
+    	With --read-only: one more directory a Claude session may read but not write (repeatable; Codex reads everywhere already)
   -read-only
-    	Claude or Codex: no permission bypass; the tool may write only in the session's directory (Claude: --permission-mode acceptEdits, reading and web tools allowed; Codex: workspace-write sandbox with network). Persisted
+    	Claude or Codex: no permission bypass; the tool may write only in the session's directory (Claude: --restricted without settings files, only the reading, web and file tools, --permission-mode dontAsk; Codex: workspace-write sandbox, network as its config sets it, open when unset). Persisted
   -resume-session string
     	Claude session ID to resume
   -sandbox

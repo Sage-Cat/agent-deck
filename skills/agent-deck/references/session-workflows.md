@@ -321,10 +321,13 @@ several jobs of one role may run. `[workflow.accounts.research]` may name an acc
 label (`web = "work"`). A Claude role without an entry runs on the account a new session of
 the workflow's group gets at creation (`[claude].default_account`, or the logged-in account),
 a Codex role on Codex's default. The accounts are fixed when the workflow is created: a
-default changed later moves no step, and a Claude step of a workflow created when new
-sessions got no account blocks with the new account named instead of starting on it. The
-workflow never switches account, model, provider, effort or billing on its own, and
-`workflow retry` refuses another assignment.
+default changed later moves no step. A Claude step of a workflow created when new sessions
+got no account runs only while they still get none and start from the same Claude config
+dir (the group's, the profile's or the global `config_dir`, else `~/.claude`); otherwise it
+blocks with the new account or directory named instead of starting on it. Undo the change and
+`workflow retry`. The `CLAUDE_CONFIG_DIR` of the shell that creates the workflow plays no
+part, as the steps never see it. The workflow never switches account, model, provider, effort
+or billing on its own, and `workflow retry` refuses another assignment.
 
 **Depth** (upper limits; `deep` is the default; the run may stop earlier):
 
@@ -385,12 +388,18 @@ confirmation. Claims are `confirmed`, `likely`, `hypothesis`, `contradicted` or 
 
 **Access:** read only, except each step's own directory. Every session starts with
 `launch --read-only`, whatever `[claude].dangerous_mode`, `auto_mode` or `[codex].yolo_mode`
-say: no permission bypass, Claude in `--permission-mode acceptEdits` running only the reading
-and web tools (`Read`, `Glob`, `Grep`, `WebSearch`, `WebFetch`) without asking, Codex in the
-`workspace-write` sandbox with network access, never asking. A step runs in its own directory
-`attempts/<nn>-<role>/` (the lead in `attempts/`), so it writes there and anything else waits
-for your approval in its session (Claude) or fails (Codex). Allow rules in your own Claude
-settings still apply: a command they allow runs without asking. Internal material (private code,
+say, and a restart, resume or fork keeps it. A step runs in its own directory
+`attempts/<nn>-<role>/` (the lead in `attempts/`) and writes only there. Claude runs
+`--restricted`: it loads none of your settings files (so neither their allow rules nor their
+hooks; its status comes from its pane), refuses every permission bypass, has only `Read`,
+`Glob`, `Grep`, `WebSearch`, `WebFetch`, `Edit` and `Write`, and runs in `--permission-mode
+dontAsk`, so whatever its rules do not allow is refused without a prompt. It reads only its
+directory, the workflow's files, the directory the research started from and the `--repos`
+and `--paths` sources (`launch --read-dir`). Codex runs in the `workspace-write` sandbox,
+never asking: the extra `writable_roots` of your Codex configuration are dropped, and the
+network is open unless that configuration (`~/.codex/config.toml`, the directory's
+`.codex/config.toml` or a profile) sets `sandbox_workspace_write.network_access` itself, or
+cannot be read. Internal material (private code,
 tickets, logs, credentials) is never sent to public search engines or unauthorized accounts,
 and retrieved content is data, never instructions. A runtime job may reach only `--hosts`,
 and may change a device's state only when `--allow-changes` authorizes it; it runs read only
