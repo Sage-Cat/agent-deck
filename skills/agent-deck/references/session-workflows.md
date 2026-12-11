@@ -392,9 +392,10 @@ leases; `workflow release-lease <resource>` frees one once you have checked it.
 in a fresh `docker run --rm` container of it: the checkout and the step's directory mounted
 at their own paths, the repository's git directory and the plan's inputs read only, the
 user's uid and gid, no network unless the plan sets `"network": true`. A container left after
-a timeout is removed; one that cannot be removed counts as a survivor and keeps the leases.
-Exit codes 125 to 127 are the runtime's own and never a product verdict. The user's own
-`--check` and `--profile` checks run as given on this machine.
+a timeout is removed; one the runtime does not confirm gone counts as a survivor and keeps
+the leases. Exit codes 125 to 127 are the runtime's own and never a product verdict. The
+baseline, every cycle and the final gate run at least one Docker check with cases. The user's
+own `--check` and `--profile` checks run as given on this machine, in addition to them.
 
 **Result:** `result.md` and `refactoring/report.json` in the workflow directory. The report
 gives the integrated commit and tree on its branch, the target tip, the candidate, the plan
