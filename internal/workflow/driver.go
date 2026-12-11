@@ -246,6 +246,13 @@ func (c *Controller) RunWorkflow(ctx context.Context, id string, interval time.D
 		return err
 	}
 	deliver := once || !finished(w0) || !c.leaseOutlives(w0) || c.ReportDeliveryError(id) != "" || !c.reportDelivered(w0)
+	// delivered is the finish this driver delivered or tried to: a new one
+	// (a ready workflow cancelled while a lease kept the driver) is
+	// delivered too, a failed delivery is not tried again on every pass.
+	delivered := ""
+	if !deliver {
+		delivered = c.finishKey(w0)
+	}
 	if ok, why := CanDrive(t); !ok {
 		return fmt.Errorf("workflow %s: %s", id, why)
 	}
@@ -284,8 +291,8 @@ func (c *Controller) RunWorkflow(ctx context.Context, id string, interval time.D
 				return err
 			}
 			if finished(w) {
-				if deliver {
-					deliver, deliveryErr = false, c.deliverReport(ctx, w)
+				if key := c.finishKey(w); key != delivered {
+					delivered, deliveryErr = key, c.deliverReport(ctx, w)
 				}
 				if once || !c.leaseOutlives(w) {
 					return deliveryErr
