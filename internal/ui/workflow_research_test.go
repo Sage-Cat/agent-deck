@@ -56,7 +56,7 @@ func researchWorkflowView() (workflow.View, workflowDetail) {
 
 func TestWorkflowDialog_ResearchAsksForTheQuestionOnly(t *testing.T) {
 	d := newWorkflowDialog(wfResearchKind(t), "/home/u/notes")
-	if want := []workflowDialogField{wfFieldGoal, wfFieldDepth, wfFieldContext, wfFieldProject}; len(d.order) != len(want) || d.order[0] != wfFieldGoal {
+	if want := []workflowDialogField{wfFieldGoal, wfFieldDepth, wfFieldContext, wfFieldHosts, wfFieldProject}; len(d.order) != len(want) || d.order[0] != wfFieldGoal {
 		t.Fatalf("order %v, want %v", d.order, want)
 	}
 	if d.field() != wfFieldGoal {
@@ -86,11 +86,35 @@ func TestWorkflowDialog_ResearchAsksForTheQuestionOnly(t *testing.T) {
 	}
 	d.setSize(120, 40)
 	view := stripAnsi(d.View())
-	assertContains(t, view, "Research", "Question", "Depth", "Context", "Directory")
+	assertContains(t, view, "Research", "Question", "Depth", "Context", "Hosts", "Directory")
 	for _, absent := range []string{"Target", "Done when", "Check", "Manuscript"} {
 		if strings.Contains(view, absent+" ") {
 			t.Errorf("the research form shows %q", absent)
 		}
+	}
+}
+
+// The research form takes, like --hosts, the machines and devices the
+// research may inspect, comma-separated; empty, it names none. The
+// question stays the only field it needs.
+func TestWorkflowDialog_ResearchTakesHosts(t *testing.T) {
+	d := newWorkflowDialog(wfResearchKind(t), "/home/u/notes")
+	wfTypeInto(d, wfFieldHosts, "dut1")
+	if _, err := d.options(); err == nil || !strings.Contains(err.Error(), "question") {
+		t.Errorf("hosts without a question: %v", err)
+	}
+	wfTypeInto(d, wfFieldGoal, "Why does dut1 drop the link?")
+	o, err := d.options()
+	if err != nil || len(o.Research.Hosts) != 1 || o.Research.Hosts[0] != "dut1" {
+		t.Fatalf("one host: %+v, %v", o.Research, err)
+	}
+	wfTypeInto(d, wfFieldHosts, " dut1, lab-router ,, ")
+	if o, err = d.options(); err != nil || strings.Join(o.Research.Hosts, "|") != "dut1|lab-router" {
+		t.Fatalf("two hosts: %+v, %v", o.Research, err)
+	}
+	wfTypeInto(d, wfFieldHosts, "")
+	if o, err = d.options(); err != nil || o.Research.Hosts != nil || o.Research.AllowChanges != "" {
+		t.Fatalf("no host: %+v, %v", o.Research, err)
 	}
 }
 
