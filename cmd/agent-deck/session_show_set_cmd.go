@@ -214,6 +214,10 @@ func handleSessionShow(profile string, args []string) {
 	// ambiguous with absence-of-value, and here that ambiguity cost a user a
 	// bug report against the wrong component.
 	jsonData["wrapper"] = inst.Wrapper
+	// The extra claude arguments its next start passes, when it has any.
+	if len(inst.ExtraArgs) > 0 {
+		jsonData["extra_args"] = inst.ExtraArgs
+	}
 	// #3206: instruction files and what the next spawn makes of each.
 	// Omitted when the session has none.
 	var instructionsFiles []session.InstructionsFileStatus
