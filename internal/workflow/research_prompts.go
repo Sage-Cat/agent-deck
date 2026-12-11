@@ -301,7 +301,8 @@ func (c *Controller) researcherPrompt(b *strings.Builder, w *Workflow, run *rese
 			Sources  []LedgerSource   `json:"sources"`
 		}{[]LedgerEvidence{}, []LedgerSource{}}
 		// An interpretation comes with what it rests on: the observations
-		// under it, their sources and the originals those copy.
+		// under it, their sources and the originals those copy, the one
+		// each observation's own report named too.
 		want, srcs := map[string]bool{}, map[string]bool{}
 		for _, id := range job.Request.Inputs {
 			want[id] = true
@@ -313,6 +314,7 @@ func (c *Controller) researcherPrompt(b *strings.Builder, w *Workflow, run *rese
 					continue
 				}
 				srcs[e.Source] = srcs[e.Source] || e.Source != ""
+				srcs[e.Original] = srcs[e.Original] || e.Original != ""
 				for _, id := range e.Based {
 					if !want[id] {
 						want[id], grew = true, true
