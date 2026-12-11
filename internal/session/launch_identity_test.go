@@ -286,3 +286,196 @@ func TestLaunchIdentity_ToolTablesDoNotReachBuiltInTools(t *testing.T) {
 		}
 	}
 }
+
+// What inside a config dir picks the provider or the account changes the
+// launch identity too: Codex's model_provider (its profile's included),
+// the provider's definition, the login methods it forces and the login in
+// auth.json; Claude's login in .claude.json and the managed settings it
+// cannot opt out of. A refreshed token, a model or other settings change
+// nothing, and no credential is in it.
+func TestLaunchIdentity_ProviderAndAccountInsideTheConfigDir(t *testing.T) {
+	providers := "[model_providers.a]\nname = \"A\"\nbase_url = \"https://a.example.invalid/v1\"\n" +
+		"[model_providers.b]\nname = \"B\"\nbase_url = \"https://b.example.invalid/v1\"\n"
+	chatgpt := func(account, token string) string {
+		return `{"OPENAI_API_KEY": null, "tokens": {"id_token": "` + token + `", "access_token": "` + token + `", "refresh_token": "` + token + `", "account_id": "` + account + `"}}`
+	}
+	claudeLogin := func(account, org string) string {
+		return `{"numStartups": 3, "oauthAccount": {"accountUuid": "` + account + `", "organizationUuid": "` + org + `", "emailAddress": "user@example.invalid"}}`
+	}
+	for _, c := range []struct {
+		name, tool string
+		files      map[string][2]string // under the temp dir: before, after
+		key        string               // a key that must change; "" when none may
+	}{
+		{"codex provider", "codex", map[string][2]string{"codex/config.toml": {"model_provider = \"a\"\n" + providers, "model_provider = \"b\"\n" + providers}}, "model_provider in"},
+		{"codex provider set", "codex", map[string][2]string{"codex/config.toml": {providers, "model_provider = \"b\"\n" + providers}}, "model_provider in"},
+		{"codex profile", "codex", map[string][2]string{"codex/config.toml": {
+			"profile = \"p1\"\n[profiles.p1]\nmodel_provider = \"a\"\n[profiles.p2]\nmodel_provider = \"b\"\n" + providers,
+			"profile = \"p2\"\n[profiles.p1]\nmodel_provider = \"a\"\n[profiles.p2]\nmodel_provider = \"b\"\n" + providers}}, "profile in"},
+		{"codex profile's provider", "codex", map[string][2]string{"codex/config.toml": {
+			"profile = \"p1\"\n[profiles.p1]\nmodel_provider = \"a\"\n" + providers,
+			"profile = \"p1\"\n[profiles.p1]\nmodel_provider = \"b\"\n" + providers}}, "model_provider in"},
+		{"codex provider's definition", "codex", map[string][2]string{"codex/config.toml": {
+			"model_provider = \"a\"\n" + providers,
+			"model_provider = \"a\"\n" + strings.Replace(providers, "a.example.invalid", "c.example.invalid", 1)}}, "model_providers.a in"},
+		{"codex provider's rotated credentials", "codex", map[string][2]string{"codex/config.toml": {
+			"model_provider = \"a\"\n" + strings.Replace(providers, "base_url = \"https://a.example.invalid/v1\"\n", "base_url = \"https://a.example.invalid/v1\"\nexperimental_bearer_token = \"tok-secret-3\"\nhttp_headers = { \"X-Api-Key\" = \"sk-secret-9\" }\n", 1),
+			"model_provider = \"a\"\n" + strings.Replace(providers, "base_url = \"https://a.example.invalid/v1\"\n", "base_url = \"https://a.example.invalid/v1\"\nexperimental_bearer_token = \"tok-secret-4\"\nhttp_headers = { \"X-Api-Key\" = \"sk-secret-10\" }\n", 1)}}, ""},
+		{"codex forced login", "codex", map[string][2]string{"codex/config.toml": {"", "forced_login_method = \"api\"\n"}}, "forced_login_method in"},
+		{"codex login account", "codex", map[string][2]string{"codex/auth.json": {chatgpt("acct-1", "tok-secret-1"), chatgpt("acct-2", "tok-secret-1")}}, "account in"},
+		{"codex API key login", "codex", map[string][2]string{"codex/auth.json": {chatgpt("acct-1", "tok-secret-1"), `{"OPENAI_API_KEY": "sk-secret-7"}`}}, "login in"},
+		{"codex refreshed token", "codex", map[string][2]string{"codex/auth.json": {chatgpt("acct-1", "tok-secret-1"), chatgpt("acct-1", "tok-secret-2")}}, ""},
+		{"codex model", "codex", map[string][2]string{"codex/config.toml": {"model_provider = \"a\"\n" + providers, "model = \"m2\"\nmodel_provider = \"a\"\n" + providers}}, ""},
+		{"claude login account", "claude", map[string][2]string{"claude/.claude.json": {claudeLogin("u-1", "o-1"), claudeLogin("u-2", "o-1")}}, "account in"},
+		{"claude login organization", "claude", map[string][2]string{"claude/.claude.json": {claudeLogin("u-1", "o-1"), claudeLogin("u-1", "o-2")}}, "account in"},
+		{"claude API key login", "claude", map[string][2]string{"claude/.claude.json": {claudeLogin("u-1", "o-1"), `{"primaryApiKey": "sk-secret-8"}`}}, "account in"},
+		{"claude other state", "claude", map[string][2]string{"claude/.claude.json": {claudeLogin("u-1", "o-1"), strings.Replace(claudeLogin("u-1", "o-1"), "3", "4", 1)}}, ""},
+		{"claude managed provider", "claude", map[string][2]string{"managed-settings.json": {`{}`, `{"env": {"CLAUDE_CODE_USE_BEDROCK": "1"}}`}}, "CLAUDE_CODE_USE_BEDROCK in"},
+		{"claude managed key helper", "claude", map[string][2]string{"managed-settings.json": {`{}`, `{"apiKeyHelper": "/usr/local/bin/key"}`}}, "apiKeyHelper in"},
+		{"claude managed login", "claude", map[string][2]string{"managed-settings.json": {`{}`, `{"forceLoginMethod": "console"}`}}, "forceLoginMethod in"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			tmp := t.TempDir()
+			withIsolatedHomeAndConfig(t, fmt.Sprintf("[codex]\nconfig_dir = %q\n[claude]\nconfig_dir = %q\n", filepath.Join(tmp, "codex"), filepath.Join(tmp, "claude")))
+			t.Setenv("AGENTDECK_PROFILE", "_test")
+			t.Setenv("CODEX_HOME", "")
+			managed := claudeManagedSettingsPath
+			claudeManagedSettingsPath = filepath.Join(tmp, "managed-settings.json")
+			t.Cleanup(func() { claudeManagedSettingsPath = managed })
+			identity := func(i int) map[string]string {
+				for name, bodies := range c.files {
+					p := filepath.Join(tmp, name)
+					if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.WriteFile(p, []byte(bodies[i]), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				ClearUserConfigCache()
+				return NewSessionLaunchIdentity(c.tool, "", "research")
+			}
+			before, after := identity(0), identity(1)
+			var changed []string
+			for k, v := range after {
+				if before[k] != v {
+					changed = append(changed, k)
+				}
+			}
+			for k, v := range before {
+				if _, ok := after[k]; !ok && v != "" {
+					changed = append(changed, k)
+				}
+			}
+			found := false
+			for _, k := range changed {
+				found = found || strings.HasPrefix(k, c.key)
+			}
+			switch {
+			case c.key == "" && len(changed) > 0:
+				t.Errorf("changed %v: %v -> %v", changed, before, after)
+			case c.key != "" && !found:
+				t.Errorf("no change of %q: %v -> %v", c.key, before, after)
+			}
+			for _, id := range []map[string]string{before, after} {
+				for k, v := range id {
+					if strings.Contains(k+v, "secret") || strings.Contains(k+v, "acct-") || strings.Contains(k+v, "u-1") {
+						t.Errorf("a credential or account id in the identity: %s = %s", k, v)
+					}
+				}
+			}
+		})
+	}
+}
+
+// The config files count wherever the session finds them: a Codex
+// config.toml that links out of the home is read through the link, and
+// without a configured dir Codex's ~/.codex and Claude's ~/.claude.json
+// count. Claude's login counts as the login probe sees it: a credentials
+// file and a key helper in .claude.json too.
+func TestLaunchIdentity_ConfigFilesThroughLinksAndInDefaultDirs(t *testing.T) {
+	provider := func(p string) string {
+		return fmt.Sprintf("model_provider = %q\n[model_providers.%s]\nbase_url = \"https://%s.example.invalid/v1\"\n", p, p, p)
+	}
+	login := func(account string) string {
+		return `{"oauthAccount": {"accountUuid": "` + account + `", "organizationUuid": "o"}}`
+	}
+	for _, c := range []struct {
+		name, tool, config string
+		link               [2]string            // under the temp dir: a link and where it points
+		files              map[string][2]string // "~/" under HOME, else under the temp dir: before, after
+		key                string
+	}{
+		{name: "codex config linked out of its home", tool: "codex", config: "[codex]\nconfig_dir = %q\n",
+			link:  [2]string{"codex/config.toml", "elsewhere/config.toml"},
+			files: map[string][2]string{"elsewhere/config.toml": {provider("a"), provider("b")}}, key: "model_provider in"},
+		{name: "default codex home", tool: "codex", files: map[string][2]string{"~/.codex/config.toml": {provider("a"), provider("b")}}, key: "model_provider in"},
+		{name: "default claude login", tool: "claude", files: map[string][2]string{"~/.claude.json": {login("u-1"), login("u-2")}}, key: "account in"},
+		{name: "claude credentials file", tool: "claude", config: "[claude]\nconfig_dir = %q\n",
+			files: map[string][2]string{"claude/.credentials.json": {"", `{"claudeAiOauth": {"accessToken": "tok-secret-5"}}`}}, key: "login in"},
+		{name: "claude key helper", tool: "claude", config: "[claude]\nconfig_dir = %q\n",
+			files: map[string][2]string{"claude/.claude.json": {`{}`, `{"apiKeyHelper": "/usr/local/bin/key"}`}}, key: "apiKeyHelper in"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			tmp := t.TempDir()
+			config := ""
+			if c.config != "" {
+				config = fmt.Sprintf(c.config, filepath.Join(tmp, c.tool))
+			}
+			home := withIsolatedHomeAndConfig(t, config)
+			t.Setenv("AGENTDECK_PROFILE", "_test")
+			t.Setenv("CODEX_HOME", "")
+			managed := claudeManagedSettingsPath
+			claudeManagedSettingsPath = filepath.Join(tmp, "none.json")
+			t.Cleanup(func() { claudeManagedSettingsPath = managed })
+			path := func(name string) string {
+				if rest, ok := strings.CutPrefix(name, "~/"); ok {
+					return filepath.Join(home, rest)
+				}
+				return filepath.Join(tmp, name)
+			}
+			if c.link[0] != "" {
+				if err := os.MkdirAll(filepath.Dir(path(c.link[0])), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(path(c.link[1]), path(c.link[0])); err != nil {
+					t.Fatal(err)
+				}
+			}
+			identity := func(i int) map[string]string {
+				for name, bodies := range c.files {
+					p := path(name)
+					if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+						t.Fatal(err)
+					}
+					if bodies[i] == "" {
+						continue
+					}
+					if err := os.WriteFile(p, []byte(bodies[i]), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				ClearUserConfigCache()
+				return NewSessionLaunchIdentity(c.tool, "", "research")
+			}
+			before, after := identity(0), identity(1)
+			found := false
+			for k, v := range after {
+				found = found || (before[k] != v && strings.HasPrefix(k, c.key))
+			}
+			if !found {
+				t.Errorf("no change of %q: %v -> %v", c.key, before, after)
+			}
+			for _, id := range []map[string]string{before, after} {
+				if id[LaunchConfigFiles] == "" {
+					t.Errorf("no %s mark: %v", LaunchConfigFiles, id)
+				}
+				for k, v := range id {
+					if strings.Contains(k+v, "secret") || strings.Contains(k+v, "u-1") {
+						t.Errorf("a credential or account id in the identity: %s = %s", k, v)
+					}
+				}
+			}
+		})
+	}
+}
