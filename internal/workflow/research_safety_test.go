@@ -48,6 +48,57 @@ func TestSynthesis_AnAnswerNeedsSupportedClaims(t *testing.T) {
 	}
 }
 
+// The synthesis lists every significant contradiction the evidence
+// records, an explained one with its explanation; one it leaves out, or
+// explains with nothing, is not accepted. An insignificant one may go.
+func TestSynthesis_KeepsEverySignificantContradiction(t *testing.T) {
+	l := Ledger{Question: LedgerQuestion{Subquestions: []Subquestion{{ID: "Q1", Mandatory: true}}},
+		Evidence: []LedgerEvidence{{ID: "E1.1", Kind: "observation"}, {ID: "E2.1", Kind: "observation"}},
+		Contradictions: []Contradiction{
+			{ID: "X1", Statement: "the second source records no reset", Evidence: []string{"E1.1", "E2.1"}, Status: "unresolved", Significant: true},
+			{ID: "X2", Statement: "a date differs", Status: "unresolved"},
+		}}
+	answer := func(x ...Contradiction) SynthesisReport {
+		return SynthesisReport{Outcome: OutcomeAnswered,
+			Claims:         []Claim{{ID: "C1", Statement: "s", Class: ClassConfirmed, Supports: []string{"E1.1"}, Basis: "b"}},
+			Coverage:       []QuestionCoverage{{Subquestion: "Q1", Status: "answered", Claims: []string{"C1"}}},
+			Contradictions: x}
+	}
+	unresolved := Contradiction{ID: "X1", Statement: "the second source records no reset", Evidence: []string{"E1.1", "E2.1"}, Status: "unresolved", Significant: true}
+	explained := unresolved
+	explained.Status, explained.Explanation = "explained", "the second source ran older firmware"
+	if err := checkSynthesis(answer(unresolved), l); err != nil {
+		t.Errorf("documented unresolved: %v", err)
+	}
+	if err := checkSynthesis(answer(explained), l); err != nil {
+		t.Errorf("explained: %v", err)
+	}
+	if err := checkSynthesis(answer(), l); err == nil || !strings.Contains(err.Error(), "X1") {
+		t.Errorf("left out: %v", err)
+	}
+	bare := explained
+	bare.Explanation = " "
+	if err := checkSynthesis(answer(bare), l); err == nil {
+		t.Error("explained without an explanation: accepted")
+	}
+}
+
+// The answer itself names every significant contradiction of the
+// synthesis, as a word of its own.
+func TestSynthesis_TheAnswerNamesItsSignificantContradictions(t *testing.T) {
+	r := SynthesisReport{Contradictions: []Contradiction{{ID: "X1", Status: "unresolved", Significant: true}, {ID: "X2", Status: "unresolved"}}}
+	for body, ok := range map[string]bool{
+		"## Contradictions\n\n- X1: the second source records no reset\n": true,
+		"## Contradictions\n\n(X1) unresolved\n":                          true,
+		"## Contradictions\n\nNone.\n":                                    false,
+		"## Contradictions\n\n- X10: another one\n":                       false,
+	} {
+		if err := contradictionsNamed([]byte(body), r); (err == nil) != ok {
+			t.Errorf("%q: %v, want ok %v", body, err, ok)
+		}
+	}
+}
+
 func TestAudit_APassReopensWhatItChecks(t *testing.T) {
 	l := Ledger{Sources: []LedgerSource{{ID: "S-11111111"}}, Evidence: []LedgerEvidence{{ID: "E1.1", Kind: "observation"}}}
 	claims := []Claim{{ID: "C1", Class: ClassConfirmed, Supports: []string{"E1.1"}}}
@@ -245,6 +296,170 @@ func TestResearch_ARetryPastTheBudgetIsRefused(t *testing.T) {
 	}
 	if atts := h.attempts(w.ID); len(atts) != 4 {
 		t.Errorf("%d steps after a refused retry", len(atts))
+	}
+}
+
+// --- a failed targeted wave ends on the evidence found before ----------------------
+
+// The targeted wave's only job gives no report twice. The first wave found
+// evidence, so the wave does not block: the analysis and the lead go on
+// while the budget has room for them.
+func TestResearch_AFailedTargetedWaveGoesOn(t *testing.T) {
+	h, crew := newResearchHarness(t)
+	crew.jobs = crew.jobs[:1]
+	crew.directions = []DirectionReport{{Decision: DecisionResearch, Jobs: []JobRequest{{
+		Role: ResearchInternal, Question: "What contradicts the first observation?", Sources: []string{"internal"},
+		Trigger: "E1.1", Why: "test the explanation", Resolves: "an independent source", Inputs: []string{"E1.1"},
+	}}}}
+	crew.silent["researcher/internal"] = 2
+	w := h.createResearch(nil)
+	w = h.run(w.ID, 100)
+	if w.State != StateReady {
+		t.Fatalf("state %s, phase %s: %s", w.State, w.Phase, w.Reason)
+	}
+	if crew.runs["analyst/analyst/analyze"] != 2 || crew.runs["lead/lead/direct"] != 2 {
+		t.Errorf("runs %v: the analysis and the lead's decision follow the failed wave", crew.runs)
+	}
+	p, err := h.c.ResearchProgress(w.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Jobs) != 2 || p.Jobs[1].State != "failed" {
+		t.Errorf("jobs %+v", p.Jobs)
+	}
+	if res := h.researchResult(w); res.Outcome != OutcomeAnswered || !res.Audit.Passed {
+		t.Errorf("outcome %s, audit %+v", res.Outcome, res.Audit)
+	}
+}
+
+// The same wave with room only for the synthesis and its audit: the answer
+// rests on the first wave, and research stops for the budget, naming the
+// wave that gave nothing.
+func TestResearch_AFailedTargetedWavePastTheBudgetGoesToTheSynthesis(t *testing.T) {
+	h, crew := newResearchHarness(t)
+	crew.jobs = crew.jobs[:1]
+	crew.directions = []DirectionReport{{Decision: DecisionResearch, Jobs: []JobRequest{{
+		Role: ResearchInternal, Question: "What contradicts the first observation?", Sources: []string{"internal"},
+		Trigger: "E1.1", Why: "test the explanation", Resolves: "an independent source", Inputs: []string{"E1.1"},
+	}}}}
+	crew.silent["researcher/internal"] = 2
+	w := h.createResearch(&ResearchOptions{MaxSteps: 9, MaxRevisions: -1})
+	w = h.run(w.ID, 100)
+	atts := h.attempts(w.ID)
+	if w.State != StateReady || len(atts) > 9 {
+		t.Fatalf("state %s, phase %s: %s, %d steps: %v", w.State, w.Phase, w.Reason, len(atts), crew.seen)
+	}
+	if crew.runs["analyst/analyst/analyze"] != 1 || crew.runs["synthesizer/synthesizer/synthesize"] != 1 || crew.runs["auditor/auditor/audit"] != 1 {
+		t.Errorf("runs %v", crew.runs)
+	}
+	res := h.researchResult(w)
+	if res.Stop.Code != StopBudget || res.Stop.By != "controller" || !strings.Contains(res.Stop.Detail, "wave 2") {
+		t.Errorf("stop %+v", res.Stop)
+	}
+	if res.Outcome != OutcomeAnswered || !res.Audit.Passed || res.Used.Steps != len(atts) {
+		t.Errorf("outcome %s, audit %+v, used %+v", res.Outcome, res.Audit, res.Used)
+	}
+	if _, err := os.Stat(h.c.ResultPath(w)); err != nil {
+		t.Error(err)
+	}
+}
+
+// The first wave gives nothing and the budget has no room to run its job
+// again: the block does not offer a retry the budget refuses.
+func TestResearch_AFailedFirstWavePastTheBudgetOffersNoRetry(t *testing.T) {
+	h, crew := newResearchHarness(t)
+	crew.jobs = crew.jobs[:1]
+	crew.silent["researcher/web"] = 3
+	w := h.createResearch(&ResearchOptions{Depth: DepthQuick, MaxRevisions: -1, MaxSteps: 6})
+	w = h.run(w.ID, 100)
+	if w.State != StateBlocked || !strings.Contains(w.Reason, "retry runs this job again") {
+		t.Fatalf("state %s: %s", w.State, w.Reason)
+	}
+	if _, err := h.c.Retry(context.Background(), w.ID, RetryOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	w = h.run(w.ID, 100)
+	if w.State != StateBlocked || !strings.Contains(w.Reason, "no job of wave 1 gave a usable report") ||
+		strings.Contains(w.Reason, "retry runs") || !strings.Contains(w.Reason, "6 steps") {
+		t.Fatalf("state %s: %s", w.State, w.Reason)
+	}
+	if _, err := h.c.Retry(context.Background(), w.ID, RetryOptions{}); err == nil {
+		t.Error("the budget's refusal and the block disagree")
+	}
+}
+
+// --- an answer documents every significant contradiction ---------------------------
+
+// The analyst records a significant contradiction. A synthesis that leaves
+// it out is not accepted and runs once more, told why; the answer that
+// documents it is audited and delivered, and result.json, the progress and
+// result.md all show it.
+func TestResearch_AnAnswerDocumentsEverySignificantContradiction(t *testing.T) {
+	h, crew := newResearchHarness(t)
+	crew.jobs = crew.jobs[:1]
+	x1 := Contradiction{ID: "X1", Statement: "the second source records no reset", Evidence: []string{"E1.1"}, Status: "unresolved", Significant: true}
+	syntheses := 0
+	h.f.agent = func(f *fakeSessions, s *fakeSession) {
+		crew.act(f, s)
+		a := attemptForSession(t, h.c, s)
+		path := filepath.Join(a.ArtifactsDir, ReportFile)
+		switch a.Role {
+		case RoleAnalyst:
+			var r GapsReport
+			if err := readJSONLoose(path, &r); err != nil {
+				t.Fatal(err)
+			}
+			r.Contradictions = []Contradiction{x1}
+			crew.write(path, r)
+		case RoleSynthesizer:
+			if syntheses++; syntheses == 1 {
+				return // leaves X1 out
+			}
+			var r SynthesisReport
+			if err := readJSONLoose(path, &r); err != nil {
+				t.Fatal(err)
+			}
+			r.Contradictions = []Contradiction{x1}
+			crew.write(path, r)
+			b, err := os.ReadFile(draftPath(a))
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeT(t, draftPath(a), string(b)+"\n## Contradictions\n\n- X1: the second source records no reset (unresolved).\n")
+		}
+	}
+	w := h.createResearch(nil)
+	w = h.run(w.ID, 100)
+	if w.State != StateReady {
+		t.Fatalf("state %s, phase %s: %s", w.State, w.Phase, w.Reason)
+	}
+	var synth []*Attempt
+	for _, a := range h.attempts(w.ID) {
+		if a.Role == RoleSynthesizer {
+			synth = append(synth, a)
+		}
+	}
+	if len(synth) != 2 || !strings.Contains(synth[0].Reason, "X1") {
+		t.Fatalf("syntheses %d, the first: %s", len(synth), synth[0].Reason)
+	}
+	if prompt := crew.prompts[synth[1].ID]; !strings.Contains(prompt, synth[0].ID) || !strings.Contains(prompt, "X1") {
+		t.Errorf("the rerun is not told why the first synthesis was refused:\n%s", prompt)
+	}
+	res := h.researchResult(w)
+	p, err := h.c.ResearchProgress(w.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.UnresolvedContradictions != 1 || p.Contradictions != 1 {
+		t.Errorf("unresolved contradictions: result %d, progress %d", res.UnresolvedContradictions, p.Contradictions)
+	}
+	body, err := os.ReadFile(h.c.ResultPath(w))
+	if err != nil {
+		t.Fatal(err)
+	}
+	answer, trailer, _ := strings.Cut(string(body), AuditTrailerMarker)
+	if !strings.Contains(answer, "X1") || !strings.Contains(trailer, "X1") {
+		t.Errorf("result.md does not document X1:\n%s", body)
 	}
 }
 
@@ -570,6 +785,93 @@ func TestResearch_AnAmbientClaudeConfigDirIsNotFrozen(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	if w = h.run(w.ID, 100); w.State != StateReady {
 		t.Fatalf("state %s: %s", w.State, w.Reason)
+	}
+}
+
+// A role's named account keeps the config dir it had when the workflow
+// was created: when [profiles.<account>] points the same name at another
+// directory later, the step waits for the user instead of running there.
+// The same holds for a Codex account.
+func TestResearch_ANamedAccountWhoseConfigDirChangedStopsTheLaunch(t *testing.T) {
+	tests := map[string]struct {
+		block, role string
+		tool        string
+	}{
+		"claude": {"[profiles.personal.claude]", "lead", "claude"},
+		"codex":  {"[profiles.personal.codex]", "code", "codex"},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			h, crew := newResearchHarness(t)
+			crew.jobs = crew.jobs[1:] // the code job
+			t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+			t.Cleanup(session.ClearUserConfigCache)
+			original, replacement := t.TempDir(), t.TempDir()
+			config := func(dir string) {
+				writeClaudeConfig(t, tt.block+"\nconfig_dir = \""+dir+"\"\n[workflow.accounts.research]\n"+tt.role+" = \"personal\"\n")
+			}
+			config(original)
+			w, err := h.c.Create(context.Background(), CreateOptions{Repo: h.repo, Kind: KindResearch, Goal: researchQuestion})
+			if err != nil {
+				t.Fatal(err)
+			}
+			config(replacement)
+			w = h.run(w.ID, 20)
+			for _, l := range h.f.launches {
+				if l.Account == "personal" {
+					t.Fatalf("%s launched on account personal after its config dir moved to %s", l.Title, replacement)
+				}
+			}
+			var blocked *Attempt
+			for _, a := range h.attempts(w.ID) {
+				if a.ExecState == ExecBlocked {
+					blocked = a
+				}
+			}
+			if w.State != StateBlocked || blocked == nil || blocked.Assignment.Tool != tt.tool ||
+				!strings.Contains(blocked.Reason, replacement) || !strings.Contains(blocked.Reason, `"personal"`) {
+				t.Fatalf("state %s, blocked %+v", w.State, blocked)
+			}
+			// Put back, the step runs on its account.
+			config(original)
+			if _, err := h.c.Retry(context.Background(), w.ID, RetryOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			if w = h.run(w.ID, 100); w.State != StateReady {
+				t.Fatalf("state %s: %s", w.State, w.Reason)
+			}
+			ran := false
+			for _, l := range h.f.launches {
+				ran = ran || (l.Account == "personal" && l.Tool == tt.tool)
+			}
+			if !ran {
+				t.Errorf("no %s step ran on account personal", tt.tool)
+			}
+		})
+	}
+}
+
+// A workflow stored before account dirs were recorded runs its named
+// accounts as it did: nothing was frozen, so nothing can have moved.
+func TestResearch_AccountDirsAreCheckedOnlyWhenRecorded(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Cleanup(session.ClearUserConfigCache)
+	dir := t.TempDir()
+	writeClaudeConfig(t, "[profiles.personal.claude]\nconfig_dir = \""+dir+"\"\n")
+	if why := accountMoved(nil, "claude", "personal", ""); why != "" {
+		t.Errorf("no recorded dirs: %s", why)
+	}
+	recorded := map[string]string{accountKey("claude", "personal"): dir}
+	if why := accountMoved(recorded, "claude", "personal", ""); why != "" {
+		t.Errorf("unchanged: %s", why)
+	}
+	writeClaudeConfig(t, "[profiles.personal.claude]\nconfig_dir = \""+t.TempDir()+"\"\n")
+	if why := accountMoved(recorded, "claude", "personal", ""); why == "" {
+		t.Error("a moved config dir passed")
+	}
+	writeClaudeConfig(t, "")
+	if why := accountMoved(recorded, "claude", "personal", ""); why == "" {
+		t.Error("an account that is gone passed")
 	}
 }
 
