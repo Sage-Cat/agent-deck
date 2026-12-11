@@ -330,7 +330,7 @@ dir blocks instead. The workflow never switches account, model or effort on its 
    review). The test engineer writes the test plan in parallel and the architecture reviewer
    reviews the design. The lead freezes contract and plan (only test files may change
    before the baseline), and the regression reviewer validates the frozen version. The
-   verifier then runs the baseline in Docker on the original code. Cases are matched by
+   verifier then runs the baseline in Docker on the original code. Cases are compared by
    case id and failure signature, not by suite name. A failure the plan did not expect
    holds the workflow until `approve --gate baseline` accepts exactly those failures.
 2. **Implementation.** The lead implements on the workflow's branch.
