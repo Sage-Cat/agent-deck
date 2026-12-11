@@ -675,6 +675,9 @@ func (c *Controller) observeResearch(ctx context.Context, k Kind, w *Workflow, t
 		if err == nil {
 			err = checkFindings(r, run.byID[researchRef(a)])
 		}
+		if err == nil {
+			err = checkReach(r, run.spec)
+		}
 		status, summary, accepted = r.Status, r.Summary, r
 	case a.Role == RoleAnalyst:
 		var r GapsReport
@@ -687,8 +690,9 @@ func (c *Controller) observeResearch(ctx context.Context, k Kind, w *Workflow, t
 		var r SynthesisReport
 		r, err = ReadSynthesisReport(path, a)
 		if err == nil && r.Status == "done" {
-			if err = checkSynthesis(r, c.researchLedger(w, run, atts)); err == nil {
-				err = c.freezeVersion(w, run, a, r)
+			l := c.researchLedger(w, run, atts)
+			if err = checkSynthesis(r, l); err == nil {
+				err = c.freezeVersion(w, run, a, r, mergeContradictions(l.Contradictions, r.Contradictions))
 			}
 		}
 		status, summary, accepted = r.Status, r.Summary, r
@@ -1089,7 +1093,7 @@ func draftPath(a *Attempt) string { return filepath.Join(a.ArtifactsDir, ResultF
 
 // freezeVersion copies a synthesis's draft to the workflow's versions: the
 // audit checks that copy, and the delivered answer is that copy.
-func (c *Controller) freezeVersion(w *Workflow, run *researchRun, a *Attempt, r SynthesisReport) error {
+func (c *Controller) freezeVersion(w *Workflow, run *researchRun, a *Attempt, r SynthesisReport, xs []Contradiction) error {
 	b, err := os.ReadFile(draftPath(a))
 	if err != nil || len(bytes.TrimSpace(b)) == 0 {
 		return fmt.Errorf("the answer %s is missing or empty", draftPath(a))
@@ -1099,7 +1103,7 @@ func (c *Controller) freezeVersion(w *Workflow, run *researchRun, a *Attempt, r 
 			return fmt.Errorf("the answer must quote the question verbatim, and it lacks %q", line)
 		}
 	}
-	if err := contradictionsNamed(b, r); err != nil {
+	if err := contradictionsNamed(b, xs); err != nil {
 		return err
 	}
 	path := c.versionPath(w, a.ID)

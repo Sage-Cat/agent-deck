@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -104,6 +105,10 @@ type LedgerEvidence struct {
 	Conditions string    `json:"conditions,omitempty"`
 	Limits     string    `json:"limits,omitempty"`
 	Based      []string  `json:"based_on,omitempty"` // an interpretation's observations
+	// Original is the source an observation rests on: the original its
+	// own report said its source repeats, followed to the end, else the
+	// original of its source.
+	Original string `json:"original,omitempty"`
 }
 
 // LedgerSearch is one search of one job.
@@ -327,7 +332,15 @@ func buildLedger(in ledgerInput) Ledger {
 		}
 		return i
 	}
+	// primaryOf is the original a source repeats, as the first report that
+	// names one says; an observation keeps the one its own report named.
 	primaryOf := map[int]string{} // source index -> key of the original it repeats
+	var primaries []string        // every original named, in order
+	type origin struct {
+		evidence, source int    // indexes into l.Evidence and l.Sources
+		primary          string // the key of the original its report named
+	}
+	var origins []origin
 	for _, jf := range in.jobs {
 		state, attempt, reason := researchJobState(jf)
 		l.Jobs = append(l.Jobs, LedgerJob{ID: jf.job.ID, Wave: jf.job.Wave, Role: jf.job.Role, Question: jf.job.Request.Question,
@@ -336,15 +349,20 @@ func buildLedger(in ledgerInput) Ledger {
 		if f == nil {
 			continue
 		}
-		local := map[string]string{}    // the researcher's ref -> source id
+		local := map[string]int{}       // the researcher's ref -> source index
 		revision := map[string]string{} // the researcher's ref -> the revision it read
+		primary := map[string]string{}  // the researcher's ref -> the original it repeats
 		for _, s := range f.Sources {
 			keys := sourceKeys(s)
 			i := addSource(keys, s, jf.job.ID)
-			local[s.Ref], revision[s.Ref] = l.Sources[i].ID, strings.TrimSpace(s.Revision)
+			local[s.Ref], revision[s.Ref] = i, strings.TrimSpace(s.Revision)
 			if p := strings.TrimSpace(s.Primary); p != "" {
 				if pk := sourceKey("", p, p); !contains(keys, pk) {
-					primaryOf[i] = pk
+					if _, ok := primaryOf[i]; !ok {
+						primaryOf[i] = pk
+					}
+					primary[s.Ref] = pk
+					primaries = append(primaries, pk)
 				}
 			}
 		}
@@ -361,7 +379,13 @@ func buildLedger(in ledgerInput) Ledger {
 			if version == "" {
 				version = revision[o.Source]
 			}
-			l.Evidence = append(l.Evidence, LedgerEvidence{ID: id, Kind: "observation", Source: local[o.Source], Job: jf.job.ID,
+			src, ok := local[o.Source]
+			sourceID := ""
+			if ok {
+				sourceID = l.Sources[src].ID
+				origins = append(origins, origin{evidence: len(l.Evidence), source: src, primary: primary[o.Source]})
+			}
+			l.Evidence = append(l.Evidence, LedgerEvidence{ID: id, Kind: "observation", Source: sourceID, Job: jf.job.ID,
 				Attempt: jf.from.ID, Wave: jf.job.Wave, Recorded: recorded, Statement: o.Statement, Locator: o.Locator, Excerpt: o.Excerpt,
 				Observed: o.Observed, Version: version, Target: o.Target, Command: o.Command, Conditions: o.Conditions, Limits: o.Limits})
 		}
@@ -391,13 +415,7 @@ func buildLedger(in ledgerInput) Ledger {
 	}
 	// An original named only as what another source repeats gets an entry
 	// of its own: nobody read it, but it is what the repeats rest on.
-	repeats := make([]int, 0, len(primaryOf))
-	for i := range primaryOf {
-		repeats = append(repeats, i)
-	}
-	sort.Ints(repeats)
-	for _, i := range repeats {
-		pk := primaryOf[i]
+	for _, pk := range primaries {
 		if _, ok := byKey[pk]; !ok {
 			loc := strings.TrimPrefix(strings.TrimPrefix(strings.TrimPrefix(pk, "url:"), "doi:"), "loc:")
 			addSource([]string{pk}, FoundSource{Kind: "other", Locator: loc, Note: "named as the original of another source; not read itself"}, "")
@@ -406,10 +424,17 @@ func buildLedger(in ledgerInput) Ledger {
 	for i := range l.Sources {
 		l.Sources[i].Original = l.Sources[originalIndex(l.Sources, byKey, primaryOf, i)].ID
 	}
+	for _, o := range origins {
+		e := &l.Evidence[o.evidence]
+		e.Original = l.Sources[o.source].Original
+		if j, ok := byKey[o.primary]; ok && o.primary != "" {
+			e.Original = l.Sources[originalIndex(l.Sources, byKey, primaryOf, j)].ID
+		}
+	}
 	for _, s := range l.Sources {
 		l.Availability[s.Access]++
 	}
-	l.Shared = sharedOriginals(l.Sources)
+	l.Shared = sharedOriginals(l.Sources, l.Evidence)
 	for _, g := range in.earlierGaps {
 		if g != nil {
 			l.Contradictions = mergeContradictions(l.Contradictions, g.Contradictions)
@@ -511,18 +536,36 @@ func (g *keyGroups) join(keys []string) {
 	}
 }
 
-// mergeContradictions restates contradictions by id: a later report
-// updates one it names again, and one it leaves out stays as recorded. A
-// contradiction once significant stays significant: a report may explain
-// it, not wave it away.
+// mergeContradictions restates contradictions by id under the ledger's
+// one rule: a later report adds to what is recorded and never takes it
+// away. One it leaves out stays as recorded. One it names again keeps
+// every piece of evidence any report gave it and stays significant once
+// it was (a report may explain it, not wave it away); its statement,
+// status and explanation are the later report's where it gives them.
 func mergeContradictions(base, update []Contradiction) []Contradiction {
-	weight := map[string]bool{}
-	for _, x := range base {
-		weight[x.ID] = weight[x.ID] || x.Significant
-	}
-	out := mergeByID(base, update, func(x Contradiction) string { return x.ID })
-	for i := range out {
-		out[i].Significant = out[i].Significant || weight[out[i].ID]
+	out := make([]Contradiction, 0, len(base)+len(update))
+	at := map[string]int{}
+	for _, x := range append(slices.Clone(base), update...) {
+		i, ok := at[x.ID]
+		if !ok {
+			x.Evidence = slices.Clone(x.Evidence)
+			at[x.ID] = len(out)
+			out = append(out, x)
+			continue
+		}
+		was := &out[i]
+		if strings.TrimSpace(x.Statement) != "" {
+			was.Statement = x.Statement
+		}
+		for _, e := range x.Evidence {
+			if !contains(was.Evidence, e) {
+				was.Evidence = append(was.Evidence, e)
+			}
+		}
+		if x.Status != "" {
+			was.Status, was.Explanation = x.Status, x.Explanation
+		}
+		was.Significant = was.Significant || x.Significant
 	}
 	return out
 }
@@ -558,22 +601,33 @@ func originalIndex(srcs []LedgerSource, byKey map[string]int, primaryOf map[int]
 }
 
 // sharedOriginals lists the originals that more than one source repeats or
-// more than one job relies on.
-func sharedOriginals(srcs []LedgerSource) []SharedOriginal {
+// more than one job relies on: through a source's own original, or through
+// the original an observation's report named.
+func sharedOriginals(srcs []LedgerSource, ev []LedgerEvidence) []SharedOriginal {
 	byOrig := map[string]*SharedOriginal{}
 	var order []string
-	for _, s := range srcs {
-		o, ok := byOrig[s.Original]
+	add := func(original, source string, jobs ...string) {
+		o, ok := byOrig[original]
 		if !ok {
-			o = &SharedOriginal{Original: s.Original, Sources: []string{}, Jobs: []string{}}
-			byOrig[s.Original] = o
-			order = append(order, s.Original)
+			o = &SharedOriginal{Original: original, Sources: []string{}, Jobs: []string{}}
+			byOrig[original] = o
+			order = append(order, original)
 		}
-		o.Sources = append(o.Sources, s.ID)
-		for _, j := range s.FoundBy {
+		if !contains(o.Sources, source) {
+			o.Sources = append(o.Sources, source)
+		}
+		for _, j := range jobs {
 			if !contains(o.Jobs, j) {
 				o.Jobs = append(o.Jobs, j)
 			}
+		}
+	}
+	for _, s := range srcs {
+		add(s.Original, s.ID, s.FoundBy...)
+	}
+	for _, e := range ev {
+		if e.Original != "" && e.Source != "" {
+			add(e.Original, e.Source, e.Job)
 		}
 	}
 	out := []SharedOriginal{}
@@ -610,7 +664,9 @@ func independentOriginals(l Ledger, ids []string) int {
 			}
 			return
 		}
-		if o := orig[e.Source]; o != "" {
+		if e.Original != "" {
+			seen[e.Original] = true
+		} else if o := orig[e.Source]; o != "" {
 			seen[o] = true
 		}
 	}
@@ -774,6 +830,30 @@ func checkFindings(r FindingsReport, job *ResearchJob) error {
 	for i, s := range r.Searches {
 		if !searchOutcomes[s.Outcome] {
 			return fmt.Errorf("search %d: outcome %q is not results, no_results, unavailable, denied or not_configured", i+1, s.Outcome)
+		}
+	}
+	return nil
+}
+
+// checkReach refuses evidence of a machine the research may not reach:
+// whatever the job's role, an observation of a host source, or one that
+// names a target, must be of a machine the user named (--hosts).
+func checkReach(r FindingsReport, spec *ResearchSpec) error {
+	var hosts []string
+	if spec != nil {
+		hosts = spec.Hosts
+	}
+	kinds := map[string]string{}
+	for _, s := range r.Sources {
+		kinds[s.Ref] = s.Kind
+	}
+	for _, o := range r.Observations {
+		target := strings.TrimSpace(o.Target)
+		switch {
+		case kinds[o.Source] == "host" && target == "":
+			return fmt.Errorf("observation %s is of a machine but names no target", o.Ref)
+		case target != "" && !containsFold(hosts, target):
+			return fmt.Errorf("observation %s is of %s, which the research may not reach: it reaches only the machines named (%s)", o.Ref, target, orNoneList(hosts))
 		}
 	}
 	return nil
@@ -991,11 +1071,13 @@ func checkSynthesis(r SynthesisReport, l Ledger) error {
 }
 
 // contradictionsNamed checks that the answer names every significant
-// contradiction of its synthesis by its id, as a word of its own, so the
-// delivered answer documents each one the audit reads.
-func contradictionsNamed(body []byte, r SynthesisReport) error {
+// contradiction by its id, as a word of its own, so the delivered answer
+// documents each one the audit reads. xs are the ledger's contradictions
+// with the synthesis merged in: a synthesis that calls a significant one
+// insignificant does not make it so.
+func contradictionsNamed(body []byte, xs []Contradiction) error {
 	var missing []string
-	for _, x := range r.Contradictions {
+	for _, x := range xs {
 		if !x.Significant {
 			continue
 		}
@@ -1019,11 +1101,11 @@ func mandatory(l Ledger, id string) bool {
 }
 
 // checkAudit checks an audit against the version it was given: it names
-// that version's hash, every confirmed or likely claim was checked or has a
-// finding, it checked only claims the answer makes and reopened only
-// sources and evidence of the ledger, and a pass has no significant
-// finding and, when the answer has a confirmed or likely claim, reopened
-// at least one source or evidence entry.
+// that version's hash, every claim that cites evidence (whatever its
+// class: a contradicted claim rests on what contradicts it) was checked
+// or has a finding, it checked only claims the answer makes and reopened
+// only sources and evidence of the ledger, and a pass has no significant
+// finding and reopened something each such claim rests on.
 func checkAudit(r AuditReport, version string, claims []Claim, l Ledger) error {
 	if r.ReportSHA256 != version {
 		return fmt.Errorf("it audited version %q, not the version it was given (%s)", r.ReportSHA256, version)
@@ -1075,7 +1157,7 @@ func checkAudit(r AuditReport, version string, claims []Claim, l Ledger) error {
 	}
 	var missing, unopened []string
 	for _, c := range claims {
-		if c.Class != ClassConfirmed && c.Class != ClassLikely {
+		if len(citedEvidence(c)) == 0 {
 			continue
 		}
 		if !checked[c.ID] && !found[c.ID] {
@@ -1094,9 +1176,10 @@ func checkAudit(r AuditReport, version string, claims []Claim, l Ledger) error {
 	return nil
 }
 
-// claimGrounds are the ledger ids a claim rests on: its supporting
-// evidence, the observations under an interpretation, and the sources of
-// those observations with the originals they repeat.
+// claimGrounds are the ledger ids a claim rests on: the evidence it cites
+// (supporting or contradicting), the observations under an
+// interpretation, and the sources of those observations with the
+// originals they repeat.
 func claimGrounds(l Ledger, c Claim) map[string]bool {
 	ev := map[string]LedgerEvidence{}
 	for _, e := range l.Evidence {
@@ -1122,15 +1205,24 @@ func claimGrounds(l Ledger, c Claim) map[string]bool {
 		}
 		if e.Source != "" {
 			out[e.Source] = true
-			if o := orig[e.Source]; o != "" {
-				out[o] = true
-			}
+		}
+		switch {
+		case e.Original != "": // the original its own report named
+			out[e.Original] = true
+		case orig[e.Source] != "":
+			out[orig[e.Source]] = true
 		}
 	}
-	for _, id := range c.Supports {
+	for _, id := range citedEvidence(c) {
 		walk(id, 0)
 	}
 	return out
+}
+
+// citedEvidence is the evidence a claim cites: what supports it and what
+// contradicts it.
+func citedEvidence(c Claim) []string {
+	return append(slices.Clone(c.Supports), c.Contradicts...)
 }
 
 func reopensAny(reopened, grounds map[string]bool) bool {

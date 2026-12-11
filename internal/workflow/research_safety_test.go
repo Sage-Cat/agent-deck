@@ -116,7 +116,7 @@ func TestSynthesis_TheAnswerNamesItsSignificantContradictions(t *testing.T) {
 		"## Contradictions\n\nNone.\n":                                    false,
 		"## Contradictions\n\n- X10: another one\n":                       false,
 	} {
-		if err := contradictionsNamed([]byte(body), r); (err == nil) != ok {
+		if err := contradictionsNamed([]byte(body), r.Contradictions); (err == nil) != ok {
 			t.Errorf("%q: %v, want ok %v", body, err, ok)
 		}
 	}
