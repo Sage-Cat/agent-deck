@@ -202,7 +202,7 @@ Evidence ids are those of the evidence file. Status "blocked" with the reason in
 
 ## Task
 
-Check every confirmed and likely claim, and every number, quotation, date, historical statement, citation and causal claim in the answer:
+Check every claim that cites evidence, for it or against it (every confirmed and likely claim among them), and every number, quotation, date, historical statement, citation and causal claim in the answer:
 - reopen the source where you can and see whether it says what the evidence entry says, at that place, for that version or period;
 - check that the source supports the claim as worded, not a stronger one; that the class fits the evidence (confirmed needs direct observation, likely needs good support); that independent support is not one original repeated;
 - look for counterevidence in the ledger the answer leaves out, and for alternative explanations it dismisses without evidence;
@@ -218,7 +218,7 @@ Write %s, then stop:
  "verdict": "pass|fail", "report_sha256": "%s", "checked": ["C1", "C2"], "reopened": ["S-1a2b3c4d"],
  "findings": [{"id": "A1", "claim": "C2", "problem": "unsupported|misquoted|number|citation|history|causal|overclaim|counterevidence|alternative|wording|outcome", "detail": "...", "evidence": "E1.2", "fix": "synthesis|research", "significant": true}]}
 
-report_sha256 is the hash above: the version you audited. "checked" lists the claims you verified yourself; a claim with a finding need not be in it. "reopened" lists the ids of the ledger (sources "S-…", evidence "E…") you opened again yourself; a pass reopens, for every confirmed or likely claim, at least one thing that claim rests on: its supporting evidence, an observation under it, or the source (or the original) of one. Status "incomplete" when you could not check everything, saying what in summary; "blocked" only when you cannot work at all.
+report_sha256 is the hash above: the version you audited. "checked" lists the claims you verified yourself: every claim that cites evidence must be in it or have a finding. "reopened" lists the ids of the ledger (sources "S-…", evidence "E…") you opened again yourself; a pass reopens, for every claim that cites evidence, at least one thing that claim rests on: its evidence, an observation under it, or the source (or the original) of one. Status "incomplete" when you could not check everything, saying what in summary; "blocked" only when you cannot work at all.
 `, c.versionPath(w, synth.ID), sha, c.acceptedPath(w, synth), ledger, accepted(RoleLead, PhasePlan), researchRules(a, ""), report, w.ID, a.ID, sha)
 	default:
 		return nil, fmt.Errorf("no research prompt for %s in phase %s", a.Role, a.Phase)
