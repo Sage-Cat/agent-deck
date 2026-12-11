@@ -238,14 +238,14 @@ func (c *Controller) driverOf(w *Workflow, t *Task) Driver {
 // passes every interval. once makes a single pass. It returns only after
 // its last pass has finished. A workflow whose result is ready while a
 // step still holds a lease gets its report at once and passes on until the
-// lease is free; a driver started only for such a lease does not deliver
-// the report again unless its last delivery failed.
+// lease is free; a driver started only for such a lease delivers the
+// report only when it was not delivered or its last delivery failed.
 func (c *Controller) RunWorkflow(ctx context.Context, id string, interval time.Duration, once bool) error {
 	w0, t, _, err := c.load(id)
 	if err != nil {
 		return err
 	}
-	deliver := once || !finished(w0) || !c.leaseOutlives(w0) || c.ReportDeliveryError(id) != ""
+	deliver := once || !finished(w0) || !c.leaseOutlives(w0) || c.ReportDeliveryError(id) != "" || !c.reportDelivered(w0)
 	if ok, why := CanDrive(t); !ok {
 		return fmt.Errorf("workflow %s: %s", id, why)
 	}
