@@ -1064,25 +1064,7 @@ func (i *Instance) resolveCodexCommand(baseCommand string) string {
 }
 
 func codexHomeFromCommand(command string) string {
-	rest := strings.TrimSpace(command)
-	for rest != "" {
-		token, remainder, ok := nextShellWord(rest)
-		if !ok {
-			return ""
-		}
-		if !isShellEnvAssignment(token) {
-			return ""
-		}
-		key, value, ok := strings.Cut(token, "=")
-		if !ok {
-			return ""
-		}
-		if key == "CODEX_HOME" && strings.TrimSpace(value) != "" {
-			return ExpandPath(strings.TrimSpace(value))
-		}
-		rest = strings.TrimLeft(remainder, " \t\r\n")
-	}
-	return ""
+	return commandEnvValue(command, "CODEX_HOME")
 }
 
 func nextShellWord(s string) (word string, remainder string, ok bool) {
