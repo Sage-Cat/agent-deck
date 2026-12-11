@@ -112,24 +112,56 @@ func TestWorkflowKindHeader(t *testing.T) {
 	}
 }
 
-func TestWorkflowCatalogRows(t *testing.T) {
+func TestWorkflowCatalogNames(t *testing.T) {
 	cat := workflow.Catalog()
-	// Wide enough for the longest agents line, the writing kind's.
-	got := stripAnsi(strings.Join(workflowCatalogRows(cat, 1, true, 300, true), "\n"))
+	rows := workflowCatalogNames(cat, 1, true, 100)
+	if len(rows) != len(cat) {
+		t.Fatalf("%d rows for %d kinds, want one each", len(rows), len(cat))
+	}
+	got := stripAnsi(strings.Join(rows, "\n"))
 	for _, k := range cat {
-		assertContains(t, got, k.Title, k.Price, k.Agents())
+		assertContains(t, got, k.Title, k.Price)
 	}
-	assertContains(t, got, "› Deep review", "for state machines, timers, concurrency and recovery")
-	if strings.Contains(got, "Sol and Sonnet review independently") {
-		t.Error("only the highlighted kind shows its summary")
-	}
+	assertContains(t, got, "› Deep review")
 	for _, width := range []int{30, 50, 80} {
-		for _, rows := range [][]string{workflowCatalogRows(cat, 0, true, width, true), workflowCatalogNames(cat, 0, false, width)} {
-			for _, r := range rows {
-				if w := cellWidth(r); w > width {
-					t.Errorf("width %d: row is %d cells wide: %q", width, w, stripAnsi(r))
-				}
+		for _, r := range workflowCatalogNames(cat, 0, false, width) {
+			if w := cellWidth(r); w > width {
+				t.Errorf("width %d: row is %d cells wide: %q", width, w, stripAnsi(r))
 			}
+		}
+	}
+}
+
+// TestWorkflowPanel_TabsShowOnlyTheirPart: the catalog tab is the built-in
+// workflows by name and price, nothing about their agents and no list of
+// workflows; the workflows tab is that list without the catalog.
+func TestWorkflowPanel_TabsShowOnlyTheirPart(t *testing.T) {
+	run, rd := runningWorkflowView()
+	p, _ := panelWith(t, []workflow.View{run}, map[string]workflowDetail{"wfa1": rd})
+	p.inList = false
+
+	got := stripAnsi(p.View())
+	for _, k := range p.catalog {
+		assertContains(t, got, k.Title, k.Price)
+		if strings.Contains(got, k.Agents()) {
+			t.Errorf("the catalog shows the agents of %s", k.ID)
+		}
+		if first := strings.SplitN(k.Summary, ";", 2)[0]; strings.Contains(got, first) {
+			t.Errorf("the catalog shows the summary of %s", k.ID)
+		}
+	}
+	for _, unwanted := range []string{"Prices are rough estimates", "wf steering-fix"} {
+		if strings.Contains(got, unwanted) {
+			t.Errorf("the catalog tab shows %q", unwanted)
+		}
+	}
+
+	p.Update(wfKey("tab"))
+	got = stripAnsi(p.View())
+	assertContains(t, got, "wf steering-fix")
+	for _, k := range p.catalog {
+		if strings.Contains(got, k.Price) {
+			t.Errorf("the workflows tab shows the catalog row of %s", k.ID)
 		}
 	}
 }
@@ -348,7 +380,11 @@ func TestWorkflowPanel_FitsSmallScreensWithTheCatalog(t *testing.T) {
 					t.Errorf("%dx%d: row is %d cells wide: %q", size[0], size[1], w, stripAnsi(row))
 				}
 			}
-			assertContains(t, stripAnsi(out), "Review", "Deep review", "auth rewrite")
+			if inList {
+				assertContains(t, stripAnsi(out), "auth rewrite")
+			} else {
+				assertContains(t, stripAnsi(out), "Review", "Deep review")
+			}
 		}
 	}
 }
@@ -546,8 +582,8 @@ func TestWorkflowPanel_CodeFormRefusesWithoutCheckThenCreates(t *testing.T) {
 
 func TestWorkflowCatalog_CodeRow(t *testing.T) {
 	k := wfCodeKind(t)
-	got := stripAnsi(strings.Join(workflowCatalogRows(workflow.Catalog(), 2, true, 100, true), "\n"))
-	assertContains(t, got, "› "+k.Title, k.Price, k.Agents())
+	got := stripAnsi(strings.Join(workflowCatalogNames(workflow.Catalog(), 2, true, 100), "\n"))
+	assertContains(t, got, "› "+k.Title, k.Price)
 }
 
 func TestWorkflowCodeView_StepsReadyAndActions(t *testing.T) {

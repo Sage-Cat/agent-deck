@@ -304,7 +304,7 @@ func TestWorkflowPanel_RendersListAndSelectedBlock(t *testing.T) {
 	ready, readyd := readyWorkflowView()
 	p, _ := panelWith(t, []workflow.View{run, ready}, map[string]workflowDetail{run.Workflow.ID: rd, ready.Workflow.ID: readyd})
 	got := stripAnsi(p.View())
-	assertContains(t, got, "WORKFLOWS", "2 workflows · 1 need you", "Review", "Deep review",
+	assertContains(t, got, "WORKFLOWS", "2 workflows · 1 need you",
 		"! wf steering-fix", "✔ wf steering-fix", "Candidate a1b2c3d", "DEMO", "o open · d diff · p pause · x cancel · r retry")
 	if strings.Contains(got, "commit 9d4e21f") {
 		t.Error("the unselected ready workflow showed its block")
@@ -613,9 +613,10 @@ func TestWorkflowPanel_EmptyLoadingAndUnreadable(t *testing.T) {
 	p := NewWorkflowPanel(&fakeWorkflowSource{}, nil)
 	p.SetSize(80, 24)
 	p.Show()
-	assertContains(t, stripAnsi(p.View()), "loading…")
+	// The panel opens on the catalog, which needs no read.
+	assertContains(t, stripAnsi(p.View()), "Review", "Deep review", "Code")
 	p.SetViews(nil, nil)
-	assertContains(t, stripAnsi(p.View()), "No workflows yet. Pick one above")
+	assertContains(t, stripAnsi(p.View()), "0 workflows", "Review", "enter start")
 	p.SetDriver(errors.New("exec failed"))
 	p.SetViews(nil, nil)
 	assertContains(t, stripAnsi(p.View()), "cannot start a driver: exec failed")

@@ -155,25 +155,7 @@ func workflowKindRows(v workflow.View, sel string, width int) []string {
 	return out
 }
 
-// workflowCatalogRows draws the catalog: a line per kind with its price and
-// its agents dim below; with summary, the highlighted kind's summary too.
-// focused says whether the cursor is in the catalog.
-func workflowCatalogRows(cat []workflow.Kind, cursor int, focused bool, width int, summary bool) []string {
-	dim := lipgloss.NewStyle().Foreground(ColorTextDim)
-	var out []string
-	for i, k := range cat {
-		out = append(out, workflowCatalogName(k, i == cursor && focused, width))
-		out = append(out, "  "+dim.Render(truncateDisplay(k.Agents(), width-2, "…")))
-		if summary && i == cursor {
-			for _, r := range wrapRows(k.Summary, width-2) {
-				out = append(out, "  "+dim.Render(r))
-			}
-		}
-	}
-	return out
-}
-
-// workflowCatalogNames is the catalog with a line per kind only.
+// workflowCatalogNames is the catalog: a line per kind with its price.
 func workflowCatalogNames(cat []workflow.Kind, cursor int, focused bool, width int) []string {
 	var out []string
 	for i, k := range cat {
