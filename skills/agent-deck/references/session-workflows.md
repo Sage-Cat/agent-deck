@@ -273,6 +273,111 @@ links, gaps) and the checks. `workflow status --json` adds `kind`, `result`, `ma
 `needs_decisions` (questions only the author can answer); `fix_rounds_exhausted` (findings
 left after the last round). Anything but `completed` is shown in the TUI next to the result.
 
+## Refactoring (`workflow create --kind refactoring`)
+
+**Use when:** existing code has to be restructured: an architectural change, a module
+replaced or split, a subsystem moved to a new interface, with the old behaviour kept unless
+the success criteria authorise a change. Shown as "Refactoring" in the TUI workflow catalog;
+its form asks for the project, the target branch, the goal and the success criteria (both on
+several lines). The legacy kind `refactor` (chosen roles) is a different workflow and keeps
+its behaviour.
+
+```bash
+agent-deck workflow create --kind refactoring --repo ~/src/router \
+  --goal-file goal.md --done-when-file criteria.md
+agent-deck workflow create --kind refactoring --target main \
+  --goal "Replace the config store with the new storage layer; keep every caller working." \
+  --done-when "All unit tests pass. The old store is gone. Startup reads the same settings." \
+  --check unit='go test ./...'
+agent-deck workflow status <id>                    # phase, cycle N (minimum 3), repairs, candidate, baseline, findings, gates
+agent-deck workflow approve <id> --gate baseline   # accept failures the original code already has
+agent-deck workflow approve <id> --gate device     # allow the device suite to run
+agent-deck workflow retry <id>                     # one more of an exhausted limit, or the blocked step again
+```
+
+Only the goal and the success criteria are required; both are kept verbatim. No `--check` is
+needed: the workflow writes its own test plan. `--check` and `--profile` add checks the user
+requires; the plan may not drop or redefine them. `--target` is the branch the result is for
+(default: the current branch). Roles, presets, the research flags, `--rules` and
+`--materials` are refused.
+
+**Agents** (fixed, all at xhigh effort; each role keeps its own label whatever model it shares;
+`agent-deck workflow kinds` shows them):
+
+| Role | Label | Model |
+|---|---|---|
+| Lead and implementer (one persistent session) | `lead` | Opus 5.5 |
+| Architecture reviewer | `architecture` | Astra 6.2 |
+| Regression reviewer | `regression` | Sol 6.2 |
+| Reliability reviewer | `reliability` | Sonnet 5.5 |
+| Test engineer | `tests` | Astra 6.2 |
+| Final auditor (always a fresh session) | `audit` | Astra 6.2 |
+| Hardware engineer (only when devices are required) | `hardware` | Sol 6.2 |
+
+The verifier is the agent-deck program, not an agent. Reviewers, closure checks and the
+auditor run in fresh sub-sessions of the lead, each in its own detached checkout of the exact
+snapshot it judges. Every role runs on its tool's default account slot; the workflow never
+switches account, model or effort on its own.
+
+**Course:**
+1. **Discovery and baseline (before any production edit).** The lead maps the architecture
+   (`architecture.md`, `impact-map.json`) and drafts the acceptance contract: every criterion
+   with a stable id, the user's mandatory, each with the place it is shown (Docker, device or
+   review). The test engineer writes the test plan in parallel and the architecture reviewer
+   reviews the design. The lead freezes contract and plan (only test files may change
+   before the baseline), and the regression reviewer validates the frozen version. The
+   verifier then runs the baseline in Docker on the original code. Cases are matched by
+   case id and failure signature, not by suite name. A failure the plan did not expect
+   holds the workflow until `approve --gate baseline` accepts exactly those failures.
+2. **Implementation.** The lead implements on the workflow's branch.
+3. **Cycles.** At least three (`min_cycles`), one after another, each on the whole change
+   from base to candidate: (1) architecture and semantic correctness, (2) behaviour and
+   integration regression, (3) adversarial reliability. Each cycle runs four fresh reviewers
+   in parallel plus the cycle's checks, also when nothing changed since the last cycle (no
+   dummy commit is made). Their findings enter a neutral register. The lead rules on each
+   (confirmed and fixed, refuted, unresolved, non-blocking). A blocking finding is closed
+   only by an independent closure check on the new snapshot, and a failing check only by
+   passing. A cycle passes only when every peer gave a valid report, every blocking finding
+   is closed and the checks pass on the cycle's candidate.
+4. **Integration and final audit.** The candidate is merged into a private branch
+   (`wf/<id>-integration`) cut from the target's current tip; the user's checkout and the
+   target branch are never changed. A fresh auditor and the full Docker suite judge exactly
+   that commit. A conflict, an audit failure or a full-suite failure goes back to the lead and
+   through a further complete cycle and a new integration. The target tip is checked again at
+   the end: if it moved, the work is integrated and checked again.
+5. **Device gate.** When the plan says the task needs hardware, the hardware engineer
+   prepares the device suite after the Docker gate passes. It runs only after
+   `approve --gate device`, holds the leases of its devices, runs each preflight first, and
+   must print the candidate's build id (its first 12 hex digits). A device failure goes back
+   to the lead and through full revalidation. A required device that is unavailable blocks the
+   workflow. A task without hardware records `not_applicable` with its reason.
+
+**Limits** (defaults; an exhausted limit blocks with a message naming it, and `workflow retry`
+allows one more, recorded in the result): `min_cycles` 3, `max_cycles` 6, `repairs_per_cycle`
+3, `integrations` 3, `plan_rounds` 2.
+
+**Evidence:** every result is tied to its snapshot (commit, tree, contract and plan digests).
+Evidence from an older snapshot, a late report of a superseded attempt or a duplicate is never
+counted, and a retry or restart of the driver counts nothing twice. A check's result is one
+of `passed`, `regression`, `known_baseline_failure`, `flaky`, `inconclusive`,
+`infrastructure_failure`, `blocked` or `not_applicable`; zero executed cases never pass. A
+check gives cases as `go-test-json` or `junit:<path>`. A verifier that ends without a summary
+blocks the workflow and keeps its device leases; `workflow release-lease <resource>` frees one
+once you have checked it.
+
+**Result:** `result.md` and `refactoring/report.json` in the workflow directory. The report
+gives the integrated commit and tree on its branch, the target tip, the candidate, the plan
+version and digests, the baseline, every cycle and finding with its closure, the Docker and
+device checks, the final audit, each criterion with the evidence that shows it, the limits and
+their extensions. A ready workflow's verification is `passed`, or
+`passed_with_known_baseline_failures` when only approved baseline failures remain. `workflow
+status --json` adds `refactoring` (the progress).
+
+**TUI:** the workflow block shows the phase, cycle N with the passed cycles against the
+minimum and the maximum, the repair round, the candidate, the baseline and plan coverage,
+open and closed findings, the gates and the device state; the steps show each agent with its
+model and effort. There is no web UI for workflows.
+
 ## Research (`workflow create --kind research`)
 
 **Use when:** a question needs an answer backed by evidence: technical, scientific,

@@ -275,6 +275,7 @@ For task-oriented examples see the [CLI guide](../../skills/agent-deck/reference
   - [`watcher test`](#agent-deck-watcher-test)
 - [`web`](#agent-deck-web)
 - [`wf`](#agent-deck-wf)
+  - [`wf approve`](#agent-deck-wf-approve)
   - [`wf assign`](#agent-deck-wf-assign)
   - [`wf cancel`](#agent-deck-wf-cancel)
   - [`wf create`](#agent-deck-wf-create)
@@ -288,6 +289,7 @@ For task-oriented examples see the [CLI guide](../../skills/agent-deck/reference
   - [`wf status`](#agent-deck-wf-status)
 - [`whats-new`](#agent-deck-whats-new)
 - [`workflow`](#agent-deck-workflow)
+  - [`workflow approve`](#agent-deck-workflow-approve)
   - [`workflow assign`](#agent-deck-workflow-assign)
   - [`workflow cancel`](#agent-deck-workflow-cancel)
   - [`workflow create`](#agent-deck-workflow-create)
@@ -6414,6 +6416,12 @@ Commands:
                rebased onto), or anything else --target names (files, logs,
                artifacts, a pipeline; empty: the whole project) as it is;
                --kind code --goal <text> --check NAME=CMD implements it;
+               --kind refactoring --goal <text> --done-when <criteria>
+               [--target <branch>] restructures existing code: maps it,
+               freezes the criteria and tests, runs a baseline, at least
+               three independent review cycles, a final audit and the full
+               suite on the integrated commit (--check and --profile add
+               mandatory checks; --goal-file, --done-when-file);
                --kind research --goal <question> answers a question with
                evidence, outside git (--depth quick|deep|exhaustive,
                --context, --repos, --paths, --urls, --tickets, --hosts,
@@ -6431,7 +6439,11 @@ Commands:
   retry <id>   Start a new attempt of the blocked or waiting step
                (--code/--review/--think <assignment> to run it with another assignment;
                --step <attempt id> to pick one when several wait, or a research
-               job that failed in the running wave)
+               job that failed in the running wave); a refactoring workflow
+               held at an exhausted limit gets one more of it
+  approve <id> --gate baseline|device
+               Refactoring: accept the original code's failures as known
+               baseline failures, or allow the device suite to run
   assign <id> --role code|review|think <assignment>
                Change a role's assignment for steps that have not started
   report <id>  Export report.json and report.md (--out <dir>)
@@ -6443,6 +6455,17 @@ Commands:
 
 Role assignments are tool[:account[:model[:effort]]], for example
   --code codex::gpt-6.2-sol:xhigh   --review claude:personal
+```
+
+## agent-deck wf approve
+
+`--help` exits 1.
+
+```text
+Usage of workflow approve:
+  -gate string
+    	The gate to approve: baseline (the original code's failures become known baseline failures) or device (the device suite may run)
+Error: flag: help requested
 ```
 
 ## agent-deck wf assign
@@ -6484,7 +6507,9 @@ Usage of workflow create:
   -depth string
     	Research only: quick, deep or exhaustive (default deep)
   -done-when string
-    	Acceptance criteria in words
+    	Acceptance criteria in words (refactoring: the success criteria, required)
+  -done-when-file string
+    	Read the acceptance criteria from a file
   -fix-limit int
     	Fix iterations allowed after the first review (default: [workflow] fix_limit, else 2) (default -1)
   -format string
@@ -6500,7 +6525,7 @@ Usage of workflow create:
   -json
     	Output as JSON
   -kind workflow kinds
-    	A built-in workflow (code, review, review-deep, scientific-writing, research; see workflow kinds), or feature, bugfix, refactor or docs for an implementation workflow with chosen roles (default "feature")
+    	A built-in workflow (code, review, review-deep, scientific-writing, research, refactoring; see workflow kinds), or feature, bugfix, refactor or docs for an implementation workflow with chosen roles (default "feature")
   -language string
     	Research only: the answer's language (default: the question's)
   -materials value
@@ -6538,7 +6563,7 @@ Usage of workflow create:
   -rules string
     	Writing only: file with the writing rules (default: the goal states them)
   -target string
-    	Code: the branch the result is for (default: the repository's current branch). Review: what to review, a branch (compared with its base: main, master or the branch it was rebased onto) or any text naming files, logs, artifacts or a pipeline (default: the whole project). Writing: the manuscript, a path in the repository (required; created when missing)
+    	Code: the branch the result is for (default: the repository's current branch). Review: what to review, a branch (compared with its base: main, master or the branch it was rebased onto) or any text naming files, logs, artifacts or a pipeline (default: the whole project). Writing: the manuscript, a path in the repository (required; created when missing). Refactoring: the branch the result is for (default: the current branch)
   -think string
     	Planner: tool[:account[:model[:effort]]], or none (overrides the preset)
   -tickets value
@@ -6686,6 +6711,12 @@ Commands:
                rebased onto), or anything else --target names (files, logs,
                artifacts, a pipeline; empty: the whole project) as it is;
                --kind code --goal <text> --check NAME=CMD implements it;
+               --kind refactoring --goal <text> --done-when <criteria>
+               [--target <branch>] restructures existing code: maps it,
+               freezes the criteria and tests, runs a baseline, at least
+               three independent review cycles, a final audit and the full
+               suite on the integrated commit (--check and --profile add
+               mandatory checks; --goal-file, --done-when-file);
                --kind research --goal <question> answers a question with
                evidence, outside git (--depth quick|deep|exhaustive,
                --context, --repos, --paths, --urls, --tickets, --hosts,
@@ -6703,7 +6734,11 @@ Commands:
   retry <id>   Start a new attempt of the blocked or waiting step
                (--code/--review/--think <assignment> to run it with another assignment;
                --step <attempt id> to pick one when several wait, or a research
-               job that failed in the running wave)
+               job that failed in the running wave); a refactoring workflow
+               held at an exhausted limit gets one more of it
+  approve <id> --gate baseline|device
+               Refactoring: accept the original code's failures as known
+               baseline failures, or allow the device suite to run
   assign <id> --role code|review|think <assignment>
                Change a role's assignment for steps that have not started
   report <id>  Export report.json and report.md (--out <dir>)
@@ -6715,6 +6750,17 @@ Commands:
 
 Role assignments are tool[:account[:model[:effort]]], for example
   --code codex::gpt-6.2-sol:xhigh   --review claude:personal
+```
+
+## agent-deck workflow approve
+
+`--help` exits 1.
+
+```text
+Usage of workflow approve:
+  -gate string
+    	The gate to approve: baseline (the original code's failures become known baseline failures) or device (the device suite may run)
+Error: flag: help requested
 ```
 
 ## agent-deck workflow assign
@@ -6756,7 +6802,9 @@ Usage of workflow create:
   -depth string
     	Research only: quick, deep or exhaustive (default deep)
   -done-when string
-    	Acceptance criteria in words
+    	Acceptance criteria in words (refactoring: the success criteria, required)
+  -done-when-file string
+    	Read the acceptance criteria from a file
   -fix-limit int
     	Fix iterations allowed after the first review (default: [workflow] fix_limit, else 2) (default -1)
   -format string
@@ -6772,7 +6820,7 @@ Usage of workflow create:
   -json
     	Output as JSON
   -kind workflow kinds
-    	A built-in workflow (code, review, review-deep, scientific-writing, research; see workflow kinds), or feature, bugfix, refactor or docs for an implementation workflow with chosen roles (default "feature")
+    	A built-in workflow (code, review, review-deep, scientific-writing, research, refactoring; see workflow kinds), or feature, bugfix, refactor or docs for an implementation workflow with chosen roles (default "feature")
   -language string
     	Research only: the answer's language (default: the question's)
   -materials value
@@ -6810,7 +6858,7 @@ Usage of workflow create:
   -rules string
     	Writing only: file with the writing rules (default: the goal states them)
   -target string
-    	Code: the branch the result is for (default: the repository's current branch). Review: what to review, a branch (compared with its base: main, master or the branch it was rebased onto) or any text naming files, logs, artifacts or a pipeline (default: the whole project). Writing: the manuscript, a path in the repository (required; created when missing)
+    	Code: the branch the result is for (default: the repository's current branch). Review: what to review, a branch (compared with its base: main, master or the branch it was rebased onto) or any text naming files, logs, artifacts or a pipeline (default: the whole project). Writing: the manuscript, a path in the repository (required; created when missing). Refactoring: the branch the result is for (default: the current branch)
   -think string
     	Planner: tool[:account[:model[:effort]]], or none (overrides the preset)
   -tickets value

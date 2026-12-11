@@ -1637,7 +1637,7 @@ agent_reports = false   # true lets agent sessions post with --from-agent
 
 ## [workflow] Section
 
-Role presets and defaults for `agent-deck workflow`, which carries one task from an implementer through a program-run verification and a fresh reviewer to a local integration commit. A preset names who does each role; the verifier is a program and has no entry. Presets apply to the kinds with chosen roles (`--kind feature`, `bugfix`, `refactor`, `docs`); the built-in workflows listed by `workflow kinds` (`code`, `review`, `review-deep`, `scientific-writing`, `research`) have fixed agents and refuse them.
+Role presets and defaults for `agent-deck workflow`, which carries one task from an implementer through a program-run verification and a fresh reviewer to a local integration commit. A preset names who does each role; the verifier is a program and has no entry. Presets apply to the kinds with chosen roles (`--kind feature`, `bugfix`, `refactor`, `docs`); the built-in workflows listed by `workflow kinds` (`code`, `review`, `review-deep`, `scientific-writing`, `refactoring`, `research`) have fixed agents and refuse them.
 
 ```toml
 [workflow]
