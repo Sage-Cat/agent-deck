@@ -149,3 +149,29 @@ func TestWorkflowCreateResearchCLI(t *testing.T) {
 		t.Errorf("kinds:\n%s", out)
 	}
 }
+
+// A research workflow has fixed agents: an agent flag is refused before
+// anything is created.
+func TestWorkflowCreateResearch_RefusesAgentFlags(t *testing.T) {
+	home := t.TempDir()
+	dir := t.TempDir()
+	for _, flagArgs := range [][]string{
+		{"--think", "codex::gpt-6.2-astra:xhigh"},
+		{"--code", "claude::claude-opus-5-5"},
+		{"--review", "claude::claude-opus-5-5"},
+		{"--preset", "default"},
+	} {
+		args := append([]string{"workflow", "create", "--kind", "research", "--repo", dir, "--goal", "What changed?", "--no-driver", "--json"}, flagArgs...)
+		out, errOut, code := runAgentDeck(t, home, args...)
+		if code == 0 {
+			t.Fatalf("%s: created a research workflow:\n%s", flagArgs[0], out)
+		}
+		if !strings.Contains(errOut+out, "fixed agents") || !strings.Contains(errOut+out, flagArgs[0]) {
+			t.Errorf("%s: refused for another reason: %s%s", flagArgs[0], out, errOut)
+		}
+	}
+	out, _, code := runAgentDeck(t, home, "workflow", "list", "--json")
+	if code != 0 || strings.Contains(out, "What changed?") {
+		t.Errorf("a refused research workflow was created: %s", out)
+	}
+}
