@@ -497,6 +497,12 @@ func (p *WorkflowPanel) retryCmd(v workflow.View) tea.Cmd {
 	attempt := "" // a code workflow lets the controller pick the step
 	if workflow.IsResearchKind(v.Kind) {
 		step := workflowResearchSelected(v, p.details[v.Workflow.ID], p.stepSel)
+		if step != nil && step.ID == p.stepSel && !workflowResearchRetryable(step) {
+			// The step the user chose: retry it or say why not, never
+			// another one in its place.
+			p.setStatus(fmt.Sprintf("step %s is %s; only a blocked step or a failed job can be retried", step.ID, step.ExecState), true)
+			return nil
+		}
 		if step == nil || !workflowResearchRetryable(step) {
 			step = workflowSelectedStep(v, "")
 		}

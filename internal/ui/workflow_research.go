@@ -99,7 +99,9 @@ func workflowResearchRows(v workflow.View, d workflowDetail, sel string, width i
 		}
 		agents = append(agents, s+")")
 	}
-	line(dim.Render("agents: " + strings.Join(agents, " · ")))
+	// Every agent and every path is wrapped, never cut: the user reads each
+	// role's assignment and opens the files by these names.
+	add("  ", dim.Render("agents: "+strings.Join(agents, " · ")))
 	status := fmt.Sprintf("mandatory subquestions answered %d of %d · unresolved contradictions %d", p.MandatoryAnswered, p.MandatoryTotal, p.Contradictions)
 	if avail := workflowResearchAvailability(p.Availability); avail != "" {
 		status += " · sources: " + avail
@@ -115,7 +117,7 @@ func workflowResearchRows(v workflow.View, d workflowDetail, sel string, width i
 				line(yellow.Render(text))
 			}
 		}
-		line(dim.Render("evidence: " + p.Evidence))
+		add("  ", dim.Render("evidence: "+p.Evidence))
 	} else if w.Reason != "" && (v.NeedsUser() || w.State == workflow.StateFailed || w.State == workflow.StateCancelled) {
 		add("  ", yellow.Render(w.Reason))
 	}
@@ -162,7 +164,7 @@ func workflowResearchRows(v workflow.View, d workflowDetail, sel string, width i
 	if chosen != nil && chosen.Role == workflow.RoleResearcher {
 		for _, j := range p.Jobs {
 			if j.Attempt == chosen.ID && j.Findings != "" {
-				line(dim.Render("evidence of " + j.ID + ": " + j.Findings))
+				add("  ", dim.Render("evidence of "+j.ID+": "+j.Findings))
 			}
 		}
 	}
