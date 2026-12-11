@@ -356,8 +356,8 @@ dir blocks instead. The workflow never switches account, model or effort on its 
 5. **Device gate.** When the plan says the task needs hardware, the hardware engineer
    prepares the device suite after the Docker gate passes. It runs only after
    `approve --gate device`, leases every device the plan names in `hardware.targets` before
-   any device command runs, and runs each preflight first. The identity check prints, on
-   every run, a line `RUNNING_BUILD=<commit id>` with the build the device reports (12 hex
+   any device command runs, and runs each preflight first. A plan with device checks needs
+   one marked `"identity": true`; that identity check prints, on every run, a line `RUNNING_BUILD=<commit id>` with the build the device reports (12 hex
    digits at least); a missing line or another build makes it inconclusive. A device check
    that ends without a product verdict (a lost link, a timeout, a voided run) leaves the
    device in an unknown state: the workflow blocks with its leases kept, and `workflow retry`
