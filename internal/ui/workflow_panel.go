@@ -8,6 +8,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/asheshgoplani/agent-deck/internal/session"
 	"github.com/asheshgoplani/agent-deck/internal/workflow"
@@ -933,7 +934,7 @@ func (p *WorkflowPanel) renderList(width int) []string {
 	out = append(out, strings.Repeat("─", width))
 	rows = max(rows-len(cat)-1, 1)
 	var body []string
-	selHeader := 0
+	selHeader, selStep := 0, -1
 	switch {
 	case !p.loaded && p.loadErr != "":
 		body = wrapRows(lipgloss.NewStyle().Foreground(ColorRed).Render("cannot read workflows: "+p.loadErr), width)
@@ -949,14 +950,24 @@ func (p *WorkflowPanel) renderList(width int) []string {
 			}
 			body = append(body, workflowHeaderLine(v, selected, width))
 			if selected {
-				body = append(body, workflowBlockLinesFor(v, p.details[v.Workflow.ID], p.stepSel, width)...)
+				block := workflowBlockLinesFor(v, p.details[v.Workflow.ID], p.stepSel, width)
+				for j, row := range block {
+					if strings.HasPrefix(ansi.Strip(row), "  ›") {
+						selStep = len(body) + j
+						break
+					}
+				}
+				body = append(body, block...)
 			}
 		}
 	}
 	// Keep the highlighted workflow's line in view, and as much of its block
-	// as fits below it.
+	// as fits below it, down to its chosen step.
 	if len(body) > rows {
 		start := min(selHeader, len(body)-rows)
+		if selStep >= start+rows {
+			start = min(selStep-rows+1, len(body)-rows)
+		}
 		out = append(out, body[start:start+rows]...)
 	} else {
 		out = append(out, body...)
