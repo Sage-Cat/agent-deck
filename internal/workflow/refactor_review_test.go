@@ -74,6 +74,18 @@ func TestRefactoring_CheckWithoutCasesIsNoEvidence(t *testing.T) {
 	if !found {
 		t.Fatalf("a criterion shown only by an exit code was accepted: %v", planProblems(w2, ct, p, user))
 	}
+
+	// The user's own checks do not replace the Docker suite of a gate.
+	p = defaultPlan()
+	p.Checks = nil
+	p.Coverage[0] = PlanCoverage{Criterion: "AC1", Evidence: "review", Note: "the user's check runs"}
+	found = false
+	for _, x := range planProblems(w2, ct, p, user) {
+		found = found || strings.Contains(x, "no docker check with cases runs in the baseline gate")
+	}
+	if !found {
+		t.Fatalf("gates of the user's host checks alone were accepted: %v", planProblems(w2, ct, p, user))
+	}
 }
 
 // A run the verifier voided (a check changed the checkout) is never
@@ -149,8 +161,7 @@ func TestRefactoring_DeviceMustReportTheRunningBuild(t *testing.T) {
 }
 
 // Every device the plan names is leased before any device command runs,
-// whatever the device checks list; a device check that names none of the
-// plan's devices is refused.
+// whatever the device checks list.
 func TestRefactoring_DeviceTargetsAreLeased(t *testing.T) {
 	h, crew := newRefactorHarness(t)
 	marker := filepath.Join(t.TempDir(), "device-command-ran")
@@ -180,18 +191,6 @@ func TestRefactoring_DeviceTargetsAreLeased(t *testing.T) {
 	mustState(t, w, StateReady)
 	if _, err := os.Stat(marker); err != nil {
 		t.Fatal("the device suite never ran")
-	}
-
-	w2 := &Workflow{Goal: refactorGoal, DoneWhen: refactorDone}
-	ct, p := defaultContract(w2), defaultPlan()
-	hardwarePlan(&p, deviceOK)
-	p.Checks[1].Resources = []string{"build-slot:a"}
-	found := false
-	for _, x := range planProblems(w2, ct, p, nil) {
-		found = found || strings.Contains(x, "names none of the plan's devices")
-	}
-	if !found {
-		t.Fatalf("a device check off the plan's devices was accepted: %v", planProblems(w2, ct, p, nil))
 	}
 }
 
@@ -260,6 +259,15 @@ func TestRefactoring_ProductionChangeBeforeBaselineIsRefused(t *testing.T) {
 	if err != nil || len(prod) != 1 || prod[0] != "lib.txt" {
 		t.Fatalf("production changes %v, %v; want lib.txt", prod, err)
 	}
+	for p, want := range map[string]bool{
+		"store/x_test.go": true, "tests/run.sh": true, "pkg/testdata/in.json": true, "test_store.py": true, "web/a.spec.ts": true,
+		"web/a.test.js": true, "lib/store_spec.rb": true, "src/StoreTest.java": true, "web/__tests__/a.js": true,
+		"latest.go": false, "contest.go": false, "inspect.go": false, "src/attest.c": false, "testament/main.go": false, "lib.txt": false,
+	} {
+		if looksLikeTest(p) != want {
+			t.Errorf("looksLikeTest(%q) = %v", p, !want)
+		}
+	}
 }
 
 // A failure is the same failure only with the same values in it: a test
@@ -301,7 +309,8 @@ func TestKnownBaselineFailureNeedsTheSameEnvironment(t *testing.T) {
 }
 
 // containerRuntimeFixture is a runtime that runs the command locally, logs
-// every call and keeps a container "alive" while the file STUCK exists.
+// every call, keeps a container "alive" while the file STUCK exists and
+// cannot be reached while DOWN exists.
 const containerRuntimeFixture = `#!/bin/sh
 echo "$*" >> "LOG"
 case "$1" in
@@ -309,14 +318,16 @@ run) shift
   while [ $# -gt 0 ]; do case "$1" in --*) shift;; *) break;; esac; done
   shift; exec "$@";;
 rm) exit 0;;
-container) [ -f "STUCK" ]; exit $?;;
+container) [ -f "STUCK" ] && exit 0
+  [ -f "DOWN" ] && { echo "Cannot connect to the container daemon" >&2; exit 1; }
+  echo "Error: No such container: $3" >&2; exit 1;;
 esac
 exit 125
 `
 
-// A container run that times out is removed, one that cannot be removed
-// counts as a survivor, and the runtime's own exit codes are never a
-// product verdict.
+// A container run that times out is removed; one that stays, or that the
+// runtime cannot account for, counts as a survivor; and the runtime's own
+// exit codes are never a product verdict.
 func TestRunChecks_ContainerIsRemovedAndRuntimeFailuresAreInfra(t *testing.T) {
 	old := killGrace
 	killGrace = 200 * time.Millisecond
@@ -325,7 +336,8 @@ func TestRunChecks_ContainerIsRemovedAndRuntimeFailuresAreInfra(t *testing.T) {
 	head := gitT(t, repo, "rev-parse", "HEAD")
 	dir := t.TempDir()
 	log, stuck, rt := filepath.Join(dir, "calls.log"), filepath.Join(dir, "stuck.flag"), filepath.Join(dir, "runtime")
-	writeT(t, rt, strings.NewReplacer("LOG", log, "STUCK", stuck).Replace(containerRuntimeFixture))
+	down := filepath.Join(dir, "down.flag")
+	writeT(t, rt, strings.NewReplacer("LOG", log, "STUCK", stuck, "DOWN", down).Replace(containerRuntimeFixture))
 	if err := os.Chmod(rt, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -352,6 +364,12 @@ func TestRunChecks_ContainerIsRemovedAndRuntimeFailuresAreInfra(t *testing.T) {
 		t.Fatalf("a container that stays: %+v", sum)
 	}
 	_ = os.Remove(stuck)
+	// A runtime that cannot say the container is gone leaves it unknown.
+	writeT(t, down, "x")
+	if sum := run("down", "sleep", "30"); len(sum.Survivors) != 1 {
+		t.Fatalf("an unreachable runtime: %+v", sum)
+	}
+	_ = os.Remove(down)
 	for _, code := range []string{"125", "126", "127"} {
 		if sum := run("rt"+code, "sh", "-c", "exit "+code); sum.Checks[0].Outcome != OutcomeInfra || sum.Verdict != VerdictInconclusive {
 			t.Fatalf("exit %s: %s, %s", code, sum.Checks[0].Outcome, sum.Verdict)

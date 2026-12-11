@@ -57,9 +57,15 @@ type refactorCrew struct {
 const testImage = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 
 // fakeRuntime stands in for the container runtime: it takes docker's run
-// flags, logs the run and runs the command in the mounted checkout.
+// flags, logs the run and runs the command in the mounted checkout; its
+// containers end with their command.
 const fakeRuntime = `#!/bin/sh
-[ "$1" = run ] || { echo "fake runtime: want run, got $1" >&2; exit 125; }
+case "$1" in
+rm) exit 0;;
+container) echo "Error response from daemon: No such container: $3" >&2; exit 1;;
+run) ;;
+*) echo "fake runtime: want run, got $1" >&2; exit 125;;
+esac
 shift
 dir=
 while [ $# -gt 0 ]; do
