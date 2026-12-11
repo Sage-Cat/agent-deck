@@ -1671,6 +1671,8 @@ review = { tool = "claude", account = "personal" }
 
 Flags of `workflow create` (`--think`, `--code`, `--review`, each `tool[:account[:model[:effort]]]`, `--think none`) override one role of the preset. A quota, auth or model error of a role blocks the step; the workflow never switches account, model or billing on its own.
 
+When a workflow finishes (`ready_for_user`, `failed` or `cancelled`), its driver stops, once, every agent session it left open, the lead included, and records it (event `sessions_closed`). Idle sessions stop at once; a session busy with a turn gets up to 10 minutes after the finish to end it, then it is stopped too (a cancelled workflow stops everything at once). A stopped session keeps its conversation: start it again to go on; it is not stopped again.
+
 ## [tmux] Section
 
 How agent-deck drives tmux: which server its sessions live on, and which tmux options it sets on them.
