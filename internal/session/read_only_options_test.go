@@ -114,6 +114,15 @@ func TestClaudeCommand_Restricted(t *testing.T) {
 	}
 	check("start", inst.buildClaudeCommand("claude"), inst.ProjectPath)
 
+	const ownID = "abcdef01-2345-4678-8abc-def012345678"
+	stageConversation(t, home, inst.ProjectPath, ownID)
+	inst.ClaudeSessionID = ownID
+	resume := inst.buildClaudeResumeCommand()
+	if !strings.Contains(resume, "--resume "+ownID) {
+		t.Fatalf("not a resume: %s", resume)
+	}
+	check("resume", resume, inst.ProjectPath)
+
 	parent := &Instance{Tool: "claude", Title: "Parent", ProjectPath: inst.ProjectPath,
 		ClaudeSessionID: "11111111-1111-4111-8111-111111111111", ClaudeDetectedAt: time.Now()}
 	parent.markClaudeSessionIDVerified()
