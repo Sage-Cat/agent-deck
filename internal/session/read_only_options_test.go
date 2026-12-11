@@ -2,8 +2,10 @@ package session
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // A session that must only read gets the tool's own permission mode on its
@@ -42,6 +44,88 @@ func TestClaudeCommand_PermissionMode(t *testing.T) {
 	if !strings.Contains(cmd, "--allowedTools=Read,Glob,Grep,WebSearch,WebFetch --permission-mode acceptEdits") || strings.Contains(cmd, "--dangerously-skip-permissions") ||
 		strings.Contains(cmd, "--permission-mode auto") {
 		t.Errorf("command: %s", cmd)
+	}
+}
+
+// A restricted session never passes a bypass, and its tools, rules and
+// directories are each one word.
+func TestClaudeOptions_Restricted(t *testing.T) {
+	o := &ClaudeOptions{Restricted: true, SkipPermissions: true, AllowSkipPermissions: true, AutoMode: true,
+		Tools: ClaudeReadOnlyToolset, AllowedTools: ClaudeReadOnlyTools, ReadDirs: []string{"/w", "/docs/my notes"},
+		PermissionMode: ClaudePermissionDontAsk}
+	want := []string{"--restricted", "--tools=Read,Glob,Grep,WebSearch,WebFetch,Edit,Write",
+		"--allowedTools=Read,Glob,Grep,WebSearch,WebFetch", "--add-dir=/w", "--add-dir=/docs/my notes",
+		"--permission-mode", "dontAsk"}
+	for name, got := range map[string][]string{"ToArgs": o.ToArgs(), "ToArgsForFork": o.ToArgsForFork()} {
+		if !slices.Equal(got, want) {
+			t.Errorf("%s = %q\nwant %q", name, got, want)
+		}
+	}
+	o.PermissionMode = ""
+	if got := strings.Join(o.ToArgs(), " "); strings.Contains(got, "skip-permissions") || strings.Contains(got, "permission-mode") {
+		t.Errorf("a restricted session without a mode: %q", got)
+	}
+	// The session writes only in its own directory, named so that no
+	// other path matches.
+	o.PermissionMode = ClaudePermissionDontAsk
+	if got := o.allowedToolsArg("/w/step/"); got != "--allowedTools=Read,Glob,Grep,WebSearch,WebFetch,Edit(//w/step/**)" {
+		t.Errorf("in /w/step: %q", got)
+	}
+	for _, dir := range []string{"", "rel/dir", "/w/a,b", "/w/(x)", "/w/*", "/w/[ab]"} {
+		if got := o.allowedToolsArg(dir); strings.Contains(got, "Edit") {
+			t.Errorf("in %q: %q", dir, got)
+		}
+	}
+	if got := (&ClaudeOptions{AllowedTools: []string{"Read"}}).allowedToolsArg("/w"); got != "--allowedTools=Read" {
+		t.Errorf("an unrestricted session: %q", got)
+	}
+}
+
+func restrictedClaude(t *testing.T, inst *Instance) {
+	t.Helper()
+	yes := true
+	opts := NewClaudeOptions(&UserConfig{Claude: ClaudeSettings{DangerousMode: &yes, AutoMode: true}})
+	opts.SkipPermissions, opts.AutoMode = false, false
+	opts.Restricted, opts.PermissionMode, opts.Tools = true, ClaudePermissionDontAsk, ClaudeReadOnlyToolset
+	opts.AllowedTools, opts.ReadDirs = ClaudeReadOnlyTools, []string{"/docs/my notes"}
+	if err := inst.SetClaudeOptions(opts); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Every command of a restricted session, a resume and a fork included,
+// keeps the restricted mode and lets it write only in its own directory.
+func TestClaudeCommand_Restricted(t *testing.T) {
+	home := isolatedHomeDir(t)
+	inst := newGuardInstance(t, home)
+	restrictedClaude(t, inst)
+	own := "Edit(/" + inst.ProjectPath + "/**)"
+	check := func(name, cmd, dir string) {
+		t.Helper()
+		for _, part := range []string{" --restricted ", " --tools=Read,Glob,Grep,WebSearch,WebFetch,Edit,Write ",
+			" '--allowedTools=Read,Glob,Grep,WebSearch,WebFetch,Edit(/" + dir + "/**)' ", " '--add-dir=/docs/my notes' ", " --permission-mode dontAsk"} {
+			if !strings.Contains(cmd, part) {
+				t.Errorf("%s: no %q in %s", name, part, cmd)
+			}
+		}
+		if strings.Contains(cmd, "skip-permissions") || strings.Contains(cmd, "permission-mode auto") {
+			t.Errorf("%s: a bypass in %s", name, cmd)
+		}
+	}
+	check("start", inst.buildClaudeCommand("claude"), inst.ProjectPath)
+
+	parent := &Instance{Tool: "claude", Title: "Parent", ProjectPath: inst.ProjectPath,
+		ClaudeSessionID: "11111111-1111-4111-8111-111111111111", ClaudeDetectedAt: time.Now()}
+	parent.markClaudeSessionIDVerified()
+	restrictedClaude(t, parent)
+	target := &Instance{Tool: "claude", Title: "Child", ProjectPath: t.TempDir()}
+	fork, err := parent.buildClaudeForkCommandForTarget(target, parent.GetClaudeOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("fork", fork, target.ProjectPath)
+	if strings.Contains(fork, own) {
+		t.Errorf("the fork may write in its parent's directory: %s", fork)
 	}
 }
 

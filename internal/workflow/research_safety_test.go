@@ -606,6 +606,38 @@ func TestResearch_SessionsRunReadOnlyInTheirOwnDirectory(t *testing.T) {
 	}
 }
 
+// A read-only Claude step reads the workflow's own files, the directory
+// the research started from and every source the user named, and nothing
+// else; a document's directory stands for the document. Codex reads
+// everywhere and gets none.
+func TestResearch_ClaudeStepsReadTheirSources(t *testing.T) {
+	h, _ := newResearchHarness(t)
+	docs, other := t.TempDir(), t.TempDir()
+	doc := filepath.Join(other, "spec.pdf")
+	writeT(t, doc, "%PDF")
+	w := h.createResearch(&ResearchOptions{Depth: DepthQuick, Paths: []string{docs, doc}, Repos: []string{h.repo}})
+	if w = h.run(w.ID, 80); w.State != StateReady {
+		t.Fatalf("state %s: %s", w.State, w.Reason)
+	}
+	want := []string{filepath.Join(h.c.Root, w.ID), h.repo, docs, other}
+	claude := 0
+	for _, l := range h.f.launches {
+		if l.Tool != "claude" {
+			if len(l.ReadDirs) != 0 {
+				t.Errorf("%s (%s) reads %q", l.Title, l.Tool, l.ReadDirs)
+			}
+			continue
+		}
+		claude++
+		if !slices.Equal(l.ReadDirs, want) {
+			t.Errorf("%s reads %q, want %q", l.Title, l.ReadDirs, want)
+		}
+	}
+	if claude == 0 {
+		t.Fatal("no Claude step launched")
+	}
+}
+
 // A job the user authorized to change a device is read only on this
 // machine too: the authorization names what it may do, not a mode without
 // checks.
