@@ -88,7 +88,7 @@ func researchRules(a *Attempt, active string) string {
 			". Do nothing else that changes state; leave every machine and device as usable as you found it, and record every change you made as an observation." +
 			" On this machine, write nothing outside your step directory " + a.ArtifactsDir + "."
 	}
-	changes += " Your session runs read only: anything else that writes needs the user's approval, or fails."
+	changes += " Your session runs read only: anything else that writes is refused, and nobody is asked to approve it."
 	return fmt.Sprintf(`## Rules
 
 - %s
