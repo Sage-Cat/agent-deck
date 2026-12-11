@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -431,12 +432,19 @@ func launchMoved(recorded map[string]map[string]string, tool, account, group str
 		return ""
 	}
 	now := session.NewSessionLaunchIdentity(tool, account, group)
-	if was[session.LaunchConfigFiles] == "" {
-		// Recorded before the config files counted: they are not compared.
+	// An identity recorded by an earlier version lacks what the config
+	// files and the command's or an inline init script's assignments pick,
+	// and holds a credential as "set": it is compared on the rest, and
+	// "set" stands for any value.
+	legacy := was[session.LaunchConfigFiles] != now[session.LaunchConfigFiles]
+	if legacy {
+		was = maps.Clone(was)
 		for k := range session.ConfigFileIdentity(tool, now[session.LaunchConfigDir]) {
 			delete(now, k)
+			delete(was, k)
 		}
 		delete(now, session.LaunchConfigFiles)
+		delete(was, session.LaunchConfigFiles)
 	}
 	who := "new " + tool + " sessions"
 	if account != "" {
@@ -479,6 +487,10 @@ func launchMoved(recorded map[string]map[string]string, tool, account, group str
 	slices.Sort(keys)
 	for _, k := range keys {
 		if was[k] == now[k] {
+			continue
+		}
+		if _, recorded := was[k]; legacy && (was[k] == "set" && now[k] != "" ||
+			!recorded && (strings.HasSuffix(k, " in the command") || strings.HasSuffix(k, " in [shell].init_script"))) {
 			continue
 		}
 		if strings.HasPrefix(now[k], "sha256:") && strings.HasPrefix(was[k], "sha256:") {

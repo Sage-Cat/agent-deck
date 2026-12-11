@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -104,7 +105,7 @@ func readJSONObject(path string) (map[string]any, bool, error) {
 
 // providerShape is a Codex provider definition with its credentials (a
 // header's or a query parameter's value, a token, a key) replaced by
-// "set": a rotated credential is the same provider.
+// their digests: another credential may be another account.
 func providerShape(v any, parent string) any {
 	m, ok := v.(map[string]any)
 	if !ok {
@@ -117,7 +118,7 @@ func providerShape(v any, parent string) any {
 		case parent == "http_headers" || parent == "query_params",
 			strings.Contains(lk, "token"), strings.Contains(lk, "secret"), strings.Contains(lk, "password"),
 			strings.Contains(lk, "bearer"), lk == "api_key" || lk == "apikey" || lk == "authorization":
-			out[k] = "set"
+			out[k] = digest(fmt.Sprint(x))
 		default:
 			out[k] = providerShape(x, lk)
 		}
@@ -224,11 +225,13 @@ func addClaudeLoginIdentity(out map[string]string, tool, dir string) {
 			if account != "/" {
 				out["account in "+state] = digest(account)
 			}
-			if stringAt(m, "apiKeyHelper") != "" {
-				out["apiKeyHelper in "+state] = "set"
+			if h := stringAt(m, "apiKeyHelper"); h != "" {
+				out["apiKeyHelper in "+state] = digest(h)
 			}
 		}
 	}
+	// The credentials file counts by being there: its tokens refresh by
+	// themselves, and the account they are of is in .claude.json.
 	if dir != "" {
 		creds := filepath.Join(dir, credentialsFileName)
 		if st, err := os.Stat(creds); err == nil && st.Size() > 0 {
@@ -253,8 +256,8 @@ func addClaudeLoginIdentity(out map[string]string, tool, dir string) {
 			}
 			addEnvMapIdentity(out, tool, managed, vars)
 		}
-		if stringAt(m, "apiKeyHelper") != "" {
-			out["apiKeyHelper in "+managed] = "set"
+		if h := stringAt(m, "apiKeyHelper"); h != "" {
+			out["apiKeyHelper in "+managed] = digest(h)
 		}
 		for _, k := range []string{"forceLoginMethod", "forceLoginOrgUUID"} {
 			if v := stringAt(m, k); v != "" {
