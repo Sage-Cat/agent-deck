@@ -39,7 +39,7 @@ func addResearchFlags(fs *flag.FlagSet) *researchFlags {
 	r.maxWaves = fs.Int("max-waves", 0, "Research only: at most this many waves of jobs (default: the depth's)")
 	r.maxParallel = fs.Int("max-parallel", 0, "Research only: at most this many researchers at once (default: the depth's)")
 	r.maxJobs = fs.Int("max-jobs", 0, "Research only: at most this many research jobs (default: the depth's)")
-	r.maxRevisions = fs.Int("max-revisions", 0, "Research only: at most this many revisions after a failed audit (default 2)")
+	r.maxRevisions = fs.Int("max-revisions", 0, "Research only: at most this many revisions after a failed audit, 0 for none (default 2)")
 	r.maxSteps = fs.Int("max-steps", 0, "Research only: at most this many agent steps in all (default: the depth's)")
 	return r
 }
@@ -74,10 +74,16 @@ func (r *researchFlags) options(kind string) (*workflow.ResearchOptions, error) 
 		}
 		return nil, nil
 	}
+	revisions := *r.maxRevisions
+	r.fs.Visit(func(f *flag.Flag) {
+		if f.Name == "max-revisions" && revisions == 0 {
+			revisions = -1 // none at all; the options' zero keeps the depth's
+		}
+	})
 	return &workflow.ResearchOptions{Depth: *r.depth, Context: *r.context, Period: *r.period, Restrict: *r.restrict,
 		Format: *r.format, Language: *r.language, AllowChanges: *r.allowChanges,
 		Repos: splitList(r.repos), Paths: splitList(r.paths), URLs: splitList(r.urls), Tickets: splitList(r.tickets), Hosts: splitList(r.hosts),
-		MaxWaves: *r.maxWaves, MaxParallel: *r.maxParallel, MaxJobs: *r.maxJobs, MaxRevisions: *r.maxRevisions, MaxSteps: *r.maxSteps}, nil
+		MaxWaves: *r.maxWaves, MaxParallel: *r.maxParallel, MaxJobs: *r.maxJobs, MaxRevisions: revisions, MaxSteps: *r.maxSteps}, nil
 }
 
 // printResearchCreated reports a new research workflow.
