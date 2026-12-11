@@ -945,6 +945,9 @@ func TestCatalog_AgentsShowModelVersionAndEffort(t *testing.T) {
 		KindResearch: "lead Opus 5.5 (xhigh), web and literature research Opus 5.5 (xhigh), internal research Astra 6.2 (xhigh), " +
 			"code and history research Astra 6.2 (xhigh), runtime research Astra 6.2 (xhigh), gaps and contradictions Astra 6.2 (xhigh), " +
 			"synthesis Opus 5.5 (xhigh), evidence audit Astra 6.2 (xhigh)",
+		KindRefactoring: "lead and implementer Opus 5.5 (xhigh), architecture review Astra 6.2 (xhigh), regression review Sol 6.2 (xhigh), " +
+			"reliability review Sonnet 5.5 (xhigh), test engineering Astra 6.2 (xhigh), final audit Astra 6.2 (xhigh), hardware tests Sol 6.2 (xhigh), " +
+			"checks by the agent-deck verifier",
 	}
 	for _, k := range Catalog() {
 		if got := k.Agents(); got != want[k.ID] {

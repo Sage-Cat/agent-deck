@@ -239,6 +239,7 @@ func TestKinds_FamilyAndRequirementsAreExplicit(t *testing.T) {
 		{KindCode, FamilyCode, Requirements{Git: true, Target: true, Checks: true, Commit: true}, false, false},
 		{KindWriting, FamilyWriting, Requirements{Git: true, Target: true, Commit: true}, false, true},
 		{KindResearch, FamilyResearch, Requirements{}, false, true},
+		{KindRefactoring, FamilyRefactoring, Requirements{Git: true, Target: true, Checks: true, Commit: true}, false, true},
 	}
 	if len(tests) != len(Catalog()) {
 		t.Fatalf("the catalog has %d kinds, the test %d: state the new kind's family and needs", len(Catalog()), len(tests))
