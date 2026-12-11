@@ -335,10 +335,21 @@ config dir, provider or billing, as a new session of its tool resolves it then:
   `ANTHROPIC_BASE_URL`, `ANTHROPIC_API_KEY` and their kin for Claude, `CODEX_HOME`,
   `OPENAI_BASE_URL` and `OPENAI_API_KEY` for Codex. An env file counts with its `KEY=value`
   and `export KEY=value` lines, at an absolute path. A credential counts only by whether it
-  is set: a new key for the same account blocks nothing, and no value is stored.
+  is set: a new key for the same account blocks nothing, and no value is stored;
+- what inside the config dir picks the provider and the account: Codex's `model_provider`
+  and `profile` in `config.toml` (the profile's own provider included), that provider's
+  `[model_providers.<name>]` definition (its tokens and header values only by whether they
+  are set), the login methods `config.toml` forces and the login in `auth.json` (API key or
+  ChatGPT, and which account), a linked `config.toml` read through its link; Claude's login
+  in `.claude.json` (`~/.claude.json` for the default dir: which account and organization,
+  an API key, a key helper) and whether a credentials file is there, and the provider variables,
+  `apiKeyHelper` and forced login of Claude's managed settings
+  (`/etc/claude-code/managed-settings.json`), which a read-only step cannot opt out of. An
+  account id is kept only as a digest; a refreshed token blocks nothing.
 
-When any of it differs before a step starts, the step blocks with the change named instead of
-starting. Undo the change and `workflow retry`. A launcher of your own (`cdw`, anything but
+When any of it differs before a step starts (a new session's, a resumed or forked one's, a
+retried one's, or the lead's next step in its own session), the step blocks with the change
+named instead of starting. Undo the change and `workflow retry`. A launcher of your own (`cdw`, anything but
 `claude` itself with its flags) picks the account itself, so a role with a named account
 blocks under one. Each step starts in the workflow's group, not the group its lead was later
 moved to; a lead moved to a group whose configuration differs blocks before the next step is
@@ -363,13 +374,19 @@ synthesis and audit are not jobs but count as steps, and so does every rerun and
 `--max-steps` is never exceeded. Steps for the synthesis and its audits are kept in reserve.
 When the analysis and the lead's decision no longer fit, they give way to one job, and when
 not even that fits the controller goes straight to the synthesis (`budget_exhausted`). At
-most `--max-parallel` researcher sessions work at once. A researcher counts until it is known
+most `--max-parallel` researcher sessions work at once; it does not limit a wave's jobs:
+those past it wait their turn and run as others end. A researcher counts until it is known
 to be done: a finished one until its turn is over or its session stopped (a report is
 accepted once it has stood unchanged for five minutes, even while its agent still works), a
 failed, cancelled or replaced one until its session is stopped, and one whose session cannot
-be read. The new one waits, naming the steps it waits for. A rerun that does not fit is not run (a job then fails, the
-analysis gives way to the synthesis, any other step blocks), and `workflow retry` refuses a
-step the budget has no room for.
+be read. The new one waits, naming the steps it waits for. A rerun that does not fit is not
+run, and nothing waits for one: a job then fails, the analysis and the lead's decision give
+way to the synthesis, and a plan, a synthesis or an audit that gives no usable report ends
+the research `inconclusive` with `budget_exhausted`. The same holds for a step blocked for any
+other reason (a usage limit, a moved account) that the budget could not retry. `result.md`
+then holds the newest answer, with its failed audit or unaudited (audit `not_run`), or says
+that none was written; the outcome is `inconclusive` either way.
+`workflow retry` refuses a step the budget has no room for.
 
 **Course:**
 1. The lead plans: the question verbatim and the actual information need, mandatory and
@@ -411,8 +428,11 @@ step the budget has no room for.
    with a status, and a contradiction once significant stays significant.
 6. A fresh auditor reopens the sources and checks each claim: facts, numbers, quotes,
    history, citations and causal claims, and omitted counterevidence. Every claim that cites
-   evidence, for it or against it, must be checked or carry a finding, and a passing audit
-   must have reopened its evidence or sources. Wording problems go
+   evidence, for it or against it, must be checked, or, in a failing audit, carry a finding.
+   A claim counts as verified only when the auditor checked it and reopened evidence that
+   supports it (that evidence, an observation under it, or its source or original; for a
+   contradicted claim, what contradicts it): reopening only its counterevidence verifies
+   nothing. A passing audit verifies every claim that cites evidence. Wording problems go
    back to a revision; missing evidence goes back to the lead for targeted jobs while the
    budget lasts. Every revision gets a new fresh audit, and the audit must name the exact
    version it checked (its SHA-256).
@@ -452,7 +472,8 @@ other invalid report), and may change a device's state only when `--allow-change
 on this machine too. Such a job holds the lease `device:<host>` until its agent can no longer
 act: its turn is over, or its session is confirmed stopped. A session that could not be
 stopped keeps the lease, the controller stops it again on every pass, and `workflow cancel`
-names the leases it could not release.
+names the leases it could not release. Once such a session has stopped, cancelling the
+cancelled workflow again (or a pass of `workflow run <id>`) releases its lease.
 
 **Failures and control:** a researcher, the analyst, the synthesizer or the auditor that gives
 no usable report runs once more. A researcher then fails, and its job is shown failed: while
@@ -462,16 +483,22 @@ valid report counts even when it is `blocked` (say, the only permitted source is
 the analysis and the lead go on, and the run can end `inconclusive` with
 `information_unavailable`. Only a first wave none of whose jobs gave a report blocks:
 `workflow retry` runs one of its jobs again (the last by default, another with `--step`)
-when the budget has room, and the wave goes on once any of them gives a usable report. A later wave that gives
+when the budget has room, and the wave goes on once any of them gives a usable report; when
+it has none, the synthesis says what could not be found (`budget_exhausted`, naming the
+wave). A later wave that gives
 nothing is a finding like any other: the analysis and the lead go on, or, when the budget has
 no room for them, the synthesis answers from the earlier waves, `inconclusive` when they
 found nothing (`budget_exhausted`, naming the wave). A plan or a
-decision of the lead that does not hold goes back to the lead once, then waits for the user.
+decision of the lead that does not hold goes back to the lead once, then waits for the user;
+when the budget has no room to send it back, a decision gives way to the synthesis and a
+plan ends the research `inconclusive`.
 Pause, resume, cancel and restarts of the driver keep the jobs: a decision handled twice
 creates no second job, and a late report of a superseded attempt changes nothing.
 
 **Result:** `result.md` in the workflow directory is the audited version of the answer, byte
-for byte, followed by the controller's record: outcome, audit and stop reason. The answer
+for byte (or, when the budget ended the research first, the newest answer unaudited, or a
+note that none was written), followed by the controller's record: outcome, audit and stop
+reason. The answer
 covers the executive summary, the direct answer, the current state, the history,
 implementations and alternatives, competing explanations, claims with their class and
 sources, contradictions, uncertainty and open questions, and the sources. `result.json` adds
@@ -483,10 +510,12 @@ version, `research/accepted/` every accepted report. `workflow status --json` ad
 
 **Outcome** (the reason of a ready workflow starts with it): `answered`, `partial` or
 `inconclusive`, apart from the run's own state. An answered question whose last audit did not
-pass is reported `partial`, and `result.md` says it is not verified. **Stop reasons**, with
+pass is reported `partial`, and `result.md` says it is not verified; one no audit checked is
+`inconclusive`. **Stop reasons**, with
 their detail and who stopped: `criteria_met`, `diminishing_returns`, `sources_exhausted`,
 `information_unavailable` and `budget_exhausted` from the lead; the controller stops with
-`budget_exhausted` when no job fits the budget, `diminishing_returns` when every job asked for
+`budget_exhausted` when no job fits the budget or a step it has no room to run again gave no
+usable report, `diminishing_returns` when every job asked for
 repeats one that ran, and `audit_rounds_exhausted` when the audit still fails after the last
 revision.
 

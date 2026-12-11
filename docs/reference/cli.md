@@ -6508,7 +6508,7 @@ Usage of workflow create:
   -max-jobs int
     	Research only: at most this many research jobs (default: the depth's)
   -max-parallel int
-    	Research only: at most this many researchers at once (default: the depth's)
+    	Research only: at most this many researchers at once; a wave's other jobs wait their turn (default: the depth's)
   -max-revisions int
     	Research only: at most this many revisions after a failed audit, 0 for none (default 2)
   -max-steps int
@@ -6780,7 +6780,7 @@ Usage of workflow create:
   -max-jobs int
     	Research only: at most this many research jobs (default: the depth's)
   -max-parallel int
-    	Research only: at most this many researchers at once (default: the depth's)
+    	Research only: at most this many researchers at once; a wave's other jobs wait their turn (default: the depth's)
   -max-revisions int
     	Research only: at most this many revisions after a failed audit, 0 for none (default 2)
   -max-steps int
