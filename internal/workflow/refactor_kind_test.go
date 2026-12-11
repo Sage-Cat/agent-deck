@@ -323,7 +323,7 @@ func TestRefactoring_12_4_RepairInTheLastCycle(t *testing.T) {
 		t.Fatalf("finding %+v", f)
 	}
 	b, err := os.ReadFile(h.c.ResultPath(w))
-	if err != nil || !strings.Contains(string(b), "reviewed "+short(cy.Candidate)+", passed on "+short(cy.PassedOn)) {
+	if err != nil || !strings.Contains(string(b), "passed on "+short(cy.PassedOn)+" (reviewed "+short(cy.Candidate)+")") {
 		t.Fatalf("result.md: %v\n%s", err, b)
 	}
 }
