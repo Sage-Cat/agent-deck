@@ -264,7 +264,11 @@ func TestAudit_EveryClaimThatCitesEvidenceIsChecked(t *testing.T) {
 		{"C2 checked, its evidence not reopened", []string{"C1", "C2", "C3"}, nil, []string{"E1.1"}, false},
 		{"every claim with evidence", []string{"C1", "C2", "C3"}, nil, []string{"E1.1", "E2.1"}, true},
 		{"the source of what contradicts C2", []string{"C1", "C2", "C3"}, nil, []string{"E1.1", "S2"}, true},
+		// A finding answers for a claim, but a pass verifies every claim
+		// that cites evidence: C2 was not checked.
 		{"C2 with a finding", []string{"C1", "C3"}, []AuditFinding{{ID: "F1", Claim: "C2", Problem: "citation", Fix: "synthesis"}},
+			[]string{"E1.1", "E2.1"}, false},
+		{"C2 checked with a finding", []string{"C1", "C2", "C3"}, []AuditFinding{{ID: "F1", Claim: "C2", Problem: "citation", Fix: "synthesis"}},
 			[]string{"E1.1", "E2.1"}, true},
 	} {
 		r := AuditReport{Status: "done", Verdict: AuditPass, ReportSHA256: "v1", Checked: c.checked, Reopened: c.reopened, Findings: c.findings}
@@ -394,7 +398,7 @@ func TestResearch_EvidenceFromAHostNotNamedIsRefused(t *testing.T) {
 
 // The auditor is told the rule its report is held to: every claim that
 // cites evidence, for it or against it, is checked or has a finding, and
-// a pass reopens what each of them rests on.
+// a pass verifies each of them by reopening what supports it.
 func TestAudit_ThePromptStatesWhichClaimsMustBeChecked(t *testing.T) {
 	h, crew := newResearchHarness(t)
 	w := h.createResearch(&ResearchOptions{Depth: DepthQuick})
@@ -410,8 +414,10 @@ func TestAudit_ThePromptStatesWhichClaimsMustBeChecked(t *testing.T) {
 		p := strings.Join(strings.Fields(crew.prompts[a.ID]), " ")
 		for _, want := range []string{
 			"Check every claim that cites evidence, for it or against it",
-			"every claim that cites evidence must be in it or have a finding",
-			"a pass reopens, for every claim that cites evidence,",
+			"every claim that cites evidence must be in it, or, with a fail verdict, have a finding",
+			"A claim counts as verified only when it is in \"checked\" and you reopened evidence that supports it",
+			"Reopening only a claim's counterevidence, or evidence it does not rest on, verifies nothing",
+			"A pass verifies every claim that cites evidence",
 		} {
 			if !strings.Contains(p, want) {
 				t.Errorf("%s is not told %q", a.ID, want)
