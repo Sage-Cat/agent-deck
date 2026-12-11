@@ -253,7 +253,7 @@ Plan the research. Do not answer the question yet and do not research it yoursel
 - List the terminology and alternative search terms, in the languages the sources use.
 - State competing hypotheses, each with the evidence that would contradict it. For a causal question, list competing explanations; for a comparative one, the comparison criteria.
 - List the sources and tools you found available, and the completion criteria.
-- Ask for the first wave: at most %d jobs. Each job gets the question file and its own job, nothing else: state each job's question neutrally, without your preferred explanation or your hypotheses, so the first wave explores independently.
+- Ask for the first wave: at most %d jobs. Each job gets the question file and its own job, nothing else: state each job's question and scope neutrally, without your preferred explanation or your hypotheses (neither their ids nor their statements), so the first wave explores independently. A first-wave job has only the fields below; a trigger, a reason or earlier evidence is for later waves, and the workflow does not pass them to the first.
 The answer will be written in %s.
 
 %s
@@ -281,15 +281,19 @@ func (c *Controller) researcherPrompt(b *strings.Builder, w *Workflow, run *rese
 		return fmt.Errorf("creating artifacts dir: %w", err)
 	}
 	jobPath := filepath.Join(a.ArtifactsDir, "job.json")
-	if err := writeJSONFile(jobPath, struct {
+	var jobFile any = struct {
 		ID   string `json:"id"`
 		Wave int    `json:"wave"`
 		JobRequest
-	}{job.ID, job.Wave, job.Request}); err != nil {
+	}{job.ID, job.Wave, job.Request}
+	if job.Wave == 1 {
+		jobFile = firstWaveJob(job)
+	}
+	if err := writeJSONFile(jobPath, jobFile); err != nil {
 		return err
 	}
 	inputs := ""
-	if len(job.Request.Inputs) > 0 {
+	if len(job.Request.Inputs) > 0 && job.Wave > 1 {
 		l := c.researchLedger(w, run, atts)
 		in := struct {
 			Evidence []LedgerEvidence `json:"evidence"`
@@ -352,6 +356,28 @@ Write %s, then stop:
 List every source you tried, the ones you could not reach too, with the reason as their access. An observation rests on a source you read. Its target is the machine or device you observed, one the research names, and stays empty for anything else. Status "incomplete" when you covered only part of the job, saying what in summary; "blocked" when you could not work at all.
 `, researchRules(a, active), report, w.ID, a.ID)
 	return nil
+}
+
+// firstWaveJobFile is the job file of a first-wave researcher: the job's
+// question, scope and sources, nothing of the plan. Fields are listed
+// here one by one, so a field added to JobRequest for later waves (a
+// trigger, a reason, earlier evidence) never reaches the first wave.
+type firstWaveJobFile struct {
+	ID           string   `json:"id"`
+	Wave         int      `json:"wave"`
+	Role         string   `json:"role"`
+	Question     string   `json:"question"`
+	Scope        string   `json:"scope,omitempty"`
+	Sources      []string `json:"sources"`
+	Subquestions []string `json:"subquestions,omitempty"`
+	Targets      []string `json:"targets,omitempty"`
+	Active       bool     `json:"active,omitempty"`
+}
+
+func firstWaveJob(j *ResearchJob) firstWaveJobFile {
+	r := j.Request
+	return firstWaveJobFile{ID: j.ID, Wave: j.Wave, Role: r.Role, Question: r.Question, Scope: r.Scope, Sources: r.Sources,
+		Subquestions: r.Subquestions, Targets: r.Targets, Active: r.Active}
 }
 
 func researchRoleName(label string) string {

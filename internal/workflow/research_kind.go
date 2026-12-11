@@ -12,6 +12,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/asheshgoplani/agent-deck/internal/atomicfile"
 	"github.com/asheshgoplani/agent-deck/internal/session"
@@ -785,9 +786,9 @@ func leadSessionChanged(info SessionInfo, tool, launched string, known bool) str
 // and the sources the user named: the directory the research started
 // from, the repositories and the paths, never the workflow's own files
 // (the lead's plan with its hypotheses, the other jobs, the evidence). In
-// the first wave a source that holds the workflow's files is left out
-// too, and returned in left. Every other step reads the workflow's files
-// as well.
+// the first wave a source whose directory holds the workflow's files,
+// links resolved, is left out too, and returned in left. Every other step
+// reads the workflow's files as well.
 func (c *Controller) researchReadDirs(w *Workflow, run *researchRun, a *Attempt) (dirs, left []string) {
 	own := filepath.Join(c.Root, w.ID)
 	var paths []string
@@ -801,34 +802,39 @@ func (c *Controller) researchReadDirs(w *Workflow, run *researchRun, a *Attempt)
 		firstWave = job.Wave == 1
 	}
 	if spec := run.spec; spec != nil {
-		var sources []string
-		sources = append(sources, spec.Directory)
+		paths = append(paths, spec.Directory)
 		for _, r := range spec.Repos {
-			sources = append(sources, r.Path)
+			paths = append(paths, r.Path)
 		}
-		sources = append(sources, spec.Paths...)
-		for _, p := range sources {
-			if firstWave && filepath.IsAbs(p) {
-				if rel, err := filepath.Rel(p, own); err == nil && filepath.IsLocal(rel) {
-					if !slices.Contains(left, p) {
-						left = append(left, p)
-					}
-					continue
-				}
-			}
-			paths = append(paths, p)
-		}
+		paths = append(paths, spec.Paths...)
 	}
-	for _, p := range paths {
+	resolved := func(p string) string {
+		if r, err := filepath.EvalSymlinks(p); err == nil {
+			return r
+		}
+		return p
+	}
+	ownReal := resolved(own)
+	for i, p := range paths {
 		fi, err := os.Stat(p)
 		if err != nil || !filepath.IsAbs(p) {
 			continue
 		}
+		dir := p
 		if !fi.IsDir() {
-			p = filepath.Dir(p)
+			dir = filepath.Dir(p)
 		}
-		if p = filepath.Clean(p); !slices.Contains(dirs, p) {
-			dirs = append(dirs, p)
+		dir = filepath.Clean(dir)
+		if firstWave && i > 0 {
+			if rel, err := filepath.Rel(resolved(dir), ownReal); err == nil && filepath.IsLocal(rel) {
+				if !slices.Contains(left, p) {
+					left = append(left, p)
+				}
+				continue
+			}
+		}
+		if !slices.Contains(dirs, dir) {
+			dirs = append(dirs, dir)
 		}
 	}
 	return dirs, left
@@ -1296,10 +1302,37 @@ func checkPlan(r ResearchPlanReport, spec *ResearchSpec) string {
 		if err := checkJobRequest(j, false, spec, nil); err != nil {
 			return fmt.Sprintf("job %d: %s", i+1, err.Error())
 		}
+		if h := hypothesisIn(j.Question+"\n"+j.Scope, r.Hypotheses); h != "" {
+			return fmt.Sprintf("job %d gives the first wave hypothesis %s in its question or scope: state the job neutrally, so the first wave explores independently", i+1, h)
+		}
 		for _, q := range j.Subquestions {
 			if !ids[q] {
 				return fmt.Sprintf("job %d serves subquestion %q, which the plan does not have", i+1, q)
 			}
+		}
+	}
+	return ""
+}
+
+// hypothesisIn is the id of the first hypothesis text names, by its id or
+// by its statement, "" when it names none. An id without a letter, or a
+// statement of fewer than three words, is too common to tell.
+func hypothesisIn(text string, hs []PlanHypothesis) string {
+	norm := func(s string) string { return " " + strings.Join(strings.Fields(strings.ToLower(s)), " ") + " " }
+	words := norm(strings.Map(func(r rune) rune {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			return r
+		}
+		return ' '
+	}, text))
+	plain := norm(text)
+	for _, h := range hs {
+		id := strings.TrimSpace(h.ID)
+		if strings.IndexFunc(id, unicode.IsLetter) >= 0 && strings.Contains(words, norm(id)) {
+			return id
+		}
+		if st := norm(h.Statement); len(strings.Fields(st)) >= 3 && strings.Contains(plain, strings.TrimSpace(st)) {
+			return id
 		}
 	}
 	return ""
