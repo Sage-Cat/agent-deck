@@ -295,6 +295,12 @@ func (c *Controller) RunWorkflow(ctx context.Context, id string, interval time.D
 					delivered, deliveryErr = key, c.deliverReport(ctx, w)
 				}
 				if once || !c.leaseOutlives(w) {
+					// A cancel can release the last lease between the two
+					// reads above: its finish is delivered before the
+					// driver goes.
+					if w, err := c.Store.View().Workflow(id); err == nil && finished(w) && c.finishKey(w) != delivered {
+						deliveryErr = c.deliverReport(ctx, w)
+					}
 					return deliveryErr
 				}
 			}
