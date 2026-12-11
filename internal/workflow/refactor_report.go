@@ -186,11 +186,11 @@ func (c *Controller) checkFinalEvidence(st *RefactorState, in *Integration, atts
 	default:
 		add("the device gate is %s", st.Device.State)
 	}
-	if st.Baseline == nil {
-		// Reported above.
-	} else if ba := byID(atts, st.Baseline.AttemptID); ba != nil {
-		if err := recheckVerification(ba); err != nil {
-			add("the baseline's evidence no longer holds: %v", err)
+	if st.Baseline != nil {
+		if ba := byID(atts, st.Baseline.AttemptID); ba != nil {
+			if err := recheckVerification(ba); err != nil {
+				add("the baseline's evidence no longer holds: %v", err)
+			}
 		}
 	}
 	// Each cycle passed on a candidate its checks ran on: that run's

@@ -1,11 +1,13 @@
 package workflow
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os"
 	"os/exec"
 	"regexp"
+	"strings"
 	"time"
 )
 
@@ -65,18 +67,28 @@ func runtimeExit(code int) bool { return code == 125 || code == 126 || code == 1
 var containerRemoveWait = 30 * time.Second
 
 // remove removes a run's container after an abnormal end and reports
-// whether it still exists afterwards: its processes may still write to the
-// checkout. What the runtime says goes to the run's stderr log.
+// whether it may still exist: only the runtime's own answer that there is
+// no such container proves it gone, so an unreachable runtime or a query
+// that times out counts as a survivor (its processes may still write to
+// the checkout). What the runtime says goes to the run's stderr log.
 func (ct *Container) remove(name string, log *os.File) bool {
-	run := func(args ...string) error {
+	run := func(args ...string) (string, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), containerRemoveWait)
 		defer cancel()
 		// #nosec G204 -- the runtime and the name come from the workflow's own spec.
 		cmd := exec.CommandContext(ctx, ct.Runtime, args...)
 		cmd.Env = gitEnv()
-		cmd.Stdout, cmd.Stderr = log, log
-		return cmd.Run()
+		var out bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &out, &out
+		err := cmd.Run()
+		_, _ = log.Write(out.Bytes())
+		return out.String(), err
 	}
-	_ = run("rm", "--force", name)
-	return run("container", "inspect", name) == nil
+	_, _ = run("rm", "--force", name)
+	out, err := run("container", "inspect", name)
+	if err == nil {
+		return true
+	}
+	lower := strings.ToLower(out)
+	return !strings.Contains(lower, "no such container") && !strings.Contains(lower, "no such object")
 }

@@ -278,9 +278,6 @@ func planProblems(w *Workflow, ct AcceptanceContract, plan TestPlan, user []Plan
 				add("check %s holds device %s, which is not among the plan's targets", c.Name, r)
 			}
 		}
-		if device && len(c.Resources) > 0 && !namesTarget(c, targets) {
-			add("check %s names none of the plan's devices (hardware.targets): lease the devices it reaches", c.Name)
-		}
 		switch {
 		case device && c.Environment != EnvDevice:
 			add("check %s runs in the device gate: its environment is device", c.Name)
@@ -341,8 +338,15 @@ func planProblems(w *Workflow, ct AcceptanceContract, plan TestPlan, user []Plan
 		}
 	}
 	for _, g := range []string{GateBaseline, "cycle1", "cycle2", "cycle3", GateFinal} {
-		if need[g] == 0 {
+		docker := false
+		for _, c := range all {
+			docker = docker || (c.runsIn(g) && c.Environment == EnvDocker && c.Cases != "")
+		}
+		switch {
+		case need[g] == 0:
 			add("no check runs in the %s gate", g)
+		case !docker:
+			add("no docker check with cases runs in the %s gate: the user's own checks do not replace the Docker suite", g)
 		}
 	}
 	covered := map[string]bool{}
@@ -430,17 +434,6 @@ func planProblems(w *Workflow, ct AcceptanceContract, plan TestPlan, user []Plan
 		}
 	}
 	return out
-}
-
-// namesTarget reports whether a device check leases one of the plan's
-// devices.
-func namesTarget(c PlanCheck, targets map[string]bool) bool {
-	for _, r := range c.Resources {
-		if targets[r] {
-			return true
-		}
-	}
-	return false
 }
 
 // shownIn reports whether a criterion must be shown in a place.
