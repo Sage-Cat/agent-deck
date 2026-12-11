@@ -632,6 +632,9 @@ func (c *Controller) stepResearch(ctx context.Context, w *Workflow, t *Task, att
 	if err != nil {
 		return false, err
 	}
+	if ended, err := c.endBlockPastBudget(ctx, k, w, t, run, atts); ended || err != nil {
+		return ended, err
+	}
 	for _, a := range atts {
 		var progressed bool
 		switch a.ExecState {
@@ -1051,28 +1054,28 @@ func (c *Controller) closeResearchStep(ctx context.Context, k Kind, w *Workflow,
 	release := func(tx *Tx) error {
 		return releaseOrKeep(tx, w, a, !stopped, "its session is not known to be stopped")
 	}
-	noRoom := false
-	if rerun && !researchRanTwice(atts, a) {
-		if !rerunFits(b, atts, a) {
-			noRoom = true
-			reason += fmt.Sprintf("; the budget's %d steps leave no room to run it again", b.MaxSteps)
-		} else {
-			next := c.newResearchAttempt(w, t, k, len(atts)+1, a.Role, a.Phase, k.slotOf(a), researchRef(a))
-			next.PrevAttemptID, next.SubjectAttemptID = a.ID, a.SubjectAttemptID
-			return c.Store.Update(func(tx *Tx) error {
-				a.ExecState, a.Verdict, a.FinishedAt, a.Reason = ExecFailed, AccInconclusive, c.now(), ranOnceMore+reason
-				if err := tx.UpdateAttempt(a); err != nil {
-					return err
-				}
-				if err := release(tx); err != nil {
-					return err
-				}
-				if err := tx.InsertAttempt(next); err != nil {
-					return err
-				}
-				return tx.AddEvent(w.ID, next.ID, "rerun", map[string]any{"of": a.ID, "why": reason})
-			})
-		}
+	// A step the budget cannot run again (a retry included) does not wait
+	// for one: the research ends with what it has (finishWithin).
+	noRoom := !rerunFits(b, atts, a)
+	if noRoom {
+		reason += fmt.Sprintf("; the budget's %d steps leave no room to run it again", b.MaxSteps)
+	}
+	if rerun && !researchRanTwice(atts, a) && !noRoom {
+		next := c.newResearchAttempt(w, t, k, len(atts)+1, a.Role, a.Phase, k.slotOf(a), researchRef(a))
+		next.PrevAttemptID, next.SubjectAttemptID = a.ID, a.SubjectAttemptID
+		return c.Store.Update(func(tx *Tx) error {
+			a.ExecState, a.Verdict, a.FinishedAt, a.Reason = ExecFailed, AccInconclusive, c.now(), ranOnceMore+reason
+			if err := tx.UpdateAttempt(a); err != nil {
+				return err
+			}
+			if err := release(tx); err != nil {
+				return err
+			}
+			if err := tx.InsertAttempt(next); err != nil {
+				return err
+			}
+			return tx.AddEvent(w.ID, next.ID, "rerun", map[string]any{"of": a.ID, "why": reason})
+		})
 	}
 	switch {
 	case a.Role == RoleResearcher:
@@ -1086,12 +1089,30 @@ func (c *Controller) closeResearchStep(ctx context.Context, k Kind, w *Workflow,
 			}
 			return tx.AddEvent(w.ID, a.ID, "job_failed", map[string]any{"job": researchRef(a), "why": reason})
 		})
-	case noRoom && a.Role == RoleAnalyst:
-		return c.skipToSynthesis(k, w, t, atts, a, reason)
 	case noRoom:
-		return c.blockAttempt(w, a, ExecBlocked, "the "+k.slotOf(a).Name+" step gave no usable report ("+reason+"); cancel, or create the research again with more steps")
+		return c.finishWithin(ctx, k, w, t, atts, a, reason, release)
 	}
 	return c.blockAttempt(w, a, ExecBlocked, "the "+k.slotOf(a).Name+" step gave no usable report ("+reason+"); retry runs it again, or cancel")
+}
+
+// endBlockPastBudget ends a blocked step that the budget has no room to
+// run again: a retry would be refused, so the research does not wait for
+// one, whatever blocked it (a usage limit, a moved account, a question).
+// A researcher's job fails and its wave goes on; any other step ends as
+// finishWithin says.
+func (c *Controller) endBlockPastBudget(ctx context.Context, k Kind, w *Workflow, t *Task, run *researchRun, atts []*Attempt) (bool, error) {
+	b := run.spec.Budget
+	for _, a := range atts {
+		if a.ExecState != ExecBlocked || waveBlocked(a) || rerunFits(b, atts, a) {
+			continue
+		}
+		reason := "it was blocked (" + a.Reason + ")"
+		if a.Role == RoleLead {
+			return true, c.finishWithin(ctx, k, w, t, atts, a, reason+fmt.Sprintf("; the budget's %d steps leave no room to run it again", b.MaxSteps), nil)
+		}
+		return true, c.closeResearchStep(ctx, k, w, t, b, atts, a, reason, false)
+	}
+	return false, nil
 }
 
 // stepsAfter is how many steps must still fit after a's step for the
@@ -1602,18 +1623,22 @@ func (c *Controller) advanceResearch(ctx context.Context, k Kind, w *Workflow, t
 		if usable == 0 && last != nil {
 			// A later wave is a finding like any other: the analysis and the
 			// lead weigh it, or the synthesis answers from the earlier waves,
-			// which gave at least one report (else they had blocked). Only a
-			// first wave that gave nothing waits for the user.
-			if wave == 1 {
+			// which gave at least one report (else they had blocked). A
+			// first wave that gave nothing waits for the user while a retry
+			// fits the budget; past it, the synthesis says what could not be
+			// found.
+			if wave == 1 && rerunFits(b, atts, last) {
 				next := "retry runs this job again, or cancel"
 				if ran > 1 {
 					next = "retry runs a job of the wave again (by default " + last.ID + "), or cancel"
 				}
-				if !rerunFits(b, atts, last) {
-					next = fmt.Sprintf("the budget's %d steps leave no room to run a job again: cancel, or create the research again with more steps", b.MaxSteps)
-				}
 				return true, c.blockWave(w, last, fmt.Sprintf("no job of wave %d gave a usable report (the last: %s); %s",
 					wave, orNone(last.Reason), next))
+			}
+			if wave == 1 {
+				stop := &researchStop{Code: StopBudget, By: "controller", Step: last.ID,
+					Detail: fmt.Sprintf("no job of wave 1 gave a usable report (the last: %s), and the budget's %d steps leave no room to run a job again; nothing was found to answer from", orNone(last.Reason), b.MaxSteps)}
+				return c.nextResearch(w, t, PhaseSynthesize, stop, step(RoleSynthesizer, PhaseSynthesize, k.Synthesizer, ref("r", synthRounds(atts)+1)))
 			}
 			failed = fmt.Sprintf("no job of wave %d gave a usable report, and ", wave)
 		}
@@ -2048,27 +2073,106 @@ func (c *Controller) researchReady(ctx context.Context, w *Workflow, t *Task, ru
 	if err := readJSONLoose(c.acceptedPath(w, synth), &s); err != nil {
 		return true, c.blockAttempt(w, au, ExecBlocked, "reading the synthesis: "+err.Error()+"; fix it, then retry")
 	}
-	passed := rep.Passed()
-	outcome := s.Outcome
-	if !passed && outcome == OutcomeAnswered {
-		outcome = OutcomePartial
-	}
 	var stop researchStop
 	if forced != nil {
 		stop = *forced
 	} else if err := readJSONLoose(c.stopPath(w), &stop); err != nil {
 		stop = researchStop{Code: StopCriteriaMet, By: "controller", Detail: "no stop was recorded"}
 	}
+	audit := ResearchAudit{Attempt: au.ID, Verdict: rep.Verdict, Passed: rep.Passed(), Status: rep.Status, Version: sha,
+		Checked: nonNil(rep.Checked), Reopened: nonNil(rep.Reopened), Findings: rep.Findings, Rounds: synthRounds(atts)}
+	return true, c.deliverResearch(w, t, run, atts, au, synth, body, s, audit, stop, false, nil)
+}
+
+// auditNotRun is the audit status of an answer no audit checked.
+const auditNotRun = "not_run"
+
+// finishWithin ends a step that gave no usable report and that the
+// budget cannot run again, a, without waiting for the user: the analysis
+// and the lead's decision give way to the synthesis; any other step ends
+// the research inconclusive, delivering the newest answer with its failed
+// audit, unaudited, or, with none, saying that none was written. before
+// runs in the same transaction.
+func (c *Controller) finishWithin(ctx context.Context, k Kind, w *Workflow, t *Task, atts []*Attempt, a *Attempt, reason string, before func(*Tx) error) error {
+	if a.Role == RoleAnalyst || (a.Role == RoleLead && a.Phase == PhaseDirect) {
+		return c.skipToSynthesis(k, w, t, atts, a, reason)
+	}
+	run, err := c.loadResearch(t)
+	if err != nil {
+		return err
+	}
+	a.ExecState, a.Verdict, a.FinishedAt, a.Reason = ExecFailed, AccInconclusive, c.now(), reason
+	stop := researchStop{Code: StopBudget, By: "controller", Step: a.ID,
+		Detail: "the " + k.slotOf(a).Name + " step gave no usable report (" + reason + ")"}
+	audit := ResearchAudit{Status: auditNotRun, Checked: []string{}, Reopened: []string{}, Rounds: synthRounds(atts)}
+	var s SynthesisReport
+	synth := lastFinished(atts, RoleSynthesizer, PhaseSynthesize)
+	var body []byte
+	if synth != nil {
+		// A finished audit of this answer failed (a pass had delivered it):
+		// it goes out with it.
+		for _, p := range atts {
+			var rep AuditReport
+			if p.Role == RoleAuditor && p.ExecState == ExecFinished && p.SubjectAttemptID == synth.ID && readJSONLoose(c.acceptedPath(w, p), &rep) == nil {
+				audit = ResearchAudit{Attempt: p.ID, Verdict: rep.Verdict, Passed: false, Status: rep.Status, Version: rep.ReportSHA256,
+					Checked: nonNil(rep.Checked), Reopened: nonNil(rep.Reopened), Findings: rep.Findings, Rounds: synthRounds(atts)}
+			}
+		}
+		var sha string
+		if sha, body, err = c.versionSHA(w, synth.ID); err == nil {
+			err = readJSONLoose(c.acceptedPath(w, synth), &s)
+		}
+		if err != nil {
+			wfLog.Warn("research_answer_unreadable", slog.String("attempt", synth.ID), slog.String("error", err.Error()))
+			synth, body, s = nil, nil, SynthesisReport{}
+		} else if audit.Status == auditNotRun {
+			audit.Version = sha
+		}
+	}
+	if synth == nil {
+		audit = ResearchAudit{Status: auditNotRun, Checked: []string{}, Reopened: []string{}, Rounds: synthRounds(atts)}
+		body = []byte("# No answer\n\n" + quoteBlock(run.spec.Question) + "\n\nThe research ended with no answer: " + stop.Detail + ".\n")
+	}
+	return c.deliverResearch(w, t, run, atts, a, synth, body, s, audit, stop, true, func(tx *Tx) error {
+		if before != nil {
+			if err := before(tx); err != nil {
+				return err
+			}
+		}
+		return tx.UpdateAttempt(a)
+	})
+}
+
+// deliverResearch ends a research workflow: it writes result.json, and
+// result.md as the answer (synth's version body, nil for none) with what
+// the controller adds after it, and makes the workflow ready. at is the
+// step whose end delivers it; before runs in the same transaction. An
+// answer is answered only with a passed audit, and inconclusive when no
+// audit ran or the budget ended the research first (cut).
+func (c *Controller) deliverResearch(w *Workflow, t *Task, run *researchRun, atts []*Attempt, at, synth *Attempt, body []byte, s SynthesisReport, audit ResearchAudit, stop researchStop, cut bool, before func(*Tx) error) error {
+	passed := audit.Passed
+	outcome := s.Outcome
+	switch {
+	case cut || audit.Status == auditNotRun || synth == nil:
+		outcome = OutcomeInconclusive
+	case !passed && outcome == OutcomeAnswered:
+		outcome = OutcomePartial
+	}
 	ledger := c.researchLedger(w, run, atts)
 	res := ResearchResult{SchemaVersion: 1, WorkflowID: w.ID, Question: run.spec.Question, Language: s.Language, Depth: run.spec.Depth,
-		Outcome: outcome, SynthesisOutcome: s.Outcome, Stop: stop,
-		Audit: ResearchAudit{Attempt: au.ID, Verdict: rep.Verdict, Passed: passed, Status: rep.Status, Version: sha,
-			Checked: nonNil(rep.Checked), Reopened: nonNil(rep.Reopened), Findings: rep.Findings, Rounds: synthRounds(atts)},
+		Outcome: outcome, SynthesisOutcome: s.Outcome, Stop: stop, Audit: audit,
 		Claims: map[string]int{}, Coverage: s.Coverage, OpenQuestions: len(s.Open), Availability: ledger.Availability,
-		Budget: run.spec.Budget, Used: ResearchUsed{Waves: run.wave(), Jobs: len(run.jobs), Steps: len(atts), Revisions: synthRounds(atts) - 1},
+		Budget: run.spec.Budget, Used: ResearchUsed{Waves: run.wave(), Jobs: len(run.jobs), Steps: len(atts), Revisions: max(0, synthRounds(atts)-1)},
 		DroppedJobs: []droppedJob{}, Contradictions: []Contradiction{},
-		Files: map[string]string{"report": c.ResultPath(w), "result": c.researchResultJSON(w), "evidence": c.LedgerPath(w),
-			"versions": filepath.Dir(c.versionPath(w, synth.ID)), "audited_version": c.versionPath(w, synth.ID)}}
+		Files: map[string]string{"report": c.ResultPath(w), "result": c.researchResultJSON(w), "evidence": c.LedgerPath(w)}}
+	if synth != nil {
+		res.Files["versions"] = filepath.Dir(c.versionPath(w, synth.ID))
+		if audit.Status != auditNotRun {
+			res.Files["audited_version"] = c.versionPath(w, synth.ID)
+		} else {
+			res.Files["delivered_version"] = c.versionPath(w, synth.ID)
+		}
+	}
 	if res.Audit.Findings == nil {
 		res.Audit.Findings = []AuditFinding{}
 	}
@@ -2098,19 +2202,24 @@ func (c *Controller) researchReady(ctx context.Context, w *Workflow, t *Task, ru
 		}
 	}
 	if err := writeJSONFile(c.LedgerPath(w), ledger); err != nil {
-		return false, err
+		return err
 	}
 	if err := writeJSONFile(res.Files["result"], res); err != nil {
-		return false, err
+		return err
 	}
 	doc := append(append([]byte{}, body...), []byte(auditTrailer(res))...)
 	if err := atomicfile.WriteFileDurable(c.ResultPath(w), doc, 0o644); err != nil {
-		return false, fmt.Errorf("writing the answer: %w", err)
+		return fmt.Errorf("writing the answer: %w", err)
 	}
 	headline := outcome + ": "
-	if passed {
+	switch {
+	case synth == nil:
+		headline += "no answer was written, so no audit ran"
+	case audit.Status == auditNotRun:
+		headline += "no audit of the delivered answer ran; nothing in it is verified by the audit"
+	case passed:
 		headline += "the audit of the delivered answer passed"
-	} else {
+	default:
 		headline += "the audit of the delivered answer did not pass; nothing in it is verified by the audit"
 	}
 	headline += "; stopped: " + stop.Code
@@ -2118,7 +2227,16 @@ func (c *Controller) researchReady(ctx context.Context, w *Workflow, t *Task, ru
 	if outcome == OutcomeAnswered && passed {
 		acc = AccAccepted
 	}
-	return true, c.Store.Update(func(tx *Tx) error {
+	verdict := audit.Verdict
+	if audit.Status == auditNotRun {
+		verdict = auditNotRun
+	}
+	return c.Store.Update(func(tx *Tx) error {
+		if before != nil {
+			if err := before(tx); err != nil {
+				return err
+			}
+		}
 		t.ExecState, t.Phase, t.Acceptance, t.Reason = ExecFinished, PhaseDone, acc, headline
 		if err := tx.UpdateTask(t); err != nil {
 			return err
@@ -2127,8 +2245,8 @@ func (c *Controller) researchReady(ctx context.Context, w *Workflow, t *Task, ru
 		if err := tx.UpdateWorkflow(w); err != nil {
 			return err
 		}
-		return tx.AddEvent(w.ID, au.ID, "ready", map[string]any{"result": c.ResultPath(w), "outcome": outcome, "stop": stop.Code,
-			"audit": rep.Verdict, "version": sha})
+		return tx.AddEvent(w.ID, at.ID, "ready", map[string]any{"result": c.ResultPath(w), "outcome": outcome, "stop": stop.Code,
+			"audit": verdict, "version": audit.Version})
 	})
 }
 
@@ -2144,16 +2262,21 @@ func nonNil(s []string) []string {
 func auditTrailer(r ResearchResult) string {
 	var b strings.Builder
 	b.WriteString(AuditTrailerMarker + "\n")
-	if r.Audit.Passed {
+	switch {
+	case r.Audit.Status == auditNotRun && r.Audit.Version == "":
+		b.WriteString("- Audit: **not run**: no answer was written to audit.\n")
+	case r.Audit.Status == auditNotRun:
+		fmt.Fprintf(&b, "- Audit: **not run** on this answer (sha256 %s): the budget left no step for it. Nothing above is verified by the audit.\n", r.Audit.Version)
+	case r.Audit.Passed:
 		fmt.Fprintf(&b, "- Audit: **passed**, by a fresh auditor (%s) of exactly this answer (sha256 %s): %d claims checked, %d sources reopened.\n",
 			r.Audit.Attempt, r.Audit.Version, len(r.Audit.Checked), len(r.Audit.Reopened))
-	} else {
+	default:
 		fmt.Fprintf(&b, "- Audit: **not passed** (%s, %s) of this answer (sha256 %s). Nothing above is verified by the audit; read it with the findings below.\n",
 			r.Audit.Attempt, orNone(r.Audit.Verdict), r.Audit.Version)
 	}
 	fmt.Fprintf(&b, "- Outcome: **%s**", r.Outcome)
-	if r.Outcome != r.SynthesisOutcome {
-		fmt.Fprintf(&b, " (the synthesis said %s; an answer is answered only with a passed audit)", r.SynthesisOutcome)
+	if r.SynthesisOutcome != "" && r.Outcome != r.SynthesisOutcome {
+		fmt.Fprintf(&b, " (the synthesis said %s; an answer is answered only with a passed audit, and inconclusive without one)", r.SynthesisOutcome)
 	}
 	fmt.Fprintf(&b, ".\n- Research stopped: %s (by the %s)", r.Stop.Code, r.Stop.By)
 	if r.Stop.Detail != "" {
