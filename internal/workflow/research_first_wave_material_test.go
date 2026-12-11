@@ -251,6 +251,10 @@ func TestJobDedupeKey_CaseCountsWhereItNamesAnotherThing(t *testing.T) {
 		same bool
 	}{
 		{"/repo/Spec.md", "/repo/spec.md", false},
+		{"docs/Spec.md", "docs/spec.md", false},
+		{"Spec.md", "spec.md", false},
+		{"~/notes/A.txt", "~/notes/a.txt", false},
+		{"docs/spec.md", "docs//spec.md", true},
 		{"/repo/spec.md", "/repo/./spec.md", true},
 		{"https://Example.ORG/Docs/A", "https://example.org/Docs/A", true},
 		{"https://example.org/Docs/A", "https://example.org/docs/a", false},

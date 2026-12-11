@@ -262,3 +262,33 @@ func TestAgentDeckSessions_InfoReadsWhatTheNextStartRuns(t *testing.T) {
 		t.Fatalf("%+v", info)
 	}
 }
+
+// The CODEX_HOME, CLAUDE_CONFIG_DIR and AGENTDECK_ACCOUNT of the process
+// that creates the workflow, or of the one that drives it, play no part:
+// the launches never see them, so what was recorded and what is checked
+// before each step leave them out, and nothing blocks.
+func TestResearch_AmbientAccountVariablesAreNotRecorded(t *testing.T) {
+	h, _ := newResearchHarness(t)
+	isolateLaunchConfig(t)
+	personal := t.TempDir()
+	writeClaudeConfig(t, "[profiles.personal.claude]\nconfig_dir = \""+personal+"\"\n")
+	t.Setenv("CODEX_HOME", t.TempDir())
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	t.Setenv("AGENTDECK_ACCOUNT", "personal")
+	w := h.createResearch(nil)
+	t.Setenv("CODEX_HOME", t.TempDir())
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("AGENTDECK_ACCOUNT", "")
+	if w = h.run(w.ID, 100); w.State != StateReady {
+		t.Fatalf("state %s: %s", w.State, w.Reason)
+	}
+	codex := 0
+	for _, l := range h.f.launches {
+		if l.Tool == "codex" {
+			codex++
+		}
+	}
+	if codex == 0 {
+		t.Fatal("fixture: no Codex step ran")
+	}
+}
