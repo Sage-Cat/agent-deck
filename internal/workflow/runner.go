@@ -350,7 +350,7 @@ func runOne(ctx context.Context, spec CheckRunSpec, c Check, dir, kind string, r
 	}
 	r.StartedAt = time.Now().UTC()
 	r.ExitCode, r.Signal, r.TimedOut, r.StartError, r.Survivors = execGroup(ctx, r.Argv, r.Cwd, timeout, stdout, stderr)
-	runtimeFailed := c.Container != nil && runtimeExit(r.ExitCode)
+	runtimeFailed := c.Container != nil && (runtimeExit(r.ExitCode) || stoppedExit(c, r.ExitCode))
 	if c.Container != nil && r.StartError == "" && (r.Survivors || r.TimedOut || r.Signal != "" || runtimeFailed) {
 		// Killing the runtime's client does not stop its container: remove
 		// it, and count one that may stay as a survivor. A runtime that did

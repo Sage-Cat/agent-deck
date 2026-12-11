@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -62,6 +63,15 @@ func (ct *Container) argv(name string, spec CheckRunSpec, cmd []string) []string
 // container could not be created (125), its command could not be run (126)
 // or was not found (127). None of them is a verdict on the product.
 func runtimeExit(code int) bool { return code == 125 || code == 126 || code == 127 }
+
+// stoppedExit reports whether a container run ended because its init got
+// SIGTERM (143) or SIGKILL (137): a stopped or killed container, an OOM
+// kill, a closed session. The suite ended before its verdict, so its
+// partial output proves nothing, unless the check's fail_exit_codes names
+// the code as a product failure. A crash (134, 139) stays a product failure.
+func stoppedExit(c Check, code int) bool {
+	return (code == 137 || code == 143) && !slices.Contains(c.FailExitCodes, code)
+}
 
 // containerRemoveWait bounds each runtime command of a removal.
 var containerRemoveWait = 30 * time.Second
