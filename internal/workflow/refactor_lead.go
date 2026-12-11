@@ -171,8 +171,8 @@ func (c *Controller) checkFreeze(ctx context.Context, w *Workflow, st *RefactorS
 		var proposed TestPlan
 		if err := readJSONLoose(filepath.Join(tp.ArtifactsDir, TestPlanFile), &proposed); err == nil {
 			kept := map[string]bool{}
-			for _, ch := range plan.Checks {
-				kept[ch.Name] = true
+			for _, ch := range effectiveChecks(plan, st.UserChecks) {
+				kept[ch.Name] = true // the user's checks always run
 			}
 			for _, x := range plan.Excluded {
 				if strings.TrimSpace(x.Reason) != "" {
@@ -218,7 +218,7 @@ func (c *Controller) checkRepair(ctx context.Context, st *RefactorState, a *Atte
 		if x.Ruling == FindingConfirmed && f.Severity == SeverityBlocking && !x.Fixed {
 			return "blocking finding " + x.Finding + " is confirmed but not fixed: fix it, or rule it unresolved and say what would settle it"
 		}
-		if f.Origin.Kind == "check" && x.Ruling == FindingRefuted {
+		if failingCheck(f) && (x.Ruling == FindingRefuted || x.Ruling == FindingNonblocking) {
 			return "finding " + x.Finding + " is a failing check: a check is settled by passing, not by a ruling"
 		}
 	}
@@ -226,6 +226,16 @@ func (c *Controller) checkRepair(ctx context.Context, st *RefactorState, a *Atte
 		return err.Error()
 	}
 	return ""
+}
+
+// failingCheck reports whether a finding is a check the verifier ran and
+// saw fail: in a cycle, in the full suite or on a device.
+func failingCheck(f *RegFinding) bool {
+	switch f.Origin.Kind {
+	case "check", "final", "device":
+		return true
+	}
+	return false
 }
 
 // leadRegister is a finding as the lead and a closure verifier see it:

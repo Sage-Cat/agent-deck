@@ -922,7 +922,13 @@ func (p *WorkflowPanel) catalogRows(width, rows int) []string {
 	if mid := workflowCatalogRows(p.catalog, p.catCursor, !p.inList, width, false); len(mid)+1+minListRows <= rows {
 		return mid
 	}
-	return workflowCatalogNames(p.catalog, p.catCursor, !p.inList, width)
+	names := workflowCatalogNames(p.catalog, p.catCursor, !p.inList, width)
+	if room := max(rows-1-minListRows, 1); room < len(names) {
+		// Too short even for the names: a window around the highlighted kind.
+		start := min(max(p.catCursor-room/2, 0), len(names)-room)
+		return names[start : start+room]
+	}
+	return names
 }
 
 func (p *WorkflowPanel) renderList(width int) []string {

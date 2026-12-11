@@ -735,10 +735,10 @@ func (c *Controller) refactorIntegrate(ctx context.Context, w *Workflow, a *Atte
 	if err := EnsureBranchWorktree(ctx, w.RepoPath, a.Workspace, a.Branch, tip); err != nil {
 		return true, c.blockAttempt(w, a, ExecBlocked, "preparing the integration workspace: "+err.Error())
 	}
-	head, err := MergeInto(ctx, a.Workspace, a.CandidateCommit, fmt.Sprintf("Merge workflow %s: %s", w.ID, w.Title))
-	conflict := errors.Is(err, ErrMergeConflict)
-	if err != nil && !conflict {
-		return true, c.blockAttempt(w, a, ExecBlocked, "integration failed: "+err.Error())
+	head, mergeErr := MergeInto(ctx, a.Workspace, a.CandidateCommit, fmt.Sprintf("Merge workflow %s: %s", w.ID, w.Title))
+	conflict := errors.Is(mergeErr, ErrMergeConflict)
+	if mergeErr != nil && !conflict {
+		return true, c.blockAttempt(w, a, ExecBlocked, "integration failed: "+mergeErr.Error())
 	}
 	tree := ""
 	if !conflict {
@@ -763,7 +763,7 @@ func (c *Controller) refactorIntegrate(ctx context.Context, w *Workflow, a *Atte
 		a.ExecState, a.FinishedAt, a.BaseCommit = ExecFinished, c.now(), tip
 		in.TargetTip = tip
 		if conflict {
-			a.Verdict, a.Reason = AccNeedsChanges, err.Error()
+			a.Verdict, a.Reason = AccNeedsChanges, mergeErr.Error()
 			in.State = "conflict"
 		} else {
 			a.Verdict, a.CandidateCommit, a.CandidateTree = AccAccepted, head, tree
@@ -842,11 +842,15 @@ func (c *Controller) afterFinalAudit(ctx context.Context, k Kind, w *Workflow, t
 	}
 	switch {
 	case in.Audit == "failed" && in.Docker == "failed":
+		var vs []RefactorFinding
 		for _, g := range in.DockerChecks {
 			if g.Class == ClassRegression {
-				fs = append(fs, RefactorFinding{ID: "check-" + g.Name, Severity: SeverityBlocking, Category: "regression",
-					Location: "check " + g.Name, Claim: "the full suite regressed on the integrated commit: " + g.Note})
+				vs = append(vs, RefactorFinding{ID: g.Name, Severity: SeverityBlocking, Category: "regression", Location: "check " + g.Name,
+					Claim: "the full suite regressed on the integrated commit: " + g.Note})
 			}
+		}
+		if err := c.addFindings(st, len(st.Cycles), fmt.Sprintf("I%d-V", in.N), FindingOrigin{Kind: "final", Label: "final", Attempt: full.ID}, vs); err != nil {
+			return false, err
 		}
 		return c.postIntegrationRepair(k, w, t, st, atts, in, "A", origin, fs, "the final audit and the full suite failed")
 	case in.Audit == "failed":
@@ -858,10 +862,17 @@ func (c *Controller) afterFinalAudit(ctx context.Context, k Kind, w *Workflow, t
 					Claim: "the full suite regressed on the integrated commit: " + g.Note})
 			}
 		}
-		return c.postIntegrationRepair(k, w, t, st, atts, in, "V", FindingOrigin{Kind: "check", Label: "final", Attempt: full.ID}, fs,
+		return c.postIntegrationRepair(k, w, t, st, atts, in, "V", FindingOrigin{Kind: "final", Label: "final", Attempt: full.ID}, fs,
 			"the full suite failed")
 	}
 	in.State = "verified"
+	// The full suite of a new integrated commit settles what the previous
+	// one failed; the audit's findings were closed by their closure checks.
+	for _, f := range st.Findings {
+		if f.Origin.Kind == "final" && f.Status != FindingClosed {
+			f.Status, f.ClosedBy, f.ClosedOn, f.CloseReason = FindingClosed, full.ID, full.SnapshotID, "the full suite passes on "+short(in.Commit)
+		}
+	}
 	switch st.Device.State {
 	case "not_applicable":
 		return c.refactorNext(w, t, st, PhaseFinalGate, "software_gates_passed", map[string]any{"integration": in.N, "device": "not_applicable"})

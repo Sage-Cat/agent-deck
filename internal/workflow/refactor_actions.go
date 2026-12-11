@@ -202,6 +202,9 @@ func (c *Controller) Approve(ctx context.Context, id, gate string) (string, erro
 	if familyOf(t.Kind) != FamilyRefactoring {
 		return "", fmt.Errorf("workflow %s is kind %s: only a refactoring workflow has gates to approve", id, t.Kind)
 	}
+	if w.State == StateCancelled || w.State == StateReady || w.State == StateFailed {
+		return "", fmt.Errorf("workflow %s is %s", id, w.State)
+	}
 	st, err := c.Store.View().RefactorState(w.ID)
 	if err != nil {
 		return "", err
