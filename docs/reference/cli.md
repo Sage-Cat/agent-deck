@@ -6510,7 +6510,7 @@ Usage of workflow create:
   -max-parallel int
     	Research only: at most this many researchers at once (default: the depth's)
   -max-revisions int
-    	Research only: at most this many revisions after a failed audit (default 2)
+    	Research only: at most this many revisions after a failed audit, 0 for none (default 2)
   -max-steps int
     	Research only: at most this many agent steps in all (default: the depth's)
   -max-waves int
@@ -6782,7 +6782,7 @@ Usage of workflow create:
   -max-parallel int
     	Research only: at most this many researchers at once (default: the depth's)
   -max-revisions int
-    	Research only: at most this many revisions after a failed audit (default 2)
+    	Research only: at most this many revisions after a failed audit, 0 for none (default 2)
   -max-steps int
     	Research only: at most this many agent steps in all (default: the depth's)
   -max-waves int
