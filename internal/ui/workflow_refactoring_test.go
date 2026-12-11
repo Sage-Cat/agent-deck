@@ -73,3 +73,46 @@ func TestWorkflowKindRows_RefactoringProgress(t *testing.T) {
 		"findings: 1 open, 2 closed", "device not applicable", "blocker: limit repairs_per_cycle is exhausted",
 		"lead Opus 5.5 (xhigh, personal)", "regression Sol 6.2 (xhigh)")
 }
+
+// The refactoring form keeps the goal and the criteria as typed: the
+// contract quotes them verbatim, as `workflow create` passes them.
+func TestWorkflowDialog_RefactoringKeepsTheTextVerbatim(t *testing.T) {
+	k, _ := workflow.LookupKind(workflow.KindRefactoring)
+	d := newWorkflowDialog(k, "/repo/store")
+	goal, criteria := "  Replace the store\n", "    an indented block first\n- the tests pass\n"
+	d.goal.SetValue(goal)
+	d.criteria.SetValue(criteria)
+	o, err := d.options()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o.Goal != goal || o.DoneWhen != criteria {
+		t.Fatalf("goal %q, criteria %q; want %q, %q", o.Goal, o.DoneWhen, goal, criteria)
+	}
+	d.criteria.SetValue("  \n ")
+	if _, err := d.options(); err == nil || !strings.Contains(err.Error(), "success criteria") {
+		t.Fatalf("blank criteria: %v", err)
+	}
+}
+
+// A hold of a whole refactoring workflow (a spent limit) is retried from
+// the panel even when no single step waits: the controller lifts it.
+func TestWorkflowPanel_RetriesARefactoringHold(t *testing.T) {
+	src := &fakeWorkflowSource{}
+	p := WorkflowPanel{src: src}
+	v := workflow.View{Kind: workflow.KindRefactoring,
+		Workflow: &workflow.Workflow{ID: "wf-hold", State: workflow.StateBlocked, Phase: workflow.PhaseCycle},
+		Refactor: &workflow.RefactorProgress{Hold: "the limit repairs_per_cycle is spent"}}
+	cmd := p.retryCmd(v)
+	if cmd == nil {
+		t.Fatal("no retry for a held workflow")
+	}
+	cmd()
+	if got := src.called(); len(got) != 1 || got[0] != "retry:wf-hold" {
+		t.Fatalf("calls %v; want a retry of the workflow", got)
+	}
+	v.Refactor.Hold = ""
+	if p.retryCmd(v) != nil {
+		t.Fatal("a retry with nothing to retry")
+	}
+}

@@ -1,0 +1,363 @@
+package workflow
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// Regression tests of the defects an independent review found in the
+// refactoring workflow: evidence that is not what it claims to be must
+// never make a workflow ready.
+
+// A docker check runs in its pinned image through the container runtime,
+// with no network unless the plan asks for one, never as a plain command
+// on the verifier's machine.
+func TestRefactoring_DockerChecksRunInThePinnedImage(t *testing.T) {
+	h, crew := newRefactorHarness(t)
+	w := h.createRefactoring()
+	w = h.run(w.ID, 300)
+	mustState(t, w, StateReady)
+	in := h.refactorState(w.ID).integration()
+	if g := in.DockerChecks[0]; g.Environment != "docker "+testImage {
+		t.Fatalf("the full suite ran in %q", g.Environment)
+	}
+	a := byID(h.attempts(w.ID), in.DockerAttempt)
+	var rc Receipt
+	if err := readJSON(filepath.Join(a.ArtifactsDir, "checks", "unit", "check-1", "receipt.json"), &rc); err != nil {
+		t.Fatal(err)
+	}
+	argv := strings.Join(rc.Argv, " ")
+	for _, want := range []string{h.c.ContainerRuntime + " run ", "--network=none", "--workdir=" + a.Workspace, " " + testImage + " sh tests/run.sh"} {
+		if !strings.Contains(argv, want) {
+			t.Fatalf("the full suite ran %q, which lacks %q", argv, want)
+		}
+	}
+	log, err := os.ReadFile(crew.runtimeLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The baseline, three cycles and the full suite.
+	if n := strings.Count(string(log), testImage); n < 5 {
+		t.Fatalf("the runtime ran %d checks:\n%s", n, log)
+	}
+}
+
+// A check that lists no case is no evidence: the plan is refused, and so
+// is a plan whose only evidence for a criterion is a check of the user's
+// that lists no case.
+func TestRefactoring_CheckWithoutCasesIsNoEvidence(t *testing.T) {
+	h, crew := newRefactorHarness(t)
+	crew.plan = func(p *TestPlan) {
+		p.Checks[0].Argv = []string{"sh", "-c", "pwd"}
+		p.Checks[0].Cases, p.Checks[0].MinCases = "", 0
+	}
+	w := h.createRefactoring()
+	w = h.run(w.ID, 300)
+	mustState(t, w, StateWaitingInput)
+	reasonHas(t, w, "unit needs a case list")
+	if st := h.refactorState(w.ID); st.Baseline != nil {
+		t.Fatalf("a baseline ran on a plan without cases: %+v", st.Baseline)
+	}
+
+	w2 := &Workflow{Goal: refactorGoal, DoneWhen: refactorDone}
+	user := userChecks(Profile{Checks: []Check{{Name: "make-test", Argv: []string{"make", "test"}}}})
+	ct, p := defaultContract(w2), defaultPlan()
+	p.Coverage[0].Checks = []string{"make-test"}
+	found := false
+	for _, x := range planProblems(w2, ct, p, user) {
+		found = found || strings.Contains(x, "AC1 needs a check that lists its cases")
+	}
+	if !found {
+		t.Fatalf("a criterion shown only by an exit code was accepted: %v", planProblems(w2, ct, p, user))
+	}
+}
+
+// A run the verifier voided (a check changed the checkout) is never
+// accepted, whatever the exit codes said.
+func TestRefactoring_VoidedRunIsNotAccepted(t *testing.T) {
+	h, crew := newRefactorHarness(t)
+	crew.plan = func(p *TestPlan) {
+		c := p.Checks[0]
+		c.Name, c.Gates = "final-integrity", []string{GateBaseline, GateFinal}
+		c.Argv = []string{"sh", "-c", `sh tests/run.sh || exit $?; if grep -qx v2 lib.txt; then printf 'modified\n' >lib.txt; fi`}
+		p.Checks = append(p.Checks, c)
+		p.Coverage[0].Checks = append(p.Coverage[0].Checks, c.Name)
+	}
+	w := h.createRefactoring()
+	w = h.run(w.ID, 300)
+	mustState(t, w, StateBlocked)
+	reasonHas(t, w, "tracked files changed")
+	in := h.refactorState(w.ID).integration()
+	if a := byID(h.attempts(w.ID), in.DockerAttempt); a == nil || a.Verdict == AccAccepted {
+		t.Fatalf("the voided full suite was accepted: %+v", a)
+	}
+}
+
+// The final gate checks again the receipts of every cycle, not only the
+// baseline's and the integrated commit's.
+func TestRefactoring_FinalGateRechecksCycleEvidence(t *testing.T) {
+	h, crew := newRefactorHarness(t)
+	crew.audit = func(r *RefactorAuditReport, a *Attempt, n int) {
+		v := byID(h.attempts(a.WorkflowID), h.refactorState(a.WorkflowID).Cycles[0].Verifications[0])
+		if err := os.Remove(filepath.Join(v.ArtifactsDir, "checks", "unit", "check-1", "receipt.json")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w := h.createRefactoring()
+	w = h.run(w.ID, 300)
+	mustState(t, w, StateBlocked)
+	reasonHas(t, w, "final gate refuses", "cycle 1")
+}
+
+// A criterion that must be shown on a device is never shown by a docker
+// check, and a plan that says no device is needed for it is refused.
+func TestRefactoring_DeviceCriterionNeedsTheDeviceGate(t *testing.T) {
+	h, crew := newRefactorHarness(t)
+	crew.contract = func(ct *AcceptanceContract) {
+		ct.Criteria[0].Where = []string{WhereDevice}
+		ct.Criteria[0].Text, ct.Criteria[0].Predicate = "the unit tests pass on the target", "unit passes on the target"
+	}
+	w := h.createRefactoring()
+	w = h.run(w.ID, 300)
+	mustState(t, w, StateWaitingInput)
+	reasonHas(t, w, "AC1 must be shown on a device")
+	if st := h.refactorState(w.ID); st.Device.State == "not_applicable" {
+		t.Fatalf("device tests marked not applicable for a device criterion: %+v", st.Device)
+	}
+}
+
+// The device suite runs on the integrated commit only when the device
+// reports exactly that build on its RUNNING_BUILD line.
+func TestRefactoring_DeviceMustReportTheRunningBuild(t *testing.T) {
+	h, crew := newRefactorHarness(t)
+	crew.plan = func(p *TestPlan) {
+		hardwarePlan(p, `printf 'expected build %s\nreported build stale-firmware\n' '{candidate}'; echo '{"Action":"pass","Package":"dut","Test":"TestLink"}'`)
+	}
+	w := h.createRefactoring()
+	w = h.run(w.ID, 300)
+	mustState(t, w, StateWaitingInput)
+	if _, err := h.c.Approve(context.Background(), w.ID, "device"); err != nil {
+		t.Fatal(err)
+	}
+	w = h.run(w.ID, 100)
+	mustState(t, w, StateBlocked)
+	reasonHas(t, w, "RUNNING_BUILD")
+}
+
+// Every device the plan names is leased before any device command runs,
+// whatever the device checks list; a device check that names none of the
+// plan's devices is refused.
+func TestRefactoring_DeviceTargetsAreLeased(t *testing.T) {
+	h, crew := newRefactorHarness(t)
+	marker := filepath.Join(t.TempDir(), "device-command-ran")
+	crew.plan = func(p *TestPlan) {
+		hardwarePlan(p, `touch "$1"; `+deviceOK)
+		c := &p.Checks[len(p.Checks)-1]
+		c.Argv = append(c.Argv, "fixture", marker)
+		p.Hardware.Targets = append(p.Hardware.Targets, DeviceTarget{Name: "b", Resource: "dut:b"})
+	}
+	w := h.createRefactoring()
+	w = h.run(w.ID, 300)
+	mustState(t, w, StateWaitingInput)
+	if err := h.c.Store.Update(func(tx *Tx) error { return tx.AcquireLease("dut:b", "someone-else", "other-01", "a lab session") }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.c.Approve(context.Background(), w.ID, "device"); err != nil {
+		t.Fatal(err)
+	}
+	w = h.run(w.ID, 30)
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatalf("a device command ran while dut:b was held by another workflow (state %s)", w.State)
+	}
+	if err := h.c.ReleaseLease("dut:b"); err != nil {
+		t.Fatal(err)
+	}
+	w = h.run(w.ID, 100)
+	mustState(t, w, StateReady)
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatal("the device suite never ran")
+	}
+
+	w2 := &Workflow{Goal: refactorGoal, DoneWhen: refactorDone}
+	ct, p := defaultContract(w2), defaultPlan()
+	hardwarePlan(&p, deviceOK)
+	p.Checks[1].Resources = []string{"build-slot:a"}
+	found := false
+	for _, x := range planProblems(w2, ct, p, nil) {
+		found = found || strings.Contains(x, "names none of the plan's devices")
+	}
+	if !found {
+		t.Fatalf("a device check off the plan's devices was accepted: %v", planProblems(w2, ct, p, nil))
+	}
+}
+
+// A device check that ends without a product verdict (a lost transport)
+// leaves the device's state unknown: its lease stays held and retry is
+// refused until the user releases it.
+func TestRefactoring_DeviceTransportFailureKeepsTheLease(t *testing.T) {
+	h, crew := newRefactorHarness(t)
+	lost := filepath.Join(t.TempDir(), "lost-once")
+	crew.plan = func(p *TestPlan) {
+		hardwarePlan(p, "if [ -f "+lost+" ]; then "+deviceOK+"; else touch "+lost+"; exit 255; fi")
+	}
+	w := h.createRefactoring()
+	w = h.run(w.ID, 300)
+	if _, err := h.c.Approve(context.Background(), w.ID, "device"); err != nil {
+		t.Fatal(err)
+	}
+	w = h.run(w.ID, 100)
+	mustState(t, w, StateBlocked)
+	reasonHas(t, w, "release-lease")
+	if leases, _ := h.c.Store.View().Leases(); len(leases) != 1 || leases[0].Resource != "dut:a" {
+		t.Fatalf("leases %+v; dut:a must stay leased", leases)
+	}
+	if _, err := h.c.Retry(context.Background(), w.ID, RetryOptions{}); err == nil || !strings.Contains(err.Error(), "release-lease") {
+		t.Fatalf("retry with the device in an unknown state: %v", err)
+	}
+	if err := h.c.ReleaseLease("dut:a"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.c.Retry(context.Background(), w.ID, RetryOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	w = h.run(w.ID, 100)
+	mustState(t, w, StateReady)
+}
+
+// Before the baseline only test files may change: a catch-all test_paths
+// glob is refused, and a production file matched by a glob is still
+// production when its path does not look like a test.
+func TestRefactoring_ProductionChangeBeforeBaselineIsRefused(t *testing.T) {
+	for _, tc := range []struct{ glob, why string }{
+		{"*", "too broad"},
+		{"*.txt", "may change only test paths"},
+	} {
+		t.Run(tc.glob, func(t *testing.T) {
+			h, crew := newRefactorHarness(t)
+			crew.plan = func(p *TestPlan) { p.TestPaths = []string{tc.glob} }
+			crew.freeze = func(ws string, n int) { writeT(t, filepath.Join(ws, "lib.txt"), "changed-before-baseline\n") }
+			w := h.createRefactoring()
+			w = h.run(w.ID, 300)
+			mustState(t, w, StateWaitingInput)
+			reasonHas(t, w, tc.why)
+			if st := h.refactorState(w.ID); st.Baseline != nil {
+				t.Fatalf("a baseline ran on %s", short(st.Baseline.Commit))
+			}
+		})
+	}
+	ctx := context.Background()
+	h, _ := newRefactorHarness(t)
+	base := gitT(t, h.repo, "rev-parse", "HEAD")
+	writeT(t, filepath.Join(h.repo, "tests", "store_test.sh"), "true\n")
+	writeT(t, filepath.Join(h.repo, "lib.txt"), "v2\n")
+	gitT(t, h.repo, "add", ".")
+	gitT(t, h.repo, "commit", "-q", "-m", "change")
+	prod, err := productionChanges(ctx, h.repo, base, "HEAD", []string{"tests/**", "*.txt"})
+	if err != nil || len(prod) != 1 || prod[0] != "lib.txt" {
+		t.Fatalf("production changes %v, %v; want lib.txt", prod, err)
+	}
+}
+
+// A failure is the same failure only with the same values in it: a test
+// that fails with 403 where it failed with 503 is another failure.
+func TestFailureSignature_KeepsTheValuesATestChecks(t *testing.T) {
+	if failureSignature([]string{"response returned 503, want 200"}) == failureSignature([]string{"response returned 403, want 200"}) {
+		t.Fatal("503 and 403 share a signature")
+	}
+	if failureSignature([]string{"x_test.go:12: got 3 items"}) == failureSignature([]string{"x_test.go:12: got 4 items"}) {
+		t.Fatal("3 and 4 items share a signature")
+	}
+	old := failureSignature([]string{"response returned 503, want 200"})
+	worse := failureSignature([]string{"response returned 403, want 200"})
+	b := &Baseline{Exceptions: []CaseFailure{{Check: "unit", Case: "p.TestHTTP", Signature: old}}}
+	sum, receipts := classifyFixture(t, OutcomeFail, CaseResult{ID: "p.TestHTTP", Outcome: CaseFail, Signature: worse})
+	if v := classifyGate(GateFinal, []PlanCheck{{Name: "unit", Cases: casesGoTestJSON}}, b, sum, receipts, ""); v.Verdict != VerdictFail ||
+		v.Checks[0].Class != ClassRegression {
+		t.Fatalf("a changed failure inherited the exception: %s %s", v.Verdict, v.Checks[0].Class)
+	}
+}
+
+// An approved baseline failure covers the same failure in the same
+// environment only.
+func TestKnownBaselineFailureNeedsTheSameEnvironment(t *testing.T) {
+	sig := failureSignature([]string{"response returned 503, want 200"})
+	other := "sha256:" + strings.Repeat("f", 64)
+	b := &Baseline{Checks: []GateCheck{{Name: "unit", Environment: "docker " + other}},
+		Exceptions: []CaseFailure{{Check: "unit", Case: "p.TestHTTP", Signature: sig}}}
+	sum, receipts := classifyFixture(t, OutcomeFail, CaseResult{ID: "p.TestHTTP", Outcome: CaseFail, Signature: sig})
+	pc := []PlanCheck{{Name: "unit", Cases: casesGoTestJSON, Environment: "docker", Image: testImage}}
+	v := classifyGate(GateFinal, pc, b, sum, receipts, "")
+	if v.Checks[0].Class != ClassRegression || !strings.Contains(v.Checks[0].Note, "environment") {
+		t.Fatalf("a failure in another image inherited the exception: %s (%s)", v.Checks[0].Class, v.Checks[0].Note)
+	}
+	b.Checks[0].Environment = "docker " + testImage
+	if v := classifyGate(GateFinal, pc, b, sum, receipts, ""); v.Checks[0].Class != ClassKnown {
+		t.Fatalf("the same failure in the same image: %s (%s)", v.Checks[0].Class, v.Checks[0].Note)
+	}
+}
+
+// containerRuntimeFixture is a runtime that runs the command locally, logs
+// every call and keeps a container "alive" while the file STUCK exists.
+const containerRuntimeFixture = `#!/bin/sh
+echo "$*" >> "LOG"
+case "$1" in
+run) shift
+  while [ $# -gt 0 ]; do case "$1" in --*) shift;; *) break;; esac; done
+  shift; exec "$@";;
+rm) exit 0;;
+container) [ -f "STUCK" ]; exit $?;;
+esac
+exit 125
+`
+
+// A container run that times out is removed, one that cannot be removed
+// counts as a survivor, and the runtime's own exit codes are never a
+// product verdict.
+func TestRunChecks_ContainerIsRemovedAndRuntimeFailuresAreInfra(t *testing.T) {
+	old := killGrace
+	killGrace = 200 * time.Millisecond
+	t.Cleanup(func() { killGrace = old })
+	repo := newRepo(t)
+	head := gitT(t, repo, "rev-parse", "HEAD")
+	dir := t.TempDir()
+	log, stuck, rt := filepath.Join(dir, "calls.log"), filepath.Join(dir, "stuck.flag"), filepath.Join(dir, "runtime")
+	writeT(t, rt, strings.NewReplacer("LOG", log, "STUCK", stuck).Replace(containerRuntimeFixture))
+	if err := os.Chmod(rt, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ct := &Container{Runtime: rt, Image: testImage}
+	run := func(name string, argv ...string) VerificationSummary {
+		t.Helper()
+		spec := CheckRunSpec{WorkflowID: "wf", AttemptID: "wf-01", SnapshotID: "s", Phase: "verify", Worktree: repo, Candidate: head,
+			Artifacts: filepath.Join(dir, name), Profile: Profile{Checks: []Check{{Name: name, Argv: argv, Timeout: "1s", Container: ct}}}}
+		sum, err := RunChecks(context.Background(), spec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sum
+	}
+	if sum := run("slow", "sleep", "30"); sum.Checks[0].Runs[0].Outcome != OutcomeTimeout || len(sum.Survivors) != 0 {
+		t.Fatalf("timed out: %+v", sum)
+	}
+	calls, _ := os.ReadFile(log)
+	if !strings.Contains(string(calls), "rm --force wfcheck-wf-01-slow-check-1") {
+		t.Fatalf("the timed-out container was not removed:\n%s", calls)
+	}
+	writeT(t, stuck, "x")
+	if sum := run("stuck", "sleep", "30"); len(sum.Survivors) != 1 || sum.Verdict != VerdictInconclusive {
+		t.Fatalf("a container that stays: %+v", sum)
+	}
+	_ = os.Remove(stuck)
+	for _, code := range []string{"125", "126", "127"} {
+		if sum := run("rt"+code, "sh", "-c", "exit "+code); sum.Checks[0].Outcome != OutcomeInfra || sum.Verdict != VerdictInconclusive {
+			t.Fatalf("exit %s: %s, %s", code, sum.Checks[0].Outcome, sum.Verdict)
+		}
+	}
+	if sum := run("product", "sh", "-c", "exit 1"); sum.Checks[0].Outcome != OutcomeFail {
+		t.Fatalf("exit 1: %s", sum.Checks[0].Outcome)
+	}
+}

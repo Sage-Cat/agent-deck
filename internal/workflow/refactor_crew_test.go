@@ -49,7 +49,35 @@ type refactorCrew struct {
 	runs        map[string]int
 	prompts     map[string]string
 	seen        []string
+	// runtimeLog has a line per container run: image, workdir, command.
+	runtimeLog string
 }
+
+// testImage is the pinned image of the fixture's docker checks.
+const testImage = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+// fakeRuntime stands in for the container runtime: it takes docker's run
+// flags, logs the run and runs the command in the mounted checkout.
+const fakeRuntime = `#!/bin/sh
+[ "$1" = run ] || { echo "fake runtime: want run, got $1" >&2; exit 125; }
+shift
+dir=
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --workdir=*) dir=${1#--workdir=}; shift;;
+    --*) shift;;
+    *) break;;
+  esac
+done
+image=$1; shift
+printf '%s\t%s\t%s\n' "$image" "$dir" "$*" >> "LOG"
+cd "$dir" || exit 125
+exec "$@"
+`
+
+// deviceOK is a device check's output: the build the device reports and
+// one passing case.
+const deviceOK = `{ echo RUNNING_BUILD={candidate}; echo '{"Action":"pass","Package":"dut","Test":"TestLink"}'; }`
 
 // refactorGoal and refactorDone are kept verbatim by the contract.
 const (
@@ -82,7 +110,14 @@ func newRefactorHarness(t *testing.T) (*harness, *refactorCrew) {
 	gitT(t, h.repo, "add", ".")
 	gitT(t, h.repo, "commit", "-q", "-m", "lib and its test")
 	h.c.TurnGrace = time.Nanosecond
-	crew := &refactorCrew{t: t, c: h.c, silent: map[string]int{}, leadBlocked: map[Phase]string{}, runs: map[string]int{}, prompts: map[string]string{}}
+	bin := t.TempDir()
+	crew := &refactorCrew{t: t, c: h.c, silent: map[string]int{}, leadBlocked: map[Phase]string{}, runs: map[string]int{}, prompts: map[string]string{},
+		runtimeLog: filepath.Join(bin, "runtime.log")}
+	h.c.ContainerRuntime = filepath.Join(bin, "fake-runtime")
+	writeT(t, h.c.ContainerRuntime, strings.ReplaceAll(fakeRuntime, "LOG", crew.runtimeLog))
+	if err := os.Chmod(h.c.ContainerRuntime, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	h.f.agent = crew.act
 	return h, crew
 }
@@ -107,7 +142,7 @@ func defaultContract(w *Workflow) AcceptanceContract {
 func defaultPlan() TestPlan {
 	return TestPlan{SchemaVersion: 1, TestPaths: []string{"tests/**"},
 		Checks: []PlanCheck{{Name: "unit", Argv: []string{"sh", "tests/run.sh"}, Gates: []string{GateBaseline, GateCycle, GateFinal},
-			Cases: casesGoTestJSON, MinCases: 2, Criteria: []string{"AC1"}, Environment: "docker", FailExitCodes: []int{1}}},
+			Cases: casesGoTestJSON, MinCases: 2, Criteria: []string{"AC1"}, Environment: "docker", Image: testImage, FailExitCodes: []int{1}}},
 		Coverage: []PlanCoverage{{Criterion: "AC1", Checks: []string{"unit"}, Evidence: "check"},
 			{Criterion: "AC2", Evidence: "review", Note: "callers are read; the change keeps the value"}},
 		Hardware: HardwarePlan{Required: false, Reason: "a library change no device runs"}}
