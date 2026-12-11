@@ -228,8 +228,7 @@ func (c *Controller) createResearch(ctx context.Context, o CreateOptions, k Kind
 		return nil, err
 	}
 	specJSON, err := json.Marshal(TaskSpec{Goal: question, DoneWhen: o.DoneWhen, Kind: k.ID, Group: strings.TrimSpace(o.Group),
-		Accounts: accounts, ClaudeConfigDir: session.NewSessionClaudeConfigDir(group), AccountDirs: accountDirs(k, accounts, group),
-		ClaudeCommand: newClaudeCommand(group), Research: spec})
+		Accounts: accounts, Launch: launchIdentities(k, accounts, group), Research: spec})
 	if err != nil {
 		return nil, fmt.Errorf("encoding task spec: %w", err)
 	}
@@ -403,21 +402,90 @@ func accountDir(tool, account, group string) string {
 	return ""
 }
 
-// accountDirs records at creation the config dir every Claude or Codex
-// role starts from, with its account or without one, so a configuration
-// pointed elsewhere later moves no step.
-func accountDirs(k Kind, accounts map[string]string, group string) map[string]string {
-	out := map[string]string{}
+// launchIdentities records at creation what decides the account, the
+// config dir, the provider and the billing of every Claude or Codex role,
+// with its account or without one, so a setting changed later moves no
+// step: it stops it.
+func launchIdentities(k Kind, accounts map[string]string, group string) map[string]map[string]string {
+	out := map[string]map[string]string{}
 	for _, s := range append([]Slot{k.Lead, k.Analyst, k.Synthesizer, k.Auditor}, k.Peers...) {
 		tool := s.Assignment.Tool
-		if session.IsClaudeCompatible(tool) || session.IsCodexCompatible(tool) {
-			out[accountKey(tool, accounts[s.Label])] = accountDir(tool, accounts[s.Label], group)
+		if id := session.NewSessionLaunchIdentity(tool, accounts[s.Label], group); id != nil {
+			out[accountKey(tool, accounts[s.Label])] = id
 		}
 	}
 	if len(out) == 0 {
 		return nil
 	}
 	return out
+}
+
+// launchMoved says why a step of tool on account ("" for none) in group
+// would now start on another account, config dir, provider or billing
+// than at creation, "" when it would not or nothing was recorded for it.
+// It names the first setting that differs, never a secret.
+func launchMoved(recorded map[string]map[string]string, tool, account, group string) string {
+	was, ok := recorded[accountKey(tool, account)]
+	if !ok {
+		return ""
+	}
+	now := session.NewSessionLaunchIdentity(tool, account, group)
+	who := "new " + tool + " sessions"
+	if account != "" {
+		who = fmt.Sprintf("%s on account %q", who, account)
+	}
+	shown := func(v string) string {
+		switch {
+		case v == "":
+			return "not set"
+		case strings.HasPrefix(v, "sha256:"):
+			return "another value"
+		}
+		return fmt.Sprintf("%q", v)
+	}
+	for _, k := range []string{session.LaunchAccount, session.LaunchConfigDir, session.LaunchCommand} {
+		if was[k] == now[k] {
+			continue
+		}
+		switch k {
+		case session.LaunchAccount:
+			if was[k] == "" {
+				return fmt.Sprintf("%s now get account %q, and this workflow was created when they got none", who, now[k])
+			}
+			return fmt.Sprintf("%s now get account %q, and this workflow was created when they got %q", who, now[k], was[k])
+		case session.LaunchConfigDir:
+			return fmt.Sprintf("%s now start from %s, and this workflow was created when they started from %s", who, dirName(now[k]), dirName(was[k]))
+		default:
+			return fmt.Sprintf("%s now run the command %q, and this workflow was created when they ran %q", who, now[k], was[k])
+		}
+	}
+	var keys []string
+	for k := range was {
+		keys = append(keys, k)
+	}
+	for k := range now {
+		if _, ok := was[k]; !ok {
+			keys = append(keys, k)
+		}
+	}
+	slices.Sort(keys)
+	for _, k := range keys {
+		if was[k] == now[k] {
+			continue
+		}
+		if strings.HasPrefix(now[k], "sha256:") && strings.HasPrefix(was[k], "sha256:") {
+			return fmt.Sprintf("%s now launch with another %s than when this workflow was created", who, k)
+		}
+		return fmt.Sprintf("%s now launch with %s %s, and this workflow was created when it was %s", who, k, shown(now[k]), shown(was[k]))
+	}
+	return ""
+}
+
+func dirName(dir string) string {
+	if dir == "" {
+		return "no config dir of their own"
+	}
+	return "config dir " + dir
 }
 
 // accountMoved says why a step of tool on account ("" for none) would now
@@ -457,18 +525,27 @@ func newClaudeCommand(group string) string {
 func claudeCommandMoved(was, account, group string) string {
 	now := newClaudeCommand(group)
 	if was != "" && now != was && (!session.PlainClaudeCommand(now) || !session.PlainClaudeCommand(was)) {
-		return fmt.Sprintf("new Claude sessions now run the command %q, and this workflow was created when they ran %q", now, was)
+		return fmt.Sprintf("new Claude sessions now run the command %q, and this workflow was created when they ran %q",
+			session.RedactLaunchText(now), session.RedactLaunchText(was))
 	}
 	if account != "" && !session.PlainClaudeCommand(now) {
-		return fmt.Sprintf("the Claude command %q is a launcher that picks the account itself, so account %q cannot hold", now, account)
+		return fmt.Sprintf("the Claude command %q is a launcher that picks the account itself, so account %q cannot hold", session.RedactLaunchText(now), account)
 	}
 	return ""
 }
 
 // roleMoved says why a step of tool on account would start on another
-// account or config dir than the workflow was created with in group, ""
-// when it would not.
+// account, config dir, provider or billing than the workflow was created
+// with in group, "" when it would not. A named account cannot hold under a
+// Claude launcher command that picks the account itself.
 func roleMoved(spec TaskSpec, tool, account, group string) string {
+	if spec.Launch != nil {
+		why := launchMoved(spec.Launch, tool, account, group)
+		if now := newClaudeCommand(group); why == "" && account != "" && session.IsClaudeCompatible(tool) && !session.PlainClaudeCommand(now) {
+			why = fmt.Sprintf("the Claude command %q is a launcher that picks the account itself, so account %q cannot hold", session.RedactLaunchText(now), account)
+		}
+		return why
+	}
 	why := ""
 	if account == "" && tool == "claude" {
 		why = claudeAccountMoved(group, spec.ClaudeConfigDir)
@@ -618,6 +695,18 @@ func (c *Controller) startResearch(ctx context.Context, k Kind, w *Workflow, t *
 	if why != "" {
 		return true, c.blockAttempt(w, a, ExecBlocked, why+"; it does not change accounts: undo that change and retry, or cancel")
 	}
+	if a.Role == RoleLead && lead != "" {
+		// Launched without an account, the lead got the one new sessions
+		// got then: the one recorded at creation, which roleMoved has kept.
+		account, known := a.Assignment.Account, true
+		if account == "" {
+			id, ok := spec.Launch[accountKey(a.Assignment.Tool, "")]
+			account, known = id[session.LaunchAccount], ok
+		}
+		if why := leadSessionChanged(leadInfo, a.Assignment.Tool, account, known); why != "" {
+			return true, c.blockAttempt(w, a, ExecBlocked, why+"; its next step would run there: undo that change (session set) and retry, or cancel")
+		}
+	}
 	if err := os.MkdirAll(a.Workspace, 0o755); err != nil {
 		return true, c.blockAttempt(w, a, ExecBlocked, "preparing the step's directory: "+err.Error())
 	}
@@ -658,6 +747,36 @@ func (c *Controller) startResearch(ctx context.Context, k Kind, w *Workflow, t *
 		ls.Parent = ""
 	}
 	return c.dispatch(ctx, w, a, ls)
+}
+
+// leadSessionChanged says why the lead's own session would run its next
+// step on another account or configuration than the workflow launched it
+// with (tool on account, when the account is known): a tool, an account,
+// a command, a wrapper or extra arguments set on it since (session set),
+// which its next restart runs. "" when none was, or agent-deck did not
+// say.
+func leadSessionChanged(info SessionInfo, tool, launched string, known bool) string {
+	account := func(a string) string {
+		if a == "" {
+			return "no account of its own"
+		}
+		return fmt.Sprintf("account %q", a)
+	}
+	switch {
+	case info.Tool == "":
+		return ""
+	case info.Tool != tool:
+		return fmt.Sprintf("the lead's session now runs %s, and the workflow launched it with %s", info.Tool, tool)
+	case known && info.Account != launched:
+		return fmt.Sprintf("the lead's session is now on %s, and the workflow launched it on %s", account(info.Account), account(launched))
+	case info.Command != "" && info.Command != tool:
+		return fmt.Sprintf("the lead's session now runs the command %q, and the workflow launched it with %s", session.RedactLaunchText(info.Command), tool)
+	case info.Wrapper != "":
+		return fmt.Sprintf("the lead's session now runs under the wrapper %q", session.RedactLaunchText(info.Wrapper))
+	case len(info.ExtraArgs) > 0:
+		return fmt.Sprintf("the lead's session now passes the extra arguments %q", session.RedactLaunchText(strings.Join(info.ExtraArgs, " ")))
+	}
+	return ""
 }
 
 // researchReadDirs are the directories a read-only Claude step reads

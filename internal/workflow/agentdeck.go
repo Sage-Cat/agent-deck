@@ -174,11 +174,16 @@ func (s *AgentDeckSessions) Info(ctx context.Context, id string) (SessionInfo, e
 	stdout, stderr, err := s.run(ctx, "session", "show", id, "--json")
 	info := SessionInfo{ID: id}
 	var res struct {
-		ID       string `json:"id"`
-		Status   string `json:"status"`
-		Substate string `json:"substate"`
-		Group    string `json:"group"`
-		Code     string `json:"code"`
+		ID        string   `json:"id"`
+		Status    string   `json:"status"`
+		Substate  string   `json:"substate"`
+		Group     string   `json:"group"`
+		Code      string   `json:"code"`
+		Tool      string   `json:"tool"`
+		Account   string   `json:"account"`
+		Command   string   `json:"command"`
+		Wrapper   string   `json:"wrapper"`
+		ExtraArgs []string `json:"extra_args"`
 	}
 	if jerr := json.Unmarshal(LastJSONObject(stdout), &res); jerr != nil {
 		if err != nil {
@@ -197,6 +202,7 @@ func (s *AgentDeckSessions) Info(ctx context.Context, id string) (SessionInfo, e
 		return info, fmt.Errorf("session show %s: %v: %s", id, err, strings.TrimSpace(string(stderr)))
 	}
 	info.Exists, info.Status, info.Substate, info.Group = true, res.Status, res.Substate, res.Group
+	info.Tool, info.Account, info.Command, info.Wrapper, info.ExtraArgs = res.Tool, res.Account, res.Command, res.Wrapper, res.ExtraArgs
 	return info, nil
 }
 

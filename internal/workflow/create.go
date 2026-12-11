@@ -73,18 +73,19 @@ type TaskSpec struct {
 	// Accounts is the account slot of each agent that runs on its own
 	// account, by label, frozen at creation so reruns use the same one.
 	Accounts map[string]string `json:"accounts,omitempty"`
-	// ClaudeConfigDir is the Claude config dir a new session of the
-	// workflow's group got at creation when it named no account: a Claude
-	// agent without an account runs only while that is still so.
-	ClaudeConfigDir string `json:"claude_config_dir,omitempty"`
-	// AccountDirs is the config dir each agent's account resolved to at
-	// creation, by accountKey(tool, account), the account "" for an agent
-	// without one: the agent runs only while it still resolves there.
-	AccountDirs map[string]string `json:"account_dirs,omitempty"`
-	// ClaudeCommand is the Claude command new sessions of the workflow's
-	// group ran at creation: a launcher of its own ("cdw") picks the
-	// account itself, so the agents run only while it is unchanged.
-	ClaudeCommand string `json:"claude_command,omitempty"`
+	// Launch is what decided each agent's account, config dir, provider
+	// and billing at creation (session.NewSessionLaunchIdentity), by
+	// accountKey(tool, account), the account "" for an agent without one:
+	// the agent runs only while a launch still resolves the same.
+	Launch map[string]map[string]string `json:"launch,omitempty"`
+	// ClaudeConfigDir, AccountDirs and ClaudeCommand are what a workflow
+	// created before Launch recorded; they are checked only for one
+	// without Launch. ClaudeConfigDir is the Claude config dir a new
+	// session of the group got without an account, AccountDirs the config
+	// dir of each account by accountKey, ClaudeCommand the Claude command.
+	ClaudeConfigDir string            `json:"claude_config_dir,omitempty"`
+	AccountDirs     map[string]string `json:"account_dirs,omitempty"`
+	ClaudeCommand   string            `json:"claude_command,omitempty"`
 	// Research is a research workflow's frozen input: the question
 	// verbatim, the depth and budget, and the sources it may use.
 	Research *ResearchSpec `json:"research,omitempty"`

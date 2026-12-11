@@ -45,6 +45,14 @@ type SessionInfo struct {
 	Status   string // running, waiting, idle, error, stopped, starting, queued
 	Substate string // interactive-menu, usage-limit, auth-401, ...
 	Group    string // the agent-deck group it is in now; "" when unknown
+	// What its next start runs, as agent-deck records it: the tool ("" when
+	// agent-deck did not say), the account, the command, the wrapper and
+	// the extra arguments.
+	Tool      string
+	Account   string
+	Command   string
+	Wrapper   string
+	ExtraArgs []string
 }
 
 // ErrSessionExists is returned by Launch when a session with the title
