@@ -393,7 +393,10 @@ in a fresh `docker run --rm` container of it: the checkout and the step's direct
 at their own paths, the repository's git directory and the plan's inputs read only, the
 user's uid and gid, no network unless the plan sets `"network": true`. A container left after
 a timeout is removed; one the runtime does not confirm gone counts as a survivor and keeps
-the leases. Exit codes 125 to 127 are the runtime's own and never a product verdict. The
+the leases. Exit codes 125 to 127 are the runtime's own and never a product verdict. Nor are
+137 and 143: the container was killed or stopped (SIGKILL, SIGTERM) before the suite ended, so
+its partial output is an `infrastructure_failure`, not lost coverage; a check whose
+`fail_exit_codes` lists the code keeps it a product failure, and a crash (134, 139) is one. The
 baseline, every cycle and the final gate run at least one Docker check with cases. The user's
 own `--check` and `--profile` checks run as given on this machine, in addition to them.
 
