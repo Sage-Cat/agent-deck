@@ -371,8 +371,8 @@ step the budget has no room for.
    uncertainty. Agreement between agents is not evidence. `answered` and `partial` need at
    least one confirmed or likely claim; the coverage of a subquestion cites only claims the
    answer makes, an answered one a confirmed or likely claim. With no supported claim the
-   outcome is `inconclusive`. Every significant contradiction the evidence records must be in
-   the synthesis under its id, explained (with its explanation) or unresolved, and named in
+   outcome is `inconclusive`. Contradictions need ids of their own. Every significant
+   contradiction the evidence records must be in the synthesis under its id, explained (with its explanation) or unresolved, and named in
    the answer's contradictions section; a synthesis that leaves one out is not accepted and
    runs once more, told why. A contradiction stays significant whatever a later report says,
    and one an earlier analysis found stays until a later report restates it.
@@ -423,11 +423,11 @@ its wave runs, `workflow retry <id> --step <attempt>` (or `r` on the job in the 
 again; later the lead decides whether to ask for it again. Other steps block. A researcher's
 valid report counts even when it is `blocked` (say, the only permitted source is unavailable):
 the analysis and the lead go on, and the run can end `inconclusive` with
-`information_unavailable`. A wave none of whose jobs gave a report blocks only when nothing
-was found before it (`workflow retry` runs its job again, when the budget has room); after
-evidence was found it is a finding like any other: the analysis and the lead go on, or, when
-the budget has no room for them, the synthesis answers from the earlier waves
-(`budget_exhausted`, naming the wave). A plan or a
+`information_unavailable`. Only a first wave none of whose jobs gave a report blocks
+(`workflow retry` runs its job again, when the budget has room). A later wave that gives
+nothing is a finding like any other: the analysis and the lead go on, or, when the budget has
+no room for them, the synthesis answers from the earlier waves, `inconclusive` when they
+found nothing (`budget_exhausted`, naming the wave). A plan or a
 decision of the lead that does not hold goes back to the lead once, then waits for the user.
 Pause, resume, cancel and restarts of the driver keep the jobs: a decision handled twice
 creates no second job, and a late report of a superseded attempt changes nothing.
