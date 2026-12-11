@@ -60,7 +60,15 @@ func LaunchArgs(spec LaunchSpec) []string {
 	args := []string{"launch", spec.Path, "-t", spec.Title, "--json"}
 	if spec.Parent != "" {
 		// --no-parent-dir: a step sees only its own checkout, never the lead's.
-		args = append(args, "--parent", spec.Parent, "--no-parent-dir", "--inherit-group", "--no-transition-notify", "--no-tag")
+		args = append(args, "--parent", spec.Parent, "--no-parent-dir", "--no-transition-notify", "--no-tag")
+		if spec.Group != "" {
+			// The group the workflow was created in, wherever the lead is
+			// now: the account and config dir the workflow checked are that
+			// group's.
+			args = append(args, "-g", spec.Group)
+		} else {
+			args = append(args, "--inherit-group")
+		}
 	} else {
 		args = append(args, "-g", spec.Group, "--no-parent")
 	}
@@ -169,6 +177,7 @@ func (s *AgentDeckSessions) Info(ctx context.Context, id string) (SessionInfo, e
 		ID       string `json:"id"`
 		Status   string `json:"status"`
 		Substate string `json:"substate"`
+		Group    string `json:"group"`
 		Code     string `json:"code"`
 	}
 	if jerr := json.Unmarshal(LastJSONObject(stdout), &res); jerr != nil {
@@ -187,7 +196,7 @@ func (s *AgentDeckSessions) Info(ctx context.Context, id string) (SessionInfo, e
 	if err != nil || res.ID == "" {
 		return info, fmt.Errorf("session show %s: %v: %s", id, err, strings.TrimSpace(string(stderr)))
 	}
-	info.Exists, info.Status, info.Substate = true, res.Status, res.Substate
+	info.Exists, info.Status, info.Substate, info.Group = true, res.Status, res.Substate, res.Group
 	return info, nil
 }
 

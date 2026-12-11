@@ -44,6 +44,7 @@ type SessionInfo struct {
 	Exists   bool
 	Status   string // running, waiting, idle, error, stopped, starting, queued
 	Substate string // interactive-menu, usage-limit, auth-401, ...
+	Group    string // the agent-deck group it is in now; "" when unknown
 }
 
 // ErrSessionExists is returned by Launch when a session with the title

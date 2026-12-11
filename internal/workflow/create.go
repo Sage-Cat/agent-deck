@@ -77,10 +77,14 @@ type TaskSpec struct {
 	// workflow's group got at creation when it named no account: a Claude
 	// agent without an account runs only while that is still so.
 	ClaudeConfigDir string `json:"claude_config_dir,omitempty"`
-	// AccountDirs is the config dir each named account of an agent
-	// resolved to at creation, by accountKey(tool, account): the agent
-	// runs on that account only while its name still points there.
+	// AccountDirs is the config dir each agent's account resolved to at
+	// creation, by accountKey(tool, account), the account "" for an agent
+	// without one: the agent runs only while it still resolves there.
 	AccountDirs map[string]string `json:"account_dirs,omitempty"`
+	// ClaudeCommand is the Claude command new sessions of the workflow's
+	// group ran at creation: a launcher of its own ("cdw") picks the
+	// account itself, so the agents run only while it is unchanged.
+	ClaudeCommand string `json:"claude_command,omitempty"`
 	// Research is a research workflow's frozen input: the question
 	// verbatim, the depth and budget, and the sources it may use.
 	Research *ResearchSpec `json:"research,omitempty"`

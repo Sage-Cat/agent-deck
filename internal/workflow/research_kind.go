@@ -229,7 +229,7 @@ func (c *Controller) createResearch(ctx context.Context, o CreateOptions, k Kind
 	}
 	specJSON, err := json.Marshal(TaskSpec{Goal: question, DoneWhen: o.DoneWhen, Kind: k.ID, Group: strings.TrimSpace(o.Group),
 		Accounts: accounts, ClaudeConfigDir: session.NewSessionClaudeConfigDir(group), AccountDirs: accountDirs(k, accounts, group),
-		Research: spec})
+		ClaudeCommand: newClaudeCommand(group), Research: spec})
 	if err != nil {
 		return nil, fmt.Errorf("encoding task spec: %w", err)
 	}
@@ -388,31 +388,30 @@ func accountKey(tool, account string) string {
 	return tool + ":" + account
 }
 
-// accountDir is the config dir a new session of tool on account starts
-// from, as its launch resolves it: Claude's through the same chain as a
-// session (the slot's config_dir, else the group's and below), Codex's
-// the slot's config_dir. "" for any other tool.
+// accountDir is the config dir a new session of tool on account ("" for
+// none) starts from, as its launch resolves it: Claude's through the same
+// chain as a session (the slot's config_dir, else the group's and below),
+// Codex's home (the slot's config_dir, else the profile's or the global
+// one). "" for any other tool.
 func accountDir(tool, account, group string) string {
 	switch {
 	case session.IsClaudeCompatible(tool):
 		return session.NewSessionClaudeConfigDirForAccount(group, account)
 	case session.IsCodexCompatible(tool):
-		cfg, err := session.LoadUserConfig()
-		if err != nil {
-			return ""
-		}
-		return cfg.GetProfileCodexConfigDir(account)
+		return session.NewSessionCodexHome(account)
 	}
 	return ""
 }
 
-// accountDirs records the config dir of every role's named account at
-// creation, so a name pointed at another directory later moves no step.
+// accountDirs records at creation the config dir every Claude or Codex
+// role starts from, with its account or without one, so a configuration
+// pointed elsewhere later moves no step.
 func accountDirs(k Kind, accounts map[string]string, group string) map[string]string {
 	out := map[string]string{}
 	for _, s := range append([]Slot{k.Lead, k.Analyst, k.Synthesizer, k.Auditor}, k.Peers...) {
-		if acct := accounts[s.Label]; acct != "" {
-			out[accountKey(s.Assignment.Tool, acct)] = accountDir(s.Assignment.Tool, acct, group)
+		tool := s.Assignment.Tool
+		if session.IsClaudeCompatible(tool) || session.IsCodexCompatible(tool) {
+			out[accountKey(tool, accounts[s.Label])] = accountDir(tool, accounts[s.Label], group)
 		}
 	}
 	if len(out) == 0 {
@@ -421,8 +420,8 @@ func accountDirs(k Kind, accounts map[string]string, group string) map[string]st
 	return out
 }
 
-// accountMoved says why a step of tool on a named account would now run
-// on another configuration than at creation, "" when it would not or
+// accountMoved says why a step of tool on account ("" for none) would now
+// run on another configuration than at creation, "" when it would not or
 // nothing was recorded for it (a workflow stored before AccountDirs).
 func accountMoved(dirs map[string]string, tool, account, group string) string {
 	was, ok := dirs[accountKey(tool, account)]
@@ -439,7 +438,48 @@ func accountMoved(dirs map[string]string, tool, account, group string) string {
 		}
 		return "config dir " + dir
 	}
+	if account == "" {
+		return fmt.Sprintf("new %s sessions now start from %s, and this workflow was created when they started from %s", tool, name(now), name(was))
+	}
 	return fmt.Sprintf("account %q now starts %s from %s, and this workflow was created when it started from %s", account, tool, name(now), name(was))
+}
+
+// newClaudeCommand is the Claude command a new session of group runs.
+func newClaudeCommand(group string) string {
+	return session.GetClaudeCommandForInstance(&session.Instance{Tool: "claude", GroupPath: group})
+}
+
+// claudeCommandMoved says why a Claude step on account ("" for none)
+// cannot run as the workflow was created, "" when it can: a launcher
+// command of its own picks the account itself, so a named account cannot
+// hold under one, and a command that became or stopped being a launcher
+// since creation would move the step to another account.
+func claudeCommandMoved(was, account, group string) string {
+	now := newClaudeCommand(group)
+	if was != "" && now != was && (!session.PlainClaudeCommand(now) || !session.PlainClaudeCommand(was)) {
+		return fmt.Sprintf("new Claude sessions now run the command %q, and this workflow was created when they ran %q", now, was)
+	}
+	if account != "" && !session.PlainClaudeCommand(now) {
+		return fmt.Sprintf("the Claude command %q is a launcher that picks the account itself, so account %q cannot hold", now, account)
+	}
+	return ""
+}
+
+// roleMoved says why a step of tool on account would start on another
+// account or config dir than the workflow was created with in group, ""
+// when it would not.
+func roleMoved(spec TaskSpec, tool, account, group string) string {
+	why := ""
+	if account == "" && tool == "claude" {
+		why = claudeAccountMoved(group, spec.ClaudeConfigDir)
+	}
+	if why == "" {
+		why = accountMoved(spec.AccountDirs, tool, account, group)
+	}
+	if why == "" && session.IsClaudeCompatible(tool) {
+		why = claudeCommandMoved(spec.ClaudeCommand, account, group)
+	}
+	return why
 }
 
 // --- the run ----------------------------------------------------------------
@@ -536,32 +576,47 @@ func (c *Controller) startResearch(ctx context.Context, k Kind, w *Workflow, t *
 	if a.Role != RoleLead && lead == "" {
 		return false, c.noteWaiting(a, "waiting for the lead's session")
 	}
-	if a.Role != RoleLead {
+	if a.Role == RoleLead && lead == "" && a.PrevAttemptID != "" {
+		// A lead whose launch got no answer may have started all the same:
+		// the retry sends its step to that session instead of adopting it
+		// without a message.
+		id, found, err := c.Sessions.Find(ctx, a.SessionTitle)
+		if err != nil {
+			return false, fmt.Errorf("looking for session %s: %w", a.SessionTitle, err)
+		}
+		if found {
+			lead = id
+		}
+	}
+	var leadInfo SessionInfo
+	if lead != "" {
 		info, err := c.Sessions.Info(ctx, lead)
 		if err != nil {
 			return false, err
 		}
-		if !info.Exists {
+		if !info.Exists && a.Role != RoleLead {
 			return true, c.blockAttempt(w, a, ExecBlocked, errLeadDeleted.Error())
 		}
+		leadInfo = info
 	}
-	if a.Role != RoleLead || lead == "" {
-		// A new session: a default, a config dir or an account's config
-		// dir set since creation would move this step onto another account.
-		spec, err := t.Spec()
-		if err != nil {
-			return false, err
+	// A default, a config dir, an account's config dir or a Claude
+	// launcher set since creation would move this step onto another
+	// account: a new session starts in the workflow's group, a step sent
+	// to the lead runs in the lead's session wherever it is now.
+	spec, err := t.Spec()
+	if err != nil {
+		return false, err
+	}
+	group, why := leadGroup(w, t), ""
+	if a.Role == RoleLead && lead != "" && leadInfo.Group != "" && leadInfo.Group != group {
+		if why = roleMoved(spec, a.Assignment.Tool, a.Assignment.Account, leadInfo.Group); why != "" {
+			why = fmt.Sprintf("the lead's session was moved to group %q, where %s", leadInfo.Group, why)
 		}
-		why := ""
-		switch {
-		case a.Assignment.Account != "":
-			why = accountMoved(spec.AccountDirs, a.Assignment.Tool, a.Assignment.Account, leadGroup(w, t))
-		case a.Assignment.Tool == "claude":
-			why = claudeAccountMoved(leadGroup(w, t), spec.ClaudeConfigDir)
-		}
-		if why != "" {
-			return true, c.blockAttempt(w, a, ExecBlocked, why+"; it does not change accounts: undo that change and retry, or cancel")
-		}
+	} else {
+		why = roleMoved(spec, a.Assignment.Tool, a.Assignment.Account, group)
+	}
+	if why != "" {
+		return true, c.blockAttempt(w, a, ExecBlocked, why+"; it does not change accounts: undo that change and retry, or cancel")
 	}
 	if err := os.MkdirAll(a.Workspace, 0o755); err != nil {
 		return true, c.blockAttempt(w, a, ExecBlocked, "preparing the step's directory: "+err.Error())
@@ -570,6 +625,9 @@ func (c *Controller) startResearch(ctx context.Context, k Kind, w *Workflow, t *
 		job := run.byID[researchRef(a)]
 		if job == nil {
 			return true, c.blockAttempt(w, a, ExecBlocked, "its research job "+researchRef(a)+" is missing; cancel the workflow")
+		}
+		if wait := c.researcherWait(ctx, run.spec.Budget, atts, a); wait != "" {
+			return false, c.noteWaiting(a, wait)
 		}
 		if job.Request.Active {
 			if wait, err := c.takeDeviceLeases(w, a, job); err != nil || wait != "" {
@@ -592,30 +650,56 @@ func (c *Controller) startResearch(ctx context.Context, k Kind, w *Workflow, t *
 		return c.sendLead(ctx, w, a, lead, path)
 	}
 	ls := LaunchSpec{Path: a.Workspace, Tool: a.Assignment.Tool, Account: a.Assignment.Account, Model: a.Assignment.Model,
-		Effort: a.Assignment.Effort, MessageFile: path, Parent: lead, ReadOnly: true}
+		Effort: a.Assignment.Effort, MessageFile: path, Parent: lead, Group: group, ReadOnly: true}
 	if session.IsClaudeCompatible(ls.Tool) {
-		ls.ReadDirs = c.researchReadDirs(w, run.spec)
+		ls.ReadDirs, _ = c.researchReadDirs(w, run, a)
 	}
 	if a.Role == RoleLead {
-		ls.Parent, ls.Group = "", leadGroup(w, t)
+		ls.Parent = ""
 	}
 	return c.dispatch(ctx, w, a, ls)
 }
 
 // researchReadDirs are the directories a read-only Claude step reads
-// besides its own: the workflow's files, the directory the research
-// started from and the sources the user named, a document by its
-// directory. One that is gone is left out: Claude does not start with it.
-func (c *Controller) researchReadDirs(w *Workflow, spec *ResearchSpec) []string {
-	paths := []string{filepath.Join(c.Root, w.ID)}
-	if spec != nil {
-		paths = append(paths, spec.Directory)
-		for _, r := range spec.Repos {
-			paths = append(paths, r.Path)
-		}
-		paths = append(paths, spec.Paths...)
+// besides its own, a document by its directory; one that is gone is left
+// out, as Claude does not start with it. A researcher reads the question
+// and the sources the user named: the directory the research started
+// from, the repositories and the paths, never the workflow's own files
+// (the lead's plan with its hypotheses, the other jobs, the evidence). In
+// the first wave a source that holds the workflow's files is left out
+// too, and returned in left. Every other step reads the workflow's files
+// as well.
+func (c *Controller) researchReadDirs(w *Workflow, run *researchRun, a *Attempt) (dirs, left []string) {
+	own := filepath.Join(c.Root, w.ID)
+	var paths []string
+	if a.Role == RoleResearcher {
+		paths = append(paths, filepath.Join(c.researchDir(w), "context"))
+	} else {
+		paths = append(paths, own)
 	}
-	var dirs []string
+	firstWave := false
+	if job := run.byID[researchRef(a)]; a.Role == RoleResearcher && job != nil {
+		firstWave = job.Wave == 1
+	}
+	if spec := run.spec; spec != nil {
+		var sources []string
+		sources = append(sources, spec.Directory)
+		for _, r := range spec.Repos {
+			sources = append(sources, r.Path)
+		}
+		sources = append(sources, spec.Paths...)
+		for _, p := range sources {
+			if firstWave && filepath.IsAbs(p) {
+				if rel, err := filepath.Rel(p, own); err == nil && filepath.IsLocal(rel) {
+					if !slices.Contains(left, p) {
+						left = append(left, p)
+					}
+					continue
+				}
+			}
+			paths = append(paths, p)
+		}
+	}
 	for _, p := range paths {
 		fi, err := os.Stat(p)
 		if err != nil || !filepath.IsAbs(p) {
@@ -628,7 +712,40 @@ func (c *Controller) researchReadDirs(w *Workflow, spec *ResearchSpec) []string 
 			dirs = append(dirs, p)
 		}
 	}
-	return dirs
+	return dirs, left
+}
+
+// researcherWait says why a researcher must wait before it starts, "" when
+// it may: at most max_parallel researcher sessions work at once, and a
+// session counts until it is known to be stopped. A running step counts;
+// so does one that failed or was cancelled while its session could not be
+// stopped (a rerun's predecessor, a job the user retries), which this
+// stops again on every pass, and a blocked one whose session is not gone.
+func (c *Controller) researcherWait(ctx context.Context, b ResearchBudget, atts []*Attempt, a *Attempt) string {
+	var busy []string
+	for _, p := range atts {
+		if p.ID == a.ID || p.Role != RoleResearcher {
+			continue
+		}
+		switch p.ExecState {
+		case ExecQueued, ExecFinished:
+			continue
+		case ExecFailed, ExecCancelled:
+			if c.stepGone(ctx, p) || c.stopStep(ctx, p) {
+				continue
+			}
+		case ExecBlocked:
+			if c.stepGone(ctx, p) {
+				continue
+			}
+		}
+		busy = append(busy, p.ID)
+	}
+	if len(busy) < max(b.MaxParallel, 1) {
+		return ""
+	}
+	return fmt.Sprintf("waiting for a researcher's place: at most %d run at once, and the sessions of %s are not known to be stopped",
+		b.MaxParallel, strings.Join(busy, ", "))
 }
 
 // deviceResource is the lease of a machine or device.
@@ -1260,8 +1377,13 @@ func admission(b ResearchBudget, run *researchRun, atts []*Attempt, wave int) (i
 		n, why = left, fmt.Sprintf("%d of the budget's %d jobs are left", left, b.MaxJobs)
 	}
 	// The wave, its analysis and the lead's decision, then the synthesis
-	// and every audit round that may still come.
+	// and every audit round that may still come. The analysis and the
+	// decision give way to one job: without a job they have nothing to
+	// work on, and the synthesis comes first when they do not fit.
 	if steps := b.MaxSteps - len(atts) - 2 - reserveLeft(b, atts); steps < n {
+		if steps < 1 {
+			steps = min(1, b.MaxSteps-len(atts)-reserveLeft(b, atts))
+		}
 		n, why = max(0, steps), fmt.Sprintf("the budget's %d steps are needed for the synthesis and its audits", b.MaxSteps)
 	}
 	return n, why

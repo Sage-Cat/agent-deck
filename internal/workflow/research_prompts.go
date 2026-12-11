@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/asheshgoplani/agent-deck/internal/atomicfile"
+	"github.com/asheshgoplani/agent-deck/internal/session"
 )
 
 // Prompts of the research kind. Each step gets files, never another
@@ -318,6 +319,10 @@ func (c *Controller) researcherPrompt(b *strings.Builder, w *Workflow, run *rese
 	fmt.Fprintf(b, "You are a researcher of this workflow: %s. Your job, with the sources you may use: %s (job %s, wave %d).\n\n", researchRoleName(job.Role), jobPath, job.ID, job.Wave)
 	if job.Wave == 1 {
 		b.WriteString("You work independently: you see no plan, no hypothesis and no other researcher's findings, and nobody sees yours until the wave ends. Investigate the job as stated; do not try to confirm any expected answer.\n\n")
+		fmt.Fprintf(b, "Do not open this workflow's own files under %s besides the question and your step directory: they hold the plan and the other jobs.\n\n", filepath.Join(c.Root, w.ID))
+		if _, left := c.researchReadDirs(w, run, a); len(left) > 0 && session.IsClaudeCompatible(a.Assignment.Tool) {
+			fmt.Fprintf(b, "The source %s holds this workflow's own files, so this first-wave step does not get it: work from the other sources, and name it among your limitations.\n\n", strings.Join(left, ", "))
+		}
 	} else {
 		fmt.Fprintf(b, "This is a targeted job: its trigger, why it matters and what would resolve it are in the job file.%s Look as hard for what would refute the trigger's reading as for what would confirm it.\n\n",
 			map[bool]string{true: " The earlier evidence it rests on: " + inputs + ".", false: ""}[inputs != ""])
@@ -344,7 +349,7 @@ Write %s, then stop:
  "searches": [{"query": "...", "where": "...", "outcome": "results|no_results|unavailable|denied|not_configured", "note": ""}],
  "limitations": ["..."], "alternatives": ["<alternative explanations>"], "unresolved": ["..."]}
 
-List every source you tried, the ones you could not reach too, with the reason as their access. An observation rests on a source you read. Status "incomplete" when you covered only part of the job, saying what in summary; "blocked" when you could not work at all.
+List every source you tried, the ones you could not reach too, with the reason as their access. An observation rests on a source you read. Its target is the machine or device you observed, one the research names, and stays empty for anything else. Status "incomplete" when you covered only part of the job, saying what in summary; "blocked" when you could not work at all.
 `, researchRules(a, active), report, w.ID, a.ID)
 	return nil
 }
