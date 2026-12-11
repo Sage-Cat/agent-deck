@@ -337,6 +337,15 @@ func planProblems(w *Workflow, ct AcceptanceContract, plan TestPlan, user []Plan
 			}
 		}
 	}
+	if need[GateDevice] > 0 {
+		identity := false
+		for _, c := range all {
+			identity = identity || (c.runsIn(GateDevice) && c.Identity)
+		}
+		if !identity {
+			add("no check of the device gate proves the build the device runs: one sets identity: true and prints %s<commit id>", BuildMarker)
+		}
+	}
 	for _, g := range []string{GateBaseline, "cycle1", "cycle2", "cycle3", GateFinal} {
 		docker := false
 		for _, c := range all {
