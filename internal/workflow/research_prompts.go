@@ -300,11 +300,34 @@ func (c *Controller) researcherPrompt(b *strings.Builder, w *Workflow, run *rese
 			Evidence []LedgerEvidence `json:"evidence"`
 			Sources  []LedgerSource   `json:"sources"`
 		}{[]LedgerEvidence{}, []LedgerSource{}}
-		srcs := map[string]bool{}
+		// An interpretation comes with what it rests on: the observations
+		// under it, their sources and the originals those copy.
+		want, srcs := map[string]bool{}, map[string]bool{}
+		for _, id := range job.Request.Inputs {
+			want[id] = true
+		}
+		for grew := true; grew; {
+			grew = false
+			for _, e := range l.Evidence {
+				if !want[e.ID] {
+					continue
+				}
+				srcs[e.Source] = srcs[e.Source] || e.Source != ""
+				for _, id := range e.Based {
+					if !want[id] {
+						want[id], grew = true, true
+					}
+				}
+			}
+		}
+		for _, s := range l.Sources {
+			if srcs[s.ID] && s.Original != "" {
+				srcs[s.Original] = true
+			}
+		}
 		for _, e := range l.Evidence {
-			if contains(job.Request.Inputs, e.ID) {
+			if want[e.ID] {
 				in.Evidence = append(in.Evidence, e)
-				srcs[e.Source] = true
 			}
 		}
 		for _, s := range l.Sources {
