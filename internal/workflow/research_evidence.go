@@ -705,8 +705,9 @@ func jobDedupeKey(r JobRequest) string {
 	return hex.EncodeToString(sum[:16])
 }
 
-// jobSourceKey is a job's source in one form: a path cleaned with its case
-// kept, a URL with its scheme and host in lower case and the rest kept,
+// jobSourceKey is a job's source in one form: a URL with its scheme and
+// host in lower case and the rest kept; a path (one with a separator, from
+// home, or a file name with an extension) cleaned with its case kept;
 // anything else (a word such as "web") by norm.
 func jobSourceKey(s string, norm func(string) string) string {
 	t := strings.TrimSpace(s)
@@ -714,7 +715,8 @@ func jobSourceKey(s string, norm func(string) string) string {
 		u.Scheme, u.Host = strings.ToLower(u.Scheme), strings.ToLower(u.Host)
 		return u.String()
 	}
-	if strings.HasPrefix(t, "/") || strings.HasPrefix(t, "~") || strings.HasPrefix(t, "./") || strings.HasPrefix(t, "../") {
+	fileName := !strings.ContainsAny(t, " \t") && len(filepath.Ext(t)) > 1
+	if strings.ContainsAny(t, "/\\") || strings.HasPrefix(t, "~") || fileName {
 		return filepath.Clean(t)
 	}
 	return norm(t)
