@@ -258,7 +258,7 @@ func (i *Instance) buildShellPassthroughCommand(baseCommand string) string {
 		// account-switcher command with an explicit config_dir (CodeRabbit
 		// review, PR #1821).
 		claudeCmd := GetClaudeCommandForInstance(i)
-		hasCustomClaudeCommand := claudeCmd != "claude"
+		hasCustomClaudeCommand := !PlainClaudeCommand(claudeCmd)
 		configDirPrefix := ""
 		if !hasCustomClaudeCommand && IsClaudeConfigDirExplicitForInstance(i) {
 			configDir := i.applyWorkerScratchOverride(GetClaudeConfigDirForInstance(i))
@@ -528,6 +528,13 @@ func (i *Instance) applyWrapper(command string) (string, error) {
 	}
 	if wrapper == "" {
 		return command, nil
+	}
+	if i.ReadOnly() {
+		// A read-only session's restriction is in its command: a wrapper
+		// must run that command and add no bypass of its own.
+		if err := ReadOnlyWrapperProblem(i.Tool, wrapper); err != nil {
+			return "", err
+		}
 	}
 	if strings.Contains(wrapper, wrapperPlaceholder) {
 		return substituteWrapperCommand(wrapper, command), nil

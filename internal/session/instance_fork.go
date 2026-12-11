@@ -226,7 +226,7 @@ func (i *Instance) buildClaudeForkCommandForTarget(target *Instance, opts *Claud
 	// start; anything else falls back to the literal "claude" binary. The #1822 F3
 	// custom-command gate then applies exactly as in buildClaudeCommandWithMessage.
 	claudeCmd := forkClaudeCommand(target)
-	bashExportPrefix := target.buildBashExportPrefix(claudeCmd != "claude")
+	bashExportPrefix := target.buildBashExportPrefix(!PlainClaudeCommand(claudeCmd))
 
 	// If no options provided, use defaults from config
 	if opts == nil {
@@ -291,7 +291,9 @@ func (i *Instance) buildClaudeForkCommandForTarget(target *Instance, opts *Claud
 // VAR=value prefixes) is an executable, else the literal "claude". An alias
 // such as "cdw" does not exist in the non-interactive `bash -c` the fork runs
 // under. An SSH or sandboxed target runs the command elsewhere, where a local
-// lookup says nothing, so it keeps "claude".
+// lookup says nothing, so it keeps "claude". A command that runs the claude
+// binary itself with flags of its own ("claude --debug") is kept as it is,
+// as a fresh start runs it.
 //
 // The lookup runs in agent-deck's own environment and working directory, not
 // the pane's: the fork runs after `cd <workdir>`, and env_file and
@@ -309,7 +311,7 @@ func forkClaudeCommand(target *Instance) string {
 		return "claude"
 	}
 	cmd := GetClaudeCommandForInstance(target)
-	if cmd == "claude" {
+	if PlainClaudeCommand(cmd) { // the claude binary a fresh start runs too
 		return cmd
 	}
 	words, ok := shellwords.Split(cmd)

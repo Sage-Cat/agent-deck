@@ -86,7 +86,7 @@ func (i *Instance) buildClaudeCommandWithMessage(baseCommand, message string) st
 	// "claude" binary — #1822 F3: when claudeCmd is a custom alias like
 	// "cdw"/"cdp", the deck must not also export CLAUDE_CONFIG_DIR here, or
 	// it overrides the alias's own resolution of which account to use).
-	bashExportPrefix := i.buildBashExportPrefix(claudeCmd != "claude")
+	bashExportPrefix := i.buildBashExportPrefix(!PlainClaudeCommand(claudeCmd))
 
 	// Get options - either from instance or create defaults from config
 	opts := i.GetClaudeOptions()
@@ -566,7 +566,7 @@ func (i *Instance) ensureClaudeConfigDirEnv() {
 		return
 	}
 	// #1822 F3: a custom command alias handles CLAUDE_CONFIG_DIR itself.
-	if GetClaudeCommandForInstance(i) != "claude" {
+	if !PlainClaudeCommand(GetClaudeCommandForInstance(i)) {
 		i.clearClaudeConfigDirEnv()
 		return
 	}
@@ -1678,7 +1678,7 @@ func (i *Instance) buildClaudeResumeCommand() string {
 	// alias — the alias handles it itself. A per-session custom command is
 	// the same axis as the fresh-start custom-command path, so the F3 gate
 	// does not apply there (pass false), matching buildClaudeCommandWithMessage.
-	bashExportPrefix := i.buildBashExportPrefix(!customCommand && claudeCmd != "claude")
+	bashExportPrefix := i.buildBashExportPrefix(!customCommand && !PlainClaudeCommand(claudeCmd))
 
 	// Get per-session permission settings (falls back to config if not persisted)
 	opts := i.GetClaudeOptions()
