@@ -659,6 +659,16 @@ func TestResearch_Admission(t *testing.T) {
 	if n, why := admission(b, run, many, 2); n != 1 || !strings.Contains(why, "steps") {
 		t.Errorf("one step left before the reserve: %d %q", n, why)
 	}
+	// The analysis and the decision give way to one job, not to none.
+	for _, c := range []struct{ room, want int }{{2, 1}, {1, 1}, {0, 0}} {
+		atts := make([]*Attempt, b.MaxSteps-b.reserve()-c.room)
+		for i := range atts {
+			atts[i] = &Attempt{}
+		}
+		if n, _ := admission(b, run, atts, 2); n != c.want {
+			t.Errorf("%d steps before the reserve: %d jobs, want %d", c.room, n, c.want)
+		}
+	}
 }
 
 func TestDepthBudgets(t *testing.T) {
@@ -752,7 +762,7 @@ func TestResearch_InconclusiveIsAnOutcome(t *testing.T) {
 		r.Outcome = OutcomeInconclusive
 		r.Claims[0].Class, r.Coverage[0].Status = ClassHypothesis, "unanswered"
 	}
-	crew.audit = func(r *AuditReport, n int) { r.Checked = []string{} }
+	// The hypothesis cites evidence, so the audit still checks it.
 	w := h.createResearch(&ResearchOptions{Depth: DepthQuick})
 	w = h.run(w.ID, 80)
 	_, task, _, _ := h.c.load(w.ID)

@@ -987,7 +987,9 @@ func TestResearch_ClaudeStepsReadTheirSources(t *testing.T) {
 	if w = h.run(w.ID, 80); w.State != StateReady {
 		t.Fatalf("state %s: %s", w.State, w.Reason)
 	}
+	// A researcher reads the question, not the workflow's other files.
 	want := []string{filepath.Join(h.c.Root, w.ID), h.repo, docs, other, filepath.Join(h.repo, "notes")}
+	researcher := append([]string{filepath.Join(h.c.researchDir(w), "context")}, want[1:]...)
 	claude := 0
 	for _, l := range h.f.launches {
 		if l.Tool != "claude" {
@@ -997,8 +999,12 @@ func TestResearch_ClaudeStepsReadTheirSources(t *testing.T) {
 			continue
 		}
 		claude++
-		if !slices.Equal(l.ReadDirs, want) {
-			t.Errorf("%s reads %q, want %q", l.Title, l.ReadDirs, want)
+		w := want
+		if strings.Contains(l.Title, "-research-") {
+			w = researcher
+		}
+		if !slices.Equal(l.ReadDirs, w) {
+			t.Errorf("%s reads %q, want %q", l.Title, l.ReadDirs, w)
 		}
 	}
 	if claude == 0 {
