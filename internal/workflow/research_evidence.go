@@ -1199,16 +1199,16 @@ func checkAudit(r AuditReport, version string, claims []Claim, l Ledger) error {
 		return fmt.Errorf("the verdict is pass, yet it did not check claims %s itself: a pass verifies every claim that cites evidence", strings.Join(unchecked, ", "))
 	}
 	if len(unopened) > 0 {
-		return fmt.Errorf("the verdict is pass, yet for claims %s it reopened no source or evidence that supports them: what contradicts a claim, or evidence it does not rest on, does not verify it", strings.Join(unopened, ", "))
+		return fmt.Errorf("the verdict is pass, yet for claims %s it reopened no source or observation that supports them: open an observation a claim rests on (for an interpretation, one under it) or its source; an interpretation alone, what contradicts a claim, or evidence it does not rest on does not verify it", strings.Join(unopened, ", "))
 	}
 	return nil
 }
 
 // auditVerified reports whether an audit verified claim c: it checked the
-// claim itself and reopened evidence that supports it (that evidence, an
-// observation under it, or the source or original of one). Reopening only
-// what contradicts the claim, or evidence it does not rest on, verifies
-// nothing.
+// claim itself and reopened an observation that supports it (one it cites,
+// or one under an interpretation it cites) or the source or original of
+// one. Reopening only an interpretation, what contradicts the claim, or
+// evidence it does not rest on verifies nothing.
 func auditVerified(r AuditReport, c Claim, l Ledger) bool {
 	if !slices.Contains(r.Checked, c.ID) {
 		return false
@@ -1235,10 +1235,11 @@ func claimBasis(c Claim) Claim {
 	return basis
 }
 
-// claimGrounds are the ledger ids a claim rests on: the evidence it cites
-// (supporting or contradicting), the observations under an
-// interpretation, and the sources of those observations with the
-// originals they repeat.
+// claimGrounds are the ledger ids a claim rests on: the observations it
+// cites (supporting or contradicting) and those under an interpretation it
+// cites, and the sources of those observations with the originals they
+// repeat. An interpretation is a researcher's reading, not a ground of its
+// own.
 func claimGrounds(l Ledger, c Claim) map[string]bool {
 	ev := map[string]LedgerEvidence{}
 	for _, e := range l.Evidence {
@@ -1248,16 +1249,19 @@ func claimGrounds(l Ledger, c Claim) map[string]bool {
 	for _, s := range l.Sources {
 		orig[s.ID] = s.Original
 	}
-	out := map[string]bool{}
+	out, seen := map[string]bool{}, map[string]bool{}
 	var walk func(id string, depth int)
 	walk = func(id string, depth int) {
-		if out[id] || depth > 8 {
+		if seen[id] || depth > 8 {
 			return
 		}
-		out[id] = true
+		seen[id] = true
 		e, ok := ev[id]
 		if !ok {
 			return
+		}
+		if e.Kind != "interpretation" {
+			out[id] = true
 		}
 		for _, b := range e.Based {
 			walk(b, depth+1)
