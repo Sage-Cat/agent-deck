@@ -639,8 +639,10 @@ func TestResearch_Admission(t *testing.T) {
 	b, _ := DepthBudget(DepthDeep)
 	run := &researchRun{spec: &ResearchSpec{Budget: b}}
 	atts := []*Attempt{{}} // the plan
-	if n, _ := admission(b, run, atts, 1); n != b.MaxParallel {
-		t.Errorf("first wave %d, want %d", n, b.MaxParallel)
+	// max_parallel bounds the researchers at work, not the wave: the jobs
+	// of the budget make the first wave.
+	if n, _ := admission(b, run, atts, 1); n != b.MaxJobs {
+		t.Errorf("first wave %d, want %d", n, b.MaxJobs)
 	}
 	if n, why := admission(b, run, atts, b.MaxWaves+1); n != 0 || !strings.Contains(why, "waves") {
 		t.Errorf("past the last wave: %d %q", n, why)

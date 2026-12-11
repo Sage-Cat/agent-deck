@@ -296,32 +296,6 @@ func TestResearch_ARerunPastTheBudgetFailsTheJob(t *testing.T) {
 	}
 }
 
-// A retry the user asks for is held to the same budget.
-func TestResearch_ARetryPastTheBudgetIsRefused(t *testing.T) {
-	h, crew := newResearchHarness(t)
-	crew.jobs = crew.jobs[:1]
-	crew.silent["researcher/web"] = 3
-	w := h.createResearch(&ResearchOptions{Depth: DepthQuick, MaxRevisions: -1, MaxSteps: 6})
-	w = h.run(w.ID, 100)
-	if atts := h.attempts(w.ID); w.State != StateBlocked || len(atts) != 3 {
-		t.Fatalf("state %s: %s, %d steps: %v", w.State, w.Reason, len(atts), crew.seen)
-	}
-	// One more run still leaves room for the synthesis and its audit.
-	if _, err := h.c.Retry(context.Background(), w.ID, RetryOptions{}); err != nil {
-		t.Fatal(err)
-	}
-	if w = h.run(w.ID, 100); w.State != StateBlocked || len(h.attempts(w.ID)) != 4 {
-		t.Fatalf("after the first retry: state %s: %s", w.State, w.Reason)
-	}
-	_, err := h.c.Retry(context.Background(), w.ID, RetryOptions{})
-	if err == nil || !strings.Contains(err.Error(), "6 steps") {
-		t.Fatalf("retry past the budget: %v", err)
-	}
-	if atts := h.attempts(w.ID); len(atts) != 4 {
-		t.Errorf("%d steps after a refused retry", len(atts))
-	}
-}
-
 // --- a failed targeted wave ends on the evidence found before ----------------------
 
 // The targeted wave's only job gives no report twice. The first wave found
@@ -420,30 +394,6 @@ func TestResearch_AFailedWaveAfterOnlyBlockedReportsEndsInconclusive(t *testing.
 	res := h.researchResult(w)
 	if res.Outcome != OutcomeInconclusive || res.Stop.Code != StopBudget || !strings.Contains(res.Stop.Detail, "wave 2") {
 		t.Errorf("outcome %s, stop %+v", res.Outcome, res.Stop)
-	}
-}
-
-// The first wave gives nothing and the budget has no room to run its job
-// again: the block does not offer a retry the budget refuses.
-func TestResearch_AFailedFirstWavePastTheBudgetOffersNoRetry(t *testing.T) {
-	h, crew := newResearchHarness(t)
-	crew.jobs = crew.jobs[:1]
-	crew.silent["researcher/web"] = 3
-	w := h.createResearch(&ResearchOptions{Depth: DepthQuick, MaxRevisions: -1, MaxSteps: 6})
-	w = h.run(w.ID, 100)
-	if w.State != StateBlocked || !strings.Contains(w.Reason, "retry runs this job again") {
-		t.Fatalf("state %s: %s", w.State, w.Reason)
-	}
-	if _, err := h.c.Retry(context.Background(), w.ID, RetryOptions{}); err != nil {
-		t.Fatal(err)
-	}
-	w = h.run(w.ID, 100)
-	if w.State != StateBlocked || !strings.Contains(w.Reason, "no job of wave 1 gave a usable report") ||
-		strings.Contains(w.Reason, "retry runs") || !strings.Contains(w.Reason, "6 steps") {
-		t.Fatalf("state %s: %s", w.State, w.Reason)
-	}
-	if _, err := h.c.Retry(context.Background(), w.ID, RetryOptions{}); err == nil {
-		t.Error("the budget's refusal and the block disagree")
 	}
 }
 

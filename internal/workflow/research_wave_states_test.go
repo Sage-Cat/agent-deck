@@ -122,12 +122,24 @@ func TestResearch_WaveStateTransitions(t *testing.T) {
 		})
 	}
 	t.Run("no room in the budget", func(t *testing.T) {
-		h, _, _, w, web, _ := failingWave(t, &ResearchOptions{Depth: DepthQuick, MaxSteps: 11})
-		if !strings.Contains(w.Reason, "leave no room to run a job again") {
-			t.Fatalf("reason %q", w.Reason)
+		// No retry fits: the wave does not wait for one, the synthesis says
+		// what could not be found.
+		h, crew := newResearchHarness(t)
+		crew.findings = func(job *ResearchJob, a *Attempt, n int) *FindingsReport {
+			r := defaultFindings(job, a)
+			r.Sources[0].Access = "invalid"
+			return r
 		}
-		if _, err := h.c.Retry(context.Background(), w.ID, RetryOptions{Attempt: web.ID}); err == nil || !strings.Contains(err.Error(), "leave no room") {
-			t.Fatalf("retry: %v", err)
+		crew.synth = func(r *SynthesisReport, _ int) {
+			r.Outcome, r.Claims = OutcomeInconclusive, nil
+			r.Coverage[0].Status, r.Coverage[0].Claims = "unanswered", nil
+		}
+		crew.audit = func(r *AuditReport, _ int) { r.Checked, r.Reopened = nil, nil }
+		w := h.createResearch(&ResearchOptions{Depth: DepthQuick, MaxSteps: 11})
+		w = h.run(w.ID, 100)
+		res := h.researchResult(w)
+		if w.State != StateReady || res.Outcome != OutcomeInconclusive || res.Stop.Code != StopBudget || !strings.Contains(res.Stop.Detail, "no job of wave 1") {
+			t.Fatalf("state %s: %s; result %+v", w.State, w.Reason, res)
 		}
 	})
 	t.Run("pause and resume keep the block and its reason", func(t *testing.T) {
