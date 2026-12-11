@@ -1369,6 +1369,11 @@ func checkPlan(r ResearchPlanReport, spec *ResearchSpec) string {
 		if h := hypothesisIn(j.Question+"\n"+j.Scope, r.Hypotheses); h != "" {
 			return fmt.Sprintf("job %d gives the first wave hypothesis %s in its question or scope: state the job neutrally, so the first wave explores independently", i+1, h)
 		}
+		for _, src := range j.Sources {
+			if h := hypothesisIn(src, r.Hypotheses); h != "" {
+				return fmt.Sprintf("job %d spells hypothesis %s in its source %q: name only where to look, so the first wave explores independently", i+1, h, src)
+			}
+		}
 		for _, q := range j.Subquestions {
 			if !ids[q] {
 				return fmt.Sprintf("job %d serves subquestion %q, which the plan does not have", i+1, q)
@@ -1379,23 +1384,25 @@ func checkPlan(r ResearchPlanReport, spec *ResearchSpec) string {
 }
 
 // hypothesisIn is the id of the first hypothesis text names, by its id or
-// by its statement, "" when it names none. An id without a letter, or a
-// statement of fewer than three words, is too common to tell.
+// by its statement, "" when it names none. Words count whatever separates
+// them ("the-driver-resets" names "the driver resets"). An id without a
+// letter, or a statement of fewer than three words, is too common to tell.
 func hypothesisIn(text string, hs []PlanHypothesis) string {
-	norm := func(s string) string { return " " + strings.Join(strings.Fields(strings.ToLower(s)), " ") + " " }
-	words := norm(strings.Map(func(r rune) rune {
-		if unicode.IsLetter(r) || unicode.IsDigit(r) {
-			return r
-		}
-		return ' '
-	}, text))
-	plain := norm(text)
+	words := func(s string) string {
+		return " " + strings.Join(strings.Fields(strings.ToLower(strings.Map(func(r rune) rune {
+			if unicode.IsLetter(r) || unicode.IsDigit(r) {
+				return r
+			}
+			return ' '
+		}, s))), " ") + " "
+	}
+	in := words(text)
 	for _, h := range hs {
 		id := strings.TrimSpace(h.ID)
-		if strings.IndexFunc(id, unicode.IsLetter) >= 0 && strings.Contains(words, norm(id)) {
+		if strings.IndexFunc(id, unicode.IsLetter) >= 0 && strings.Contains(in, words(id)) {
 			return id
 		}
-		if st := norm(h.Statement); len(strings.Fields(st)) >= 3 && strings.Contains(plain, strings.TrimSpace(st)) {
+		if st := words(h.Statement); len(strings.Fields(st)) >= 3 && strings.Contains(in, strings.TrimSpace(st)) {
 			return id
 		}
 	}

@@ -254,7 +254,7 @@ Plan the research. Do not answer the question yet and do not research it yoursel
 - List the terminology and alternative search terms, in the languages the sources use.
 - State competing hypotheses, each with the evidence that would contradict it. For a causal question, list competing explanations; for a comparative one, the comparison criteria.
 - List the sources and tools you found available, and the completion criteria.
-- Ask for the first wave: at most %d jobs; every job it takes is one fewer for later, targeted waves. Each job gets the question file and its own job, nothing else: state each job's question and scope neutrally, without your preferred explanation or your hypotheses (neither their ids nor their statements), so the first wave explores independently. A first-wave job has only the fields below; a trigger, a reason or earlier evidence is for later waves, and the workflow does not pass them to the first.
+- Ask for the first wave: at most %d jobs; every job it takes is one fewer for later, targeted waves. Each job gets the question file and its own job, nothing else: state each job's question and scope neutrally, without your preferred explanation or your hypotheses (neither their ids nor their statements), so the first wave explores independently. Its sources say only where to look, each one token without spaces: a URL (https://…), a path (/path), a DOI (10.1000/x), a host (dut1) or an identifier (web, repository, ABC-123); a source the user named is written exactly as given. Never a search phrase or a statement: the researcher picks its own searches. A first-wave job has only the fields below; a trigger, a reason or earlier evidence is for later waves, and the workflow does not pass them to the first.
 The answer will be written in %s.
 
 %s
@@ -266,7 +266,7 @@ Write %s, then stop:
  "question": "<the question, verbatim>", "need": "...", "language": "...",
  "subquestions": [{"id": "Q1", "text": "...", "mandatory": true}], "terms": ["..."],
  "hypotheses": [{"id": "H1", "statement": "...", "disconfirming": "..."}], "criteria": ["..."], "sources": ["..."], "completion": ["..."], "limits": "...",
- "jobs": [{"role": "web|internal|code|runtime", "question": "...", "scope": "...", "sources": ["..."], "subquestions": ["Q1"], "targets": [], "active": false}]}
+ "jobs": [{"role": "web|internal|code|runtime", "question": "...", "scope": "...", "sources": ["<URL, path, DOI, host or identifier>"], "subquestions": ["Q1"], "targets": [], "active": false}]}
 
 Status "blocked" with your question in summary only when you need the user before anything can start.
 `, run.spec.Depth, bud.MaxWaves, bud.MaxParallel, bud.MaxJobs, bud.MaxSteps, bud.MaxRevisions, roles.String(), firstWave, language,

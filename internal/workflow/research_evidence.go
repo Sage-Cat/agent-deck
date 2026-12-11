@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // The evidence of a research workflow. Agents report what they found; the
@@ -726,8 +727,9 @@ func jobSourceKey(s string, norm func(string) string) string {
 
 // checkJobRequest checks one job the lead or the analyst asks for. A
 // targeted job must say what triggered it, why it matters and what would
-// resolve it; a runtime job may only reach the machines the user named,
-// and changes their state only when the user authorized changes.
+// resolve it; a first-wave job names its sources only by where to look
+// (sourceLocator); a runtime job may only reach the machines the user
+// named, and changes their state only when the user authorized changes.
 func checkJobRequest(j JobRequest, targeted bool, spec *ResearchSpec, evidence map[string]bool) error {
 	if !isResearcherRole(j.Role) {
 		return fmt.Errorf("role %q is not one of %s", j.Role, strings.Join(researcherRoles, ", "))
@@ -749,8 +751,15 @@ func checkJobRequest(j JobRequest, targeted bool, spec *ResearchSpec, evidence m
 				return fmt.Errorf("input %s is not in the evidence", id)
 			}
 		}
-	} else if len(j.Inputs) > 0 {
-		return fmt.Errorf("a job of the first wave gets no earlier findings")
+	} else {
+		if len(j.Inputs) > 0 {
+			return fmt.Errorf("a job of the first wave gets no earlier findings")
+		}
+		for _, src := range j.Sources {
+			if !sourceLocator(src, spec) {
+				return fmt.Errorf("its source %q is no locator: a first-wave source is one token without spaces that says where to look (web, repository, https://…, /path, 10.1000/x, dut1, ABC-123) or a source the user named, written as given, never a search phrase or a statement, so the first wave explores independently", src)
+			}
+		}
 	}
 	if j.Role != ResearchRuntime && (len(j.Targets) > 0 || j.Active) {
 		return fmt.Errorf("only a runtime job has targets")
@@ -769,6 +778,51 @@ func checkJobRequest(j JobRequest, targeted bool, spec *ResearchSpec, evidence m
 		}
 	}
 	return nil
+}
+
+// sourceLocator reports whether s names only where to look: a URL, a path,
+// a DOI, a host or an identifier, with no words of a search phrase or a
+// statement in it, in plain text or encoded in a URL's path or query. A
+// source the user named counts as given, and a path under one by what it
+// adds.
+func sourceLocator(s string, spec *ResearchSpec) bool {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return false
+	}
+	if spec != nil {
+		named := append(slices.Concat(spec.Paths, spec.URLs, spec.Tickets, spec.Hosts), spec.Directory)
+		for _, r := range spec.Repos {
+			named = append(named, r.Path)
+		}
+		for _, n := range named {
+			if n = strings.TrimRight(strings.TrimSpace(n), "/"); n == "" {
+				continue
+			}
+			if s == n {
+				return true
+			}
+			if rest, ok := strings.CutPrefix(s, n+"/"); ok {
+				s = rest
+				break
+			}
+		}
+	}
+	parts := []string{s}
+	if u, err := url.Parse(s); err == nil && u.Scheme != "" {
+		parts = append(parts, u.Path, u.Fragment)
+		for k, vs := range u.Query() {
+			parts = append(append(parts, k), vs...)
+		}
+	} else if p, err := url.PathUnescape(s); err == nil {
+		parts = append(parts, p)
+	}
+	for _, p := range parts {
+		if strings.IndexFunc(p, unicode.IsSpace) >= 0 {
+			return false
+		}
+	}
+	return true
 }
 
 func containsFold(list []string, s string) bool {
