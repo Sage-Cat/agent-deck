@@ -83,8 +83,21 @@ func (c *Controller) Tick(ctx context.Context) error {
 		return err
 	}
 	var errs []error
+	// A cancelled workflow is only visited while it holds a lease that its
+	// cancel kept (releaseKeptLeases).
+	var leased map[string]bool
 	for _, w := range wfs {
-		if w.State == StateCancelled || w.State == StateFailed {
+		if w.State == StateCancelled && leased == nil {
+			leased = map[string]bool{}
+			leases, err := c.Store.View().Leases()
+			if err != nil {
+				return err
+			}
+			for _, l := range leases {
+				leased[l.WorkflowID] = true
+			}
+		}
+		if w.State == StateFailed || (w.State == StateCancelled && !leased[w.ID]) {
 			continue
 		}
 		if _, err := c.tickWorkflow(ctx, w.ID); err != nil {
@@ -166,6 +179,10 @@ func (c *Controller) step(ctx context.Context, id string) (bool, error) {
 	w, t, atts, err := c.load(id)
 	if err != nil {
 		return false, err
+	}
+	if w.State == StateCancelled && IsResearchKind(t.Kind) {
+		res, err := c.releaseKeptLeases(ctx, w, atts)
+		return len(res.Released) > 0, err
 	}
 	if w.State == StateCancelled || w.State == StateFailed {
 		return false, nil
