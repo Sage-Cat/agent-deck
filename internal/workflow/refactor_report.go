@@ -165,11 +165,7 @@ func (c *Controller) checkFinalEvidence(st *RefactorState, in *Integration, atts
 		case a.CandidateCommit != in.Commit || a.SnapshotID != in.SnapshotID:
 			add("the %s step %s judged %s, not the integrated commit %s", what, id, short(a.CandidateCommit), short(in.Commit))
 		case a.Role == RoleVerify:
-			sum, err := ReadVerificationSummary(filepath.Join(a.ArtifactsDir, SummaryFile), a)
-			if err == nil {
-				err = verifyReceipts(a.ArtifactsDir, sum)
-			}
-			if err != nil {
+			if err := recheckVerification(a); err != nil {
 				add("the evidence of the %s step %s no longer holds: %v", what, id, err)
 			}
 		}
@@ -190,24 +186,56 @@ func (c *Controller) checkFinalEvidence(st *RefactorState, in *Integration, atts
 	default:
 		add("the device gate is %s", st.Device.State)
 	}
-	if ba := byID(atts, st.Baseline.AttemptID); st.Baseline != nil && ba != nil {
-		sum, err := ReadVerificationSummary(filepath.Join(ba.ArtifactsDir, SummaryFile), ba)
-		if err == nil {
-			err = verifyReceipts(ba.ArtifactsDir, sum)
-		}
-		if err != nil {
+	if st.Baseline == nil {
+		// Reported above.
+	} else if ba := byID(atts, st.Baseline.AttemptID); ba != nil {
+		if err := recheckVerification(ba); err != nil {
 			add("the baseline's evidence no longer holds: %v", err)
+		}
+	}
+	// Each cycle passed on a candidate its checks ran on: that run's
+	// receipts must still be there and match their hashes.
+	for _, cy := range st.Cycles {
+		if cy.State != "passed" {
+			continue
+		}
+		var on *Attempt
+		for _, id := range cy.Verifications {
+			if a := byID(atts, id); a != nil && a.ExecState == ExecFinished && a.Verdict == AccAccepted && a.CandidateCommit == cy.PassedOn {
+				on = a
+			}
+		}
+		if on == nil {
+			add("cycle %d has no accepted check run on the candidate %s it passed on", cy.N, short(cy.PassedOn))
+		} else if err := recheckVerification(on); err != nil {
+			add("the evidence of cycle %d (step %s) no longer holds: %v", cy.N, on.ID, err)
 		}
 	}
 	return ct, plan, out
 }
 
+// recheckVerification reads a verifier step's summary again and checks
+// every receipt it names against its hash.
+func recheckVerification(a *Attempt) error {
+	sum, err := ReadVerificationSummary(filepath.Join(a.ArtifactsDir, SummaryFile), a)
+	if err != nil {
+		return err
+	}
+	return verifyReceipts(a.ArtifactsDir, sum)
+}
+
 // criteriaResults says how each criterion was shown on the integrated
 // commit, and which mandatory ones were not.
 func criteriaResults(ct AcceptanceContract, plan TestPlan, st *RefactorState, in *Integration, atts []*Attempt) ([]CriterionResult, []string) {
-	ran := map[string]GateCheck{}
-	for _, g := range append(append([]GateCheck{}, in.DockerChecks...), in.DeviceChecks...) {
-		ran[g.Name] = g
+	ran, docker, device := map[string]GateCheck{}, map[string]GateCheck{}, map[string]GateCheck{}
+	for _, g := range in.DockerChecks {
+		ran[g.Name], docker[g.Name] = g, g
+	}
+	for _, g := range in.DeviceChecks {
+		ran[g.Name], device[g.Name] = g, g
+	}
+	shows := func(g GateCheck, ok bool) bool {
+		return ok && (g.Class == ClassPassed || g.Class == ClassKnown || g.Class == ClassFlaky)
 	}
 	audited := map[string]string{}
 	if a := byID(atts, in.AuditAttempt); a != nil {
@@ -236,6 +264,22 @@ func criteriaResults(ct AcceptanceContract, plan TestPlan, st *RefactorState, in
 				case g.Class != ClassPassed && g.Class != ClassKnown && g.Class != ClassFlaky:
 					r.Result, r.Note = "not_shown", "check "+n+" is "+g.Class
 				}
+			}
+			// Each place the contract names must have shown it: a check in
+			// docker does not show what must hold on a device.
+			inDocker, onDevice := false, false
+			for _, n := range cv.Checks {
+				g, ok := docker[n]
+				inDocker = inDocker || (shows(g, ok) && strings.HasPrefix(g.Environment, EnvDocker+" "))
+				g, ok = device[n]
+				onDevice = onDevice || shows(g, ok)
+			}
+			switch {
+			case r.Result != "shown":
+			case shownIn(cr, WhereDocker) && !inDocker:
+				r.Result, r.Note = "not_shown", "no docker check showed it on the integrated commit"
+			case shownIn(cr, WhereDevice) && !onDevice:
+				r.Result, r.Note = "not_shown", "no device check showed it on the integrated commit"
 			}
 		case "review":
 			if audited[cr.ID] != "verified" {

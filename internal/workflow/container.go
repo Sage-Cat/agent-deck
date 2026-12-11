@@ -1,0 +1,82 @@
+package workflow
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"regexp"
+	"time"
+)
+
+// Container is how a check runs in a container: a fresh container of a
+// pinned image for every run, removed after it, with the checkout and the
+// attempt's artifacts mounted at their own paths (so placeholders and case
+// files resolve the same inside and out), the user's ids, and no network
+// unless the plan asks for it.
+type Container struct {
+	// Runtime is the program that starts the container; it takes docker's
+	// run, rm and container inspect commands.
+	Runtime string `json:"runtime"`
+	// Image is the pinned image: name@sha256:<digest> or sha256:<id>.
+	Image   string `json:"image"`
+	Network bool   `json:"network,omitempty"`
+	// ReadOnly are more host paths mounted read only at their own paths:
+	// the repository's git directory, the plan's inputs.
+	ReadOnly []string `json:"read_only,omitempty"`
+}
+
+var (
+	pinnedImageRE   = regexp.MustCompile(`^([^\s@]+@)?sha256:[0-9a-f]{64}$`)
+	containerNameRE = regexp.MustCompile(`[^A-Za-z0-9_.-]`)
+)
+
+// PinnedImage reports whether an image reference names exactly one image:
+// a digest, never a tag that can move.
+func PinnedImage(ref string) bool { return pinnedImageRE.MatchString(ref) }
+
+// containerName names a run's container after the attempt, the check and
+// the run, so it can be found and removed.
+func containerName(spec CheckRunSpec, c Check, kind string, run int) string {
+	return containerNameRE.ReplaceAllString(fmt.Sprintf("wfcheck-%s-%s-%s-%d", spec.AttemptID, c.Name, kind, run), "_")
+}
+
+// argv is the runtime command that runs cmd in a fresh container.
+func (ct *Container) argv(name string, spec CheckRunSpec, cmd []string) []string {
+	out := []string{ct.Runtime, "run", "--rm", "--init", "--name=" + name,
+		fmt.Sprintf("--user=%d:%d", os.Getuid(), os.Getgid()), "--env=HOME=/tmp"}
+	if !ct.Network {
+		out = append(out, "--network=none")
+	}
+	out = append(out, "--volume="+spec.Worktree+":"+spec.Worktree, "--volume="+spec.Artifacts+":"+spec.Artifacts)
+	for _, p := range ct.ReadOnly {
+		out = append(out, "--volume="+p+":"+p+":ro")
+	}
+	out = append(out, "--workdir="+spec.Worktree, ct.Image)
+	return append(out, cmd...)
+}
+
+// runtimeExit reports whether an exit code is the runtime's own: the
+// container could not be created (125), its command could not be run (126)
+// or was not found (127). None of them is a verdict on the product.
+func runtimeExit(code int) bool { return code == 125 || code == 126 || code == 127 }
+
+// containerRemoveWait bounds each runtime command of a removal.
+var containerRemoveWait = 30 * time.Second
+
+// remove removes a run's container after an abnormal end and reports
+// whether it still exists afterwards: its processes may still write to the
+// checkout. What the runtime says goes to the run's stderr log.
+func (ct *Container) remove(name string, log *os.File) bool {
+	run := func(args ...string) error {
+		ctx, cancel := context.WithTimeout(context.Background(), containerRemoveWait)
+		defer cancel()
+		// #nosec G204 -- the runtime and the name come from the workflow's own spec.
+		cmd := exec.CommandContext(ctx, ct.Runtime, args...)
+		cmd.Env = gitEnv()
+		cmd.Stdout, cmd.Stderr = log, log
+		return cmd.Run()
+	}
+	_ = run("rm", "--force", name)
+	return run("container", "inspect", name) == nil
+}

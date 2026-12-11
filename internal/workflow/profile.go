@@ -63,6 +63,9 @@ type Check struct {
 	// Signatures records a normalised signature of every failing run, so
 	// a failure can be told apart from another failure of the same check.
 	Signatures bool `toml:"signatures,omitempty" json:"signatures,omitempty"`
+	// Container runs the check in a fresh container instead of on this
+	// machine. A workflow sets it from its plan; a profile file cannot.
+	Container *Container `toml:"-" json:"container,omitempty"`
 }
 
 var checkNameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)

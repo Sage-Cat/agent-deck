@@ -36,6 +36,10 @@ type Controller struct {
 	// TurnGrace is how long after dispatch a finished turn without a report
 	// is still taken as start-up rather than "stopped without a report".
 	TurnGrace time.Duration
+	// ContainerRuntime is the program that runs a refactoring workflow's
+	// docker checks in their pinned image (default "docker"); it takes
+	// docker's run flags.
+	ContainerRuntime string
 	// CancelWait is how long Cancel waits for a stopped verifier's summary
 	// before it keeps the verifier's leases (default 15s).
 	CancelWait time.Duration

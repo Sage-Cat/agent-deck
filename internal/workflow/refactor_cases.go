@@ -50,18 +50,22 @@ func validCases(s string) error {
 const maxSignatureLines = 60
 
 var (
-	sigDuration = regexp.MustCompile(`\(\d+(\.\d+)?m?s\)`)
-	sigHex      = regexp.MustCompile(`0x[0-9a-fA-F]+`)
-	sigTemp     = regexp.MustCompile(`/tmp/[^\s:'"]*`)
-	sigTime     = regexp.MustCompile(`\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:?\d{2})?`)
-	sigDigits   = regexp.MustCompile(`\d+`)
-	sigSpace    = regexp.MustCompile(`\s+`)
+	sigTime      = regexp.MustCompile(`\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:?\d{2})?`)
+	sigDuration  = regexp.MustCompile(`\b(\d+(\.\d+)?(ns|µs|us|ms|s|m|h))+\b`)
+	sigHex       = regexp.MustCompile(`0x[0-9a-fA-F]+`)
+	sigTemp      = regexp.MustCompile(`/tmp/[^\s:'"]*`)
+	sigGoroutine = regexp.MustCompile(`\bgoroutine \d+`)
+	sigPID       = regexp.MustCompile(`\bpid[ =:]?\d+`)
+	sigPort      = regexp.MustCompile(`\b(127\.0\.0\.1|localhost|\[::1\]):\d+`)
+	sigSpace     = regexp.MustCompile(`\s+`)
 )
 
-// failureSignature is a stable identity of a failure: its output with
-// times, durations, addresses, temporary paths and numbers taken out, so
-// the same failure on another run compares equal and another one does not.
-// It identifies a failure; it proves nothing about its cause.
+// failureSignature is a stable identity of a failure: its output with only
+// what changes from run to run taken out (times, durations, addresses,
+// temporary paths, goroutine and process ids, local ports), so the same
+// failure on another run compares equal. Every other value stays: a test
+// that fails with 403 where it failed with 503 fails otherwise. It
+// identifies a failure; it proves nothing about its cause.
 func failureSignature(lines []string) string {
 	var keep []string
 	for _, l := range lines {
@@ -70,10 +74,12 @@ func failureSignature(lines []string) string {
 			continue
 		}
 		l = sigTime.ReplaceAllString(l, "T")
-		l = sigDuration.ReplaceAllString(l, "(D)")
+		l = sigDuration.ReplaceAllString(l, "D")
 		l = sigHex.ReplaceAllString(l, "0xH")
 		l = sigTemp.ReplaceAllString(l, "/tmp/P")
-		l = sigDigits.ReplaceAllString(l, "N")
+		l = sigGoroutine.ReplaceAllString(l, "goroutine N")
+		l = sigPID.ReplaceAllString(l, "pid N")
+		l = sigPort.ReplaceAllString(l, "$1:PORT")
 		l = sigSpace.ReplaceAllString(l, " ")
 		keep = append(keep, l)
 		if len(keep) == maxSignatureLines {

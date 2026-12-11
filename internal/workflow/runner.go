@@ -67,6 +67,10 @@ type Receipt struct {
 	// Signature is the normalised signature of a failing run, for a check
 	// that records signatures.
 	Signature string `json:"failure_signature,omitempty"`
+	// Image and Container are the image and the container a containerised
+	// run used.
+	Image     string `json:"image,omitempty"`
+	Container string `json:"container,omitempty"`
 }
 
 // RunRef points at one receipt from a summary.
@@ -331,6 +335,10 @@ func runOne(ctx context.Context, spec CheckRunSpec, c Check, dir, kind string, r
 		Check: c.Name, Kind: kind, Run: run, Argv: expand(argv, spec, buildDir), Cwd: spec.Worktree,
 		StdoutPath: filepath.Join(runDir, "stdout.log"), StderrPath: filepath.Join(runDir, "stderr.log"),
 	}
+	if ct := c.Container; ct != nil {
+		r.Image, r.Container = ct.Image, containerName(spec, c, kind, run)
+		r.Argv = ct.argv(r.Container, spec, r.Argv)
+	}
 	stdout, err := os.Create(r.StdoutPath)
 	if err != nil {
 		return r, RunRef{}, fmt.Errorf("creating stdout log: %w", err)
@@ -342,11 +350,19 @@ func runOne(ctx context.Context, spec CheckRunSpec, c Check, dir, kind string, r
 	}
 	r.StartedAt = time.Now().UTC()
 	r.ExitCode, r.Signal, r.TimedOut, r.StartError, r.Survivors = execGroup(ctx, r.Argv, r.Cwd, timeout, stdout, stderr)
+	runtimeFailed := c.Container != nil && runtimeExit(r.ExitCode)
+	if c.Container != nil && (r.StartError != "" || r.Survivors || r.TimedOut || r.Signal != "" || runtimeFailed) {
+		// Killing the runtime's client does not stop its container: remove
+		// it, and count one that stays as a survivor.
+		if c.Container.remove(r.Container, stderr) {
+			r.Survivors = true
+		}
+	}
 	r.FinishedAt = time.Now().UTC()
 	stdout.Close()
 	stderr.Close()
 	switch {
-	case r.StartError != "", r.Survivors:
+	case r.StartError != "", r.Survivors, runtimeFailed:
 		r.Outcome = OutcomeInfra
 	case r.TimedOut:
 		r.Outcome = OutcomeTimeout

@@ -56,7 +56,7 @@ func userChecks(p Profile) []PlanCheck {
 	var out []PlanCheck
 	for _, c := range p.Checks {
 		pc := PlanCheck{Name: c.Name, Argv: c.Argv, Timeout: c.Timeout, Cases: c.Cases, Repeat: c.Repeat, PassRule: c.PassRule,
-			FailExitCodes: c.FailExitCodes, Resources: c.Resources, Preflight: c.Preflight, Environment: "host", Source: "user"}
+			FailExitCodes: c.FailExitCodes, Resources: c.Resources, Preflight: c.Preflight, Environment: EnvHost, Source: "user"}
 		phases := c.Phases
 		if len(phases) == 0 {
 			phases = []string{"baseline", "verify", "final_verify"}
@@ -105,11 +105,56 @@ func gateChecks(plan TestPlan, user []PlanCheck, gate string) []PlanCheck {
 func gateProfile(plan TestPlan, user []PlanCheck, gate string) Profile {
 	p := Profile{Name: "refactoring-" + gate}
 	for _, c := range gateChecks(plan, user, gate) {
-		p.Checks = append(p.Checks, Check{Name: c.Name, Argv: c.Argv, Timeout: c.Timeout, Phases: []string{"verify"},
+		ch := Check{Name: c.Name, Argv: c.Argv, Timeout: c.Timeout, Phases: []string{"verify"},
 			Resources: c.Resources, Preflight: c.Preflight, Repeat: c.Repeat, PassRule: c.PassRule, FailExitCodes: c.FailExitCodes,
-			Cases: c.Cases, Signatures: true})
+			Cases: c.Cases, Signatures: true}
+		if c.Environment == EnvDocker {
+			ch.Container = &Container{Image: c.Image, Network: c.Network}
+		}
+		p.Checks = append(p.Checks, ch)
 	}
 	return p
+}
+
+// Where a plan check runs.
+const (
+	EnvDocker = "docker"
+	EnvDevice = "device"
+	EnvHost   = "host"
+)
+
+// checkEnvironment is where a check ran, as a gate records it and a known
+// baseline failure is compared: "docker <image>", "device" or "host".
+func checkEnvironment(c PlanCheck) string {
+	if c.Environment == EnvDocker {
+		return EnvDocker + " " + c.Image
+	}
+	return c.Environment
+}
+
+// gateResources are what a gate leases before any of its commands runs:
+// the checks' resources and, in the device gate, every device the plan
+// names, whichever check reaches it.
+func gateResources(plan TestPlan, profile Profile, gate string) []string {
+	set := map[string]bool{}
+	for _, ch := range profile.Checks {
+		for _, r := range ch.Resources {
+			set[r] = true
+		}
+	}
+	if gate == GateDevice {
+		for _, t := range plan.Hardware.Targets {
+			if t.Resource != "" {
+				set[t.Resource] = true
+			}
+		}
+	}
+	out := make([]string, 0, len(set))
+	for r := range set {
+		out = append(out, r)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // planProblems lists what makes a contract and a test plan unusable. An
@@ -181,6 +226,13 @@ func planProblems(w *Workflow, ct AcceptanceContract, plan TestPlan, user []Plan
 	for _, u := range user {
 		userNames[u.Name] = true
 	}
+	targets := map[string]bool{}
+	for _, t := range plan.Hardware.Targets {
+		if strings.TrimSpace(t.Resource) == "" {
+			add("device target %q names no resource to lease", t.Name)
+		}
+		targets[t.Resource] = true
+	}
 	checks := map[string]PlanCheck{}
 	for _, c := range plan.Checks {
 		if userNames[c.Name] {
@@ -222,6 +274,29 @@ func planProblems(w *Workflow, ct AcceptanceContract, plan TestPlan, user []Plan
 			if !device && deviceResourceName(r) {
 				add("check %s holds device %s outside the device gate", c.Name, r)
 			}
+			if device && deviceResourceName(r) && !targets[r] {
+				add("check %s holds device %s, which is not among the plan's targets", c.Name, r)
+			}
+		}
+		if device && len(c.Resources) > 0 && !namesTarget(c, targets) {
+			add("check %s names none of the plan's devices (hardware.targets): lease the devices it reaches", c.Name)
+		}
+		switch {
+		case device && c.Environment != EnvDevice:
+			add("check %s runs in the device gate: its environment is device", c.Name)
+		case !device && c.Environment != EnvDocker:
+			add("check %s runs outside the device gate: give environment docker and a pinned image", c.Name)
+		case !device && !PinnedImage(c.Image):
+			add("check %s: image %q is not pinned: give name@sha256:<digest> or sha256:<id>", c.Name, c.Image)
+		}
+		if c.Environment != EnvDocker && (c.Image != "" || c.Network) {
+			add("check %s: only a docker check has an image and a network", c.Name)
+		}
+		if c.Cases == "" {
+			add("check %s needs a case list (cases: go-test-json or junit:<path>): a run judged by its exit code alone shows nothing", c.Name)
+		}
+		if c.MinCases < 0 {
+			add("check %s: min_cases %d is negative", c.Name, c.MinCases)
 		}
 		if c.Identity && !device {
 			add("check %s: only a device check proves the build identity", c.Name)
@@ -282,6 +357,7 @@ func planProblems(w *Workflow, ct AcceptanceContract, plan TestPlan, user []Plan
 			if len(cv.Checks) == 0 {
 				add("criterion %s is covered by checks but names none", c.ID)
 			}
+			listed := false
 			for _, n := range cv.Checks {
 				pc, ok := checks[n]
 				switch {
@@ -290,6 +366,10 @@ func planProblems(w *Workflow, ct AcceptanceContract, plan TestPlan, user []Plan
 				case !pc.runsIn(GateFinal) && !pc.runsIn(GateDevice):
 					add("criterion %s is covered by check %s, which runs in neither the final nor the device gate", c.ID, n)
 				}
+				listed = listed || (ok && pc.Cases != "")
+			}
+			if len(cv.Checks) > 0 && !listed {
+				add("criterion %s needs a check that lists its cases: a check judged by its exit code alone shows nothing", c.ID)
 			}
 		case "review":
 			if strings.TrimSpace(cv.Note) == "" {
@@ -306,6 +386,24 @@ func planProblems(w *Workflow, ct AcceptanceContract, plan TestPlan, user []Plan
 		}
 	}
 	hw := plan.Hardware
+	unavailable := hw.Available != nil && !*hw.Available
+	for _, cr := range ct.Criteria {
+		cv, ok := coverage(plan, cr.ID)
+		if !ok {
+			continue
+		}
+		if shownIn(cr, WhereDevice) {
+			switch {
+			case !hw.Required:
+				add("criterion %s must be shown on a device but the plan requires no device", cr.ID)
+			case !unavailable && !coveredBy(cv, checks, func(pc PlanCheck) bool { return pc.runsIn(GateDevice) }):
+				add("criterion %s must be shown on a device: cover it with a device check", cr.ID)
+			}
+		}
+		if shownIn(cr, WhereDocker) && !coveredBy(cv, checks, func(pc PlanCheck) bool { return pc.Environment == EnvDocker && pc.runsIn(GateFinal) }) {
+			add("criterion %s must be shown in docker: cover it with a docker check of the final gate", cr.ID)
+		}
+	}
 	switch {
 	case hw.Required && need[GateDevice] == 0 && (hw.Available == nil || *hw.Available):
 		add("the plan requires devices but has no device check; if the device cannot be reached say available: false and why")
@@ -326,7 +424,68 @@ func planProblems(w *Workflow, ct AcceptanceContract, plan TestPlan, user []Plan
 	if len(plan.TestPaths) == 0 {
 		add("the plan names no test_paths: say where tests live, so production code can be told apart")
 	}
+	for _, g := range plan.TestPaths {
+		if catchAllGlob(g) {
+			add("test_paths %q is too broad: it matches production files too; name the tests, e.g. **/*_test.go or tests/**", g)
+		}
+	}
 	return out
+}
+
+// namesTarget reports whether a device check leases one of the plan's
+// devices.
+func namesTarget(c PlanCheck, targets map[string]bool) bool {
+	for _, r := range c.Resources {
+		if targets[r] {
+			return true
+		}
+	}
+	return false
+}
+
+// shownIn reports whether a criterion must be shown in a place.
+func shownIn(c Criterion, where string) bool {
+	for _, w := range c.Where {
+		if w == where {
+			return true
+		}
+	}
+	return false
+}
+
+// coverage is the plan's evidence for a criterion.
+func coverage(plan TestPlan, id string) (PlanCoverage, bool) {
+	for _, cv := range plan.Coverage {
+		if cv.Criterion == id {
+			return cv, true
+		}
+	}
+	return PlanCoverage{}, false
+}
+
+// coveredBy reports whether a criterion's evidence includes a check that
+// lists its cases and meets ok.
+func coveredBy(cv PlanCoverage, checks map[string]PlanCheck, ok func(PlanCheck) bool) bool {
+	if cv.Evidence != "check" {
+		return false
+	}
+	for _, n := range cv.Checks {
+		if pc, found := checks[n]; found && pc.Cases != "" && ok(pc) {
+			return true
+		}
+	}
+	return false
+}
+
+// catchAllGlob reports whether a test_paths glob matches ordinary
+// production files of every kind: such a glob cannot tell tests apart.
+func catchAllGlob(g string) bool {
+	for _, p := range []string{"main.go", "src/lib/store.c", "README.md", "Makefile"} {
+		if !globMatch(g, p) {
+			return false
+		}
+	}
+	return true
 }
 
 // globMatch reports whether a repository path matches a test_paths glob: a
@@ -365,8 +524,38 @@ func globMatch(glob, p string) bool {
 	return ok
 }
 
+// testDirs are directory names that hold only tests and their data.
+var testDirs = map[string]bool{"test": true, "tests": true, "testdata": true, "testing": true, "spec": true, "specs": true,
+	"__tests__": true, "__mocks__": true, "fixtures": true, "e2e": true}
+
+// looksLikeTest reports whether a path is a test by the conventions of the
+// common languages: under a test directory, or a file named like a test
+// (x_test.go, test_x.py, x.test.ts, x.spec.js, x_spec.rb, XTest.java,
+// XTests.cs). A test_paths glob alone does not make a file a test, so a
+// broad glob cannot let production code change before the baseline.
+func looksLikeTest(p string) bool {
+	parts := strings.Split(p, "/")
+	for _, d := range parts[:len(parts)-1] {
+		if testDirs[strings.ToLower(d)] {
+			return true
+		}
+	}
+	base := parts[len(parts)-1]
+	stem := strings.TrimSuffix(base, path.Ext(base))
+	lower := strings.ToLower(base)
+	switch {
+	case strings.Contains(lower, "_test."), strings.HasPrefix(lower, "test_"), strings.Contains(lower, ".test."),
+		strings.Contains(lower, ".spec."), strings.Contains(lower, "_spec."), lower == "conftest.py":
+		return true
+	case strings.HasSuffix(stem, "Test"), strings.HasSuffix(stem, "Tests"):
+		return true
+	}
+	return false
+}
+
 // productionChanges are the paths changed from base to head outside the
-// test paths: before the baseline the branch may change none.
+// test paths, or inside them but not named like a test: before the
+// baseline the branch may change none.
 func productionChanges(ctx context.Context, repo, base, head string, testPaths []string) ([]string, error) {
 	if base == head {
 		return nil, nil
@@ -387,7 +576,7 @@ func productionChanges(ctx context.Context, repo, base, head string, testPaths [
 				break
 			}
 		}
-		if !test {
+		if !test || !looksLikeTest(p) {
 			prod = append(prod, p)
 		}
 	}

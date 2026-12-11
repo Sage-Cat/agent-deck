@@ -58,17 +58,7 @@ func (c *Controller) startRefactorVerify(ctx context.Context, w *Workflow, t *Ta
 	if len(profile.Checks) == 0 {
 		return true, c.blockAttempt(w, a, ExecBlocked, "the frozen plan has no check for the "+gate+" gate")
 	}
-	resources := map[string]bool{}
-	for _, ch := range profile.Checks {
-		for _, r := range ch.Resources {
-			resources[r] = true
-		}
-	}
-	names := make([]string, 0, len(resources))
-	for r := range resources {
-		names = append(names, r)
-	}
-	sort.Strings(names)
+	names := gateResources(plan, profile, gate)
 	err = c.Store.Update(func(tx *Tx) error {
 		for _, r := range names {
 			if err := tx.AcquireLease(r, w.ID, a.ID, "refactoring "+gate+" check"); err != nil {
@@ -85,6 +75,9 @@ func (c *Controller) startRefactorVerify(ctx context.Context, w *Workflow, t *Ta
 	}
 	if err := EnsureDetachedWorktree(ctx, w.RepoPath, a.Workspace, a.CandidateCommit); err != nil {
 		return true, c.blockAttempt(w, a, ExecBlocked, "preparing the verifier's checkout: "+err.Error())
+	}
+	if err := c.containerize(ctx, &profile, plan, a.Workspace); err != nil {
+		return true, c.blockAttempt(w, a, ExecBlocked, "preparing the containers: "+err.Error())
 	}
 	man, err := BuildManifest(ctx, w.RepoPath, w.RepoIdentity, a.BaseCommit, a.CandidateCommit, t.SpecDigest, w.ProfileDigest,
 		planInputs(st.plan(), plan))
@@ -116,6 +109,34 @@ func (c *Controller) startRefactorVerify(ctx context.Context, w *Workflow, t *Ta
 	}
 	parent, group := c.refactorPlacement(ctx, w, atts)
 	return c.dispatch(ctx, w, a, LaunchSpec{Path: a.Workspace, Command: c.RunnerCommand(specPath), Parent: parent, Group: group})
+}
+
+// containerize completes the containers of a gate's docker checks: the
+// runtime, and the repository's git directory and the plan's inputs
+// mounted read only, so git and the pinned inputs work inside.
+func (c *Controller) containerize(ctx context.Context, profile *Profile, plan TestPlan, ws string) error {
+	runtime := c.ContainerRuntime
+	if runtime == "" {
+		runtime = "docker"
+	}
+	var ro []string
+	for _, ch := range profile.Checks {
+		if ch.Container == nil {
+			continue
+		}
+		if ro == nil {
+			common, err := gitCmd(ctx, ws, "rev-parse", "--path-format=absolute", "--git-common-dir")
+			if err != nil {
+				return fmt.Errorf("finding the repository's git directory: %w", err)
+			}
+			ro = append(ro, common)
+			for _, in := range plan.Inputs {
+				ro = append(ro, in.Path)
+			}
+		}
+		ch.Container.Runtime, ch.Container.ReadOnly = runtime, ro
+	}
+	return nil
 }
 
 // readReceipts reads the receipts a verified summary names, by check.
@@ -223,7 +244,7 @@ func classifyGate(gate string, checks []PlanCheck, base *Baseline, sum Verificat
 	}
 	var notes []string
 	for _, pc := range checks {
-		g := GateCheck{Name: pc.Name}
+		g := GateCheck{Name: pc.Name, Environment: checkEnvironment(pc)}
 		o, ran := outcomes[pc.Name]
 		runs := receipts[pc.Name]
 		var casesErr string
@@ -267,6 +288,13 @@ func classifyGate(gate string, checks []PlanCheck, base *Baseline, sum Verificat
 	}
 	if gate == GateBaseline && worst < 2 && len(v.Unexpected) > 0 {
 		notes = append(notes, fmt.Sprintf("%d failure(s) on the original code the plan did not expect", len(v.Unexpected)))
+	}
+	if sum.Verdict == VerdictInconclusive {
+		// The verifier voided the run (the checkout changed, a check left
+		// processes behind, no product verdict): no check's result counts,
+		// whatever its exit code said.
+		v.Verdict = VerdictInconclusive
+		notes = append([]string{"the verifier voided the run: " + orDash(sum.Reason)}, notes...)
 	}
 	v.Reason = strings.Join(notes, "; ")
 	return v
@@ -350,9 +378,17 @@ func classifyCandidate(g *GateCheck, pc PlanCheck, o CheckOutcome, casesErr stri
 		if o.Passed < len(nonPreflight(o.Runs)) {
 			g.Class, g.Note = ClassFlaky, fmt.Sprintf("passed %d of %d runs under its pass rule %s", o.Passed, len(nonPreflight(o.Runs)), o.PassRule)
 		}
-		if pc.Identity && !namesCandidate(runs, candidate) {
-			g.Class, g.Note = ClassInconclusive, "the device did not report the candidate's build identity "+short(candidate)+": it may run an old build"
+		if pc.Identity {
+			if why := reportedBuild(runs, candidate); why != "" {
+				g.Class, g.Note = ClassInconclusive, why+": the device may not run the candidate"
+			}
 		}
+		return
+	}
+	if bc, ok := baseChecks[pc.Name]; ok && bc.Environment != g.Environment {
+		// A known failure is known where it was seen: in another image the
+		// same failure may have another cause.
+		g.Class, g.Note = ClassRegression, fmt.Sprintf("failed in the environment %s, not %s where the baseline ran: its approved failures do not apply", orDash(g.Environment), orDash(bc.Environment))
 		return
 	}
 	// A failure is known only when every failure is one the user approved
@@ -401,19 +437,41 @@ func nonPreflight(runs []RunRef) []RunRef {
 	return out
 }
 
-// namesCandidate reports whether a device check's output names the
-// candidate commit (its first 12 characters at least).
-func namesCandidate(runs []Receipt, candidate string) bool {
-	if len(candidate) < 12 {
-		return false
+// BuildMarker starts the line on which a device check prints the build the
+// device reports it runs: RUNNING_BUILD=<commit id, 12 characters or more>.
+const BuildMarker = "RUNNING_BUILD="
+
+// reportedBuild checks the builds a device check's runs report: every run
+// prints at least one RUNNING_BUILD= line, and every such line names the
+// candidate (12 characters of it at least). The candidate named anywhere
+// else in the output proves nothing. It returns why not, or "".
+func reportedBuild(runs []Receipt, candidate string) string {
+	if len(runs) == 0 {
+		return "no run reported the build"
 	}
+	want := strings.ToLower(candidate)
 	for _, r := range runs {
 		b, err := os.ReadFile(r.StdoutPath)
-		if err == nil && strings.Contains(string(b), candidate[:12]) {
-			return true
+		if err != nil {
+			return fmt.Sprintf("run %d: reading its output: %v", r.Run, err)
+		}
+		seen := 0
+		for _, line := range strings.Split(string(b), "\n") {
+			got, ok := strings.CutPrefix(strings.TrimSpace(line), BuildMarker)
+			if !ok {
+				continue
+			}
+			seen++
+			got = strings.ToLower(strings.TrimSpace(got))
+			if len(got) < 12 || !strings.HasPrefix(want, got) {
+				return fmt.Sprintf("run %d reports %s%s, not the candidate %s", r.Run, BuildMarker, got, short(candidate))
+			}
+		}
+		if seen == 0 {
+			return fmt.Sprintf("run %d printed no %s line", r.Run, BuildMarker)
 		}
 	}
-	return false
+	return ""
 }
 
 func limitList(s []string, n int) []string {
@@ -479,9 +537,16 @@ func (c *Controller) observeRefactorVerify(ctx context.Context, w *Workflow, t *
 			}
 		}
 		a.FinishedAt = c.now()
-		if len(sum.Survivors) > 0 {
+		switch {
+		case len(sum.Survivors) > 0:
 			a.ExecState, a.Verdict, a.Reason = ExecBlocked, AccInconclusive, sum.Reason+"; check the processes, then release-lease"
-		} else {
+		case gate == GateDevice && deviceStateUnknown(sum, v):
+			// A device command that ended without a verdict (a lost link, a
+			// timeout, a voided run) may have left the device in any state:
+			// it stays leased until the user has looked at it.
+			a.ExecState, a.Verdict, a.Reason = ExecBlocked, AccInconclusive, "the device suite ended without a product verdict ("+
+				v.Reason+"); the devices' state is unknown: check them, release each with `agent-deck workflow release-lease <resource>`, then retry"
+		default:
 			if err := releaseLeases(tx, a.ID); err != nil {
 				return err
 			}
@@ -510,6 +575,20 @@ func (c *Controller) observeRefactorVerify(ctx context.Context, w *Workflow, t *
 		return tx.AddEvent(w.ID, a.ID, "gate_"+gate, map[string]any{"verdict": v.Verdict, "reason": v.Reason, "snapshot": a.SnapshotID,
 			"commit": a.CandidateCommit})
 	})
+}
+
+// deviceStateUnknown reports whether a device gate run ended without a
+// product verdict: the verifier voided it, or a check got none.
+func deviceStateUnknown(sum VerificationSummary, v gateVerdict) bool {
+	if sum.Verdict == VerdictInconclusive {
+		return true
+	}
+	for _, g := range v.Checks {
+		if g.Class == ClassInfra {
+			return true
+		}
+	}
+	return false
 }
 
 func firstNonEmpty(s ...string) string {

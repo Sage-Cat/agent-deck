@@ -183,8 +183,17 @@ type PlanCheck struct {
 	MinCases int `json:"min_cases,omitempty"`
 	// Criteria are the contract ids this check shows.
 	Criteria []string `json:"criteria"`
-	// Environment is docker, host or device: where the command runs.
-	Environment   string   `json:"environment"`
+	// Environment is docker or device: where the command runs. A docker
+	// check runs in Image, a fresh container per run; a device check runs
+	// the lab's commands on this machine against leased devices. The
+	// user's own checks (--check, --profile) run as given ("host").
+	Environment string `json:"environment"`
+	// Image is the pinned image of a docker check: name@sha256:<digest>
+	// or an image id sha256:<id>.
+	Image string `json:"image,omitempty"`
+	// Network lets a docker check reach the network; it has none by
+	// default.
+	Network       bool     `json:"network,omitempty"`
 	Repeat        int      `json:"repeat,omitempty"`
 	PassRule      string   `json:"pass_rule,omitempty"`
 	FailExitCodes []int    `json:"fail_exit_codes,omitempty"`
@@ -633,6 +642,9 @@ type GateCheck struct {
 	Signature string `json:"signature,omitempty"`
 	Executed  int    `json:"executed"`
 	Note      string `json:"note,omitempty"`
+	// Environment is where the check ran: "docker <image>", "device" or
+	// "host"; a known baseline failure must fail in the same one.
+	Environment string `json:"environment,omitempty"`
 }
 
 // Cycle is one review-repair-verification cycle.
