@@ -1310,11 +1310,11 @@ func (c *Controller) advanceResearch(ctx context.Context, k Kind, w *Workflow, t
 		b := run.spec.Budget
 		failed := ""
 		if usable == 0 && last != nil {
-			// A wave after evidence was found is a finding like any other:
-			// the analysis and the lead weigh it, or the synthesis answers
-			// from the earlier waves. Only a research with nothing found
-			// waits for the user.
-			if len(c.researchLedger(w, run, atts).Evidence) == 0 {
+			// A later wave is a finding like any other: the analysis and the
+			// lead weigh it, or the synthesis answers from the earlier waves,
+			// which gave at least one report (else they had blocked). Only a
+			// first wave that gave nothing waits for the user.
+			if wave == 1 {
 				next := "retry runs this job again, or cancel"
 				if !rerunFits(b, atts, last) {
 					next = fmt.Sprintf("the budget's %d steps leave no room to run it again: cancel, or create the research again with more steps", b.MaxSteps)
