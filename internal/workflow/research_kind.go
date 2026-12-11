@@ -225,6 +225,13 @@ func (c *Controller) createResearch(ctx context.Context, o CreateOptions, k Kind
 	if err != nil {
 		return nil, err
 	}
+	// A role whose account keeps its login in one dir, while its tool would
+	// run in another, could never run on that account.
+	for _, s := range append([]Slot{k.Lead, k.Analyst, k.Synthesizer, k.Auditor}, k.Peers...) {
+		if why := session.CredentialDirConflict(s.Assignment.Tool, accounts[s.Label], group); why != "" {
+			return nil, fmt.Errorf("research role %s: %s, so it would not run on that account: assign it another account or point that setting at the account's dir", s.Label, why)
+		}
+	}
 	profileJSON, profileDigest, err := o.Profile.JSON()
 	if err != nil {
 		return nil, err
@@ -556,9 +563,26 @@ func claudeCommandMoved(was, account, group string) string {
 
 // roleMoved says why a step of tool on account would start on another
 // account, config dir, provider or billing than the workflow was created
-// with in group, "" when it would not. A named account cannot hold under a
-// Claude launcher command that picks the account itself.
-func roleMoved(spec TaskSpec, tool, account, group string) string {
+// with in group, "" when it would not, and what the user can do about it.
+// A named account cannot hold under a Claude launcher command that picks
+// the account itself, nor when the command or an env layer sets the
+// tool's login dir to another dir than the account's: creation refuses
+// that, and a workflow recorded with it can only be created again.
+func roleMoved(spec TaskSpec, tool, account, group string) (why, fix string) {
+	if why = roleSettingsMoved(spec, tool, account, group); why != "" {
+		return why, "undo that change and retry, or cancel"
+	}
+	if conflict := session.CredentialDirConflict(tool, account, group); conflict != "" {
+		return conflict + ", so a step would not run on that account",
+			"undo a change made since the workflow was created and retry, or cancel and create the workflow again"
+	}
+	return "", ""
+}
+
+// roleSettingsMoved says why a step would start on other settings than the
+// ones recorded at creation, or under a Claude launcher that picks the
+// account itself, "" when it would not.
+func roleSettingsMoved(spec TaskSpec, tool, account, group string) string {
 	if spec.Launch != nil {
 		why := launchMoved(spec.Launch, tool, account, group)
 		if now := newClaudeCommand(group); why == "" && account != "" && session.IsClaudeCompatible(tool) && !session.PlainClaudeCommand(now) {
@@ -707,16 +731,16 @@ func (c *Controller) startResearch(ctx context.Context, k Kind, w *Workflow, t *
 	if err != nil {
 		return false, err
 	}
-	group, why := leadGroup(w, t), ""
+	group, why, fix := leadGroup(w, t), "", ""
 	if a.Role == RoleLead && lead != "" && leadInfo.Group != "" && leadInfo.Group != group {
-		if why = roleMoved(spec, a.Assignment.Tool, a.Assignment.Account, leadInfo.Group); why != "" {
-			why = fmt.Sprintf("the lead's session was moved to group %q, where %s", leadInfo.Group, why)
+		if why, _ = roleMoved(spec, a.Assignment.Tool, a.Assignment.Account, leadInfo.Group); why != "" {
+			why, fix = fmt.Sprintf("the lead's session was moved to group %q, where %s", leadInfo.Group, why), "undo that change and retry, or cancel"
 		}
 	} else {
-		why = roleMoved(spec, a.Assignment.Tool, a.Assignment.Account, group)
+		why, fix = roleMoved(spec, a.Assignment.Tool, a.Assignment.Account, group)
 	}
 	if why != "" {
-		return true, c.blockAttempt(w, a, ExecBlocked, why+"; it does not change accounts: undo that change and retry, or cancel")
+		return true, c.blockAttempt(w, a, ExecBlocked, why+"; it does not change accounts: "+fix)
 	}
 	if a.Role == RoleLead && lead != "" {
 		// Launched without an account, the lead got the one new sessions

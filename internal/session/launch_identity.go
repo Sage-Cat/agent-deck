@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -60,6 +61,13 @@ const (
 	LaunchConfigFiles = "config_files"
 	LaunchRecorded    = "digests"
 )
+
+// loginDirVars are the variables that name the directory a tool keeps its
+// login in.
+var loginDirVars = map[string][]string{
+	"claude": {"CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR"},
+	"codex":  {"CODEX_HOME"},
+}
 
 // NewSessionLaunchIdentity is what decides the account, the config dir,
 // the provider and the billing of a new session of tool on account ("" for
@@ -249,4 +257,52 @@ func addEnvLinesIdentity(out map[string]string, tool, text string, name func(str
 		}
 		out[name(k)] = identityValue(k, v)
 	}
+}
+
+// CredentialDirConflict says why a new session of tool on account in group
+// would not start on the account's login, "" when it would or no account
+// is named: the command or an env layer of the launch sets the tool's
+// login dir (CODEX_HOME, CLAUDE_CONFIG_DIR) to another dir than the one
+// the account keeps its login in. It names the setting and both dirs.
+func CredentialDirConflict(tool, account, group string) string {
+	account = strings.TrimSpace(account)
+	if account == "" {
+		return ""
+	}
+	var want, fallback, family string
+	switch {
+	case IsClaudeCompatible(tool):
+		want = NewSessionClaudeConfigDirForAccount(group, account)
+		if h, err := os.UserHomeDir(); err == nil {
+			fallback = filepath.Join(h, ".claude")
+		}
+		family = "claude"
+	case IsCodexCompatible(tool):
+		want = NewSessionCodexHome(account)
+		fallback = codexHomeDir("")
+		family = "codex"
+	default:
+		return ""
+	}
+	clean := func(dir string) string {
+		if dir = strings.TrimSpace(dir); dir == "" {
+			dir = fallback
+		}
+		return filepath.Clean(ExpandPath(dir))
+	}
+	id := NewSessionLaunchIdentity(tool, account, group)
+	keys := make([]string, 0, len(id))
+	for k := range id {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	for _, v := range loginDirVars[family] {
+		for _, k := range keys {
+			if !strings.HasPrefix(k, v+" in ") || strings.TrimSpace(id[k]) == "" || clean(id[k]) == clean(want) {
+				continue
+			}
+			return fmt.Sprintf("%s is %s, and account %q keeps its %s login in %s", k, id[k], account, family, clean(want))
+		}
+	}
+	return ""
 }
