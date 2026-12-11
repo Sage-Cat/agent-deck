@@ -42,6 +42,13 @@ func TestWorkflowResearchFlags(t *testing.T) {
 	if o, err := parse().options(workflow.KindResearch); err != nil || o == nil || o.Depth != "" {
 		t.Errorf("no research flags: %+v, %v", o, err)
 	}
+	// --max-revisions 0 allows none (the options' zero keeps the depth's).
+	if o, err := parse("--max-revisions", "0").options(workflow.KindResearch); err != nil || o.MaxRevisions != -1 {
+		t.Errorf("--max-revisions 0: %+v, %v", o, err)
+	}
+	if o, _ := parse().options(workflow.KindResearch); o.MaxRevisions != 0 {
+		t.Errorf("no --max-revisions: %d", o.MaxRevisions)
+	}
 	for _, kind := range []string{workflow.KindReview, workflow.KindCode, workflow.KindWriting, "feature"} {
 		_, err := parse("--depth", "quick", "--hosts", "dut1").options(kind)
 		if err == nil || !strings.Contains(err.Error(), "--depth, --hosts are for --kind research") {
