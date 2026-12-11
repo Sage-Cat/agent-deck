@@ -310,15 +310,24 @@ func TestCloseSessions_OnlyOnce(t *testing.T) {
 }
 
 // A finished workflow whose sessions were never closed (its driver ended
-// first, or an older agent-deck drove it) gets a driver to close them.
-func TestCloseSessions_EnsureDriversStartsOneToClose(t *testing.T) {
+// first, or an older agent-deck drove it) has them closed by EnsureDrivers
+// itself: no driver starts, so nothing of the finish is done again.
+func TestCloseSessions_EnsureDriversClosesWithoutADriver(t *testing.T) {
 	h, w := finishedHarness(t)
 	var starts recordStarts
 	if _, err := h.c.EnsureDrivers(starts.start); err != nil {
 		t.Fatal(err)
 	}
-	if got := starts.started(); len(got) != 1 || got[0] != w.ID {
-		t.Fatalf("started %v, want a driver for %s", got, w.ID)
+	if got := starts.started(); len(got) != 0 {
+		t.Fatalf("started drivers %v for a finished workflow", got)
+	}
+	for _, s := range agentSessions(t, h, w.ID) {
+		if s.info.Status != "stopped" {
+			t.Errorf("session %s is %s, want stopped", s.title, s.info.Status)
+		}
+	}
+	if evs := closedEvents(t, h, w.ID); len(evs) != 1 {
+		t.Fatalf("sessions_closed events %v, want one", evs)
 	}
 }
 
