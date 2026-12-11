@@ -7,10 +7,11 @@ import (
 	"testing"
 )
 
-// `session show --json` reports the extra claude arguments a session's
-// next start passes, and leaves the key out when it has none: a workflow
-// reads it to tell whether its lead's session was changed since launch.
-func TestSessionShowJSON_ReportsExtraArgs(t *testing.T) {
+// `session show --json` reports the tool, account, command, wrapper and
+// extra claude arguments a session's next start runs, leaving extra_args
+// out when there are none: a workflow reads them to tell whether its
+// lead's session was changed since launch.
+func TestSessionShowJSON_ReportsWhatTheNextStartRuns(t *testing.T) {
 	if testing.Short() {
 		t.Skip("subprocess CLI test skipped in short mode")
 	}
@@ -46,8 +47,15 @@ func TestSessionShowJSON_ReportsExtraArgs(t *testing.T) {
 		}
 		return res.ID
 	}
-	if got, ok := show(add("plain"))["extra_args"]; ok {
+	plain := show(add("plain"))
+	if got, ok := plain["extra_args"]; ok {
 		t.Errorf("a session without extra arguments reports %v", got)
+	}
+	// What a research workflow compares with its lead's launch: a session
+	// launched with -c claude and nothing else reads back as just that.
+	if plain["tool"] != "claude" || plain["account"] != "" || (plain["command"] != nil && plain["command"] != "claude") || plain["wrapper"] != "" {
+		t.Errorf("tool %v, account %v, command %v, wrapper %v; want claude, none, claude, none",
+			plain["tool"], plain["account"], plain["command"], plain["wrapper"])
 	}
 	got, ok := show(add("with-extra", "--extra-arg", "--debug"))["extra_args"]
 	if list, _ := got.([]any); !ok || len(list) != 1 || list[0] != "--debug" {
