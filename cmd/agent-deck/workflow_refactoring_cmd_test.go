@@ -73,7 +73,7 @@ func TestWorkflowCreateRefactoringCLI(t *testing.T) {
 		t.Fatalf("status %+v, %v\n%s\n%s", status, err, out, errOut)
 	}
 	out, _, code = runAgentDeck(t, home, "workflow", "status", created.ID)
-	for _, want := range []string{"passed 0 / minimum 3", "device"} {
+	for _, want := range []string{"passed 0 / minimum 3", "device", "agent    lead", "Opus 5.5 (xhigh, ", "agent    hardware"} {
 		if code != 0 || !strings.Contains(out, want) {
 			t.Errorf("status text lacks %q:\n%s", want, out)
 		}

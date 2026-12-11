@@ -177,6 +177,51 @@ func TestRefactoring_12_7_FullSuiteFailureKeepsDevicesUntouched(t *testing.T) {
 	}
 }
 
+func TestRefactoring_12_7_AuditAndFullSuiteFailTogether(t *testing.T) {
+	h, crew := newRefactorHarness(t)
+	sentinel := filepath.Join(t.TempDir(), "full-fails")
+	crew.plan = func(p *TestPlan) {
+		p.Checks = append(p.Checks, PlanCheck{Name: "full", Argv: []string{"sh", "-c", "test ! -f " + sentinel}, Gates: []string{GateBaseline, GateFinal},
+			Criteria: []string{"AC1"}, FailExitCodes: []int{1}})
+	}
+	crew.audit = func(r *RefactorAuditReport, a *Attempt, n int) {
+		if n == 1 {
+			writeT(t, sentinel, "x")
+			r.Verdict = "fail"
+			r.Checks.CallersPreserved = false
+			r.Findings = []RefactorFinding{blocking("A1", "a caller in tools/ still reads the old store")}
+		}
+	}
+	crew.fix = func(ws string, n int) {
+		_ = os.Remove(sentinel)
+		writeT(t, filepath.Join(ws, "fix.txt"), "fixed\n")
+	}
+	w := h.createRefactoring()
+	w = h.run(w.ID, 400)
+	mustState(t, w, StateReady)
+	st := h.refactorState(w.ID)
+	if len(st.Cycles) != 4 || len(st.Integrations) != 2 || st.Integrations[0].Audit != "failed" || st.Integrations[0].Docker != "failed" {
+		t.Fatalf("cycles %d integrations %+v", len(st.Cycles), st.Integrations)
+	}
+	var audit, suite int
+	for _, f := range st.Findings {
+		switch f.Origin.Kind {
+		case "audit":
+			audit++
+		case "final":
+			suite++
+		default:
+			continue
+		}
+		if f.Status != FindingClosed {
+			t.Errorf("finding %+v is not closed", f)
+		}
+	}
+	if audit == 0 || suite == 0 {
+		t.Fatalf("%d audit and %d full-suite findings", audit, suite)
+	}
+}
+
 func TestRefactoring_12_7_DeviceFailureGoesThroughFullRevalidation(t *testing.T) {
 	h, crew := newRefactorHarness(t)
 	sentinel := filepath.Join(t.TempDir(), "device-fails")
@@ -516,14 +561,39 @@ func TestRefactoring_12_11_AttemptsShowIdentityModelAndIsolation(t *testing.T) {
 		}
 		return nil
 	}
-	w := h.createRefactoring()
+	// Each role may run on its own account slot, fixed at creation.
+	accounts := map[string]string{RefactorLead: "personal", RefactorReliability: "work", RefactorRegression: "codex-b"}
+	if _, err := h.c.Create(context.Background(), CreateOptions{Repo: h.repo, Kind: KindRefactoring, Goal: refactorGoal,
+		DoneWhen: refactorDone, Accounts: map[string]string{"web": "x"}}); err == nil || !strings.Contains(err.Error(), "not a refactoring role") {
+		t.Fatalf("an account for an unknown role: %v", err)
+	}
+	w, err := h.c.Create(context.Background(), CreateOptions{Repo: h.repo, Kind: KindRefactoring, Goal: refactorGoal, DoneWhen: refactorDone,
+		Accounts: accounts})
+	if err != nil {
+		t.Fatal(err)
+	}
 	w = h.run(w.ID, 300)
+	if _, err := h.c.Retry(context.Background(), w.ID, RetryOptions{Assignment: &Assignment{Tool: "claude", Account: "other"}}); err == nil {
+		t.Fatal("a refactoring step was moved to another assignment")
+	}
 	if _, err := h.c.Approve(context.Background(), w.ID, "device"); err != nil {
 		t.Fatal(err)
 	}
 	w = h.run(w.ID, 300)
 	mustState(t, w, StateReady)
 	k, _ := LookupKind(KindRefactoring)
+	p, err := h.c.RefactorProgress(w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Agents) != 7 {
+		t.Fatalf("progress shows %d agents: %+v", len(p.Agents), p.Agents)
+	}
+	for _, ag := range p.Agents {
+		if ag.Effort != "xhigh" || ag.Account != accounts[ag.Label] {
+			t.Errorf("progress agent %+v", ag)
+		}
+	}
 	want := map[string]Assignment{RefactorLead: agentOpus, RefactorArchitecture: agentAstra, RefactorRegression: agentSol,
 		RefactorReliability: agentSonnet, RefactorTests: agentAstra, RefactorAudit: agentAstra, RefactorHardware: agentSol}
 	atts := h.attempts(w.ID)
@@ -539,7 +609,12 @@ func TestRefactoring_12_11_AttemptsShowIdentityModelAndIsolation(t *testing.T) {
 		}
 		label := researchLabel(a)
 		seen[label] = true
-		if a.Assignment != want[label] || a.Assignment.Effort != "xhigh" || a.Assignment != k.slotOf(a).Assignment {
+		if a.Assignment.Account != accounts[label] {
+			t.Errorf("%s (%s) runs on account %q, want %q", a.ID, label, a.Assignment.Account, accounts[label])
+		}
+		got := a.Assignment
+		got.Account = ""
+		if got != want[label] || a.Assignment.Effort != "xhigh" || got != k.slotOf(a).Assignment {
 			t.Errorf("%s (%s %s) runs %+v, want %+v", a.ID, a.Role, label, a.Assignment, want[label])
 		}
 		if !strings.Contains(a.DispatchKey, "/"+label+"/") {
@@ -564,8 +639,17 @@ func TestRefactoring_12_11_AttemptsShowIdentityModelAndIsolation(t *testing.T) {
 			t.Errorf("no attempt of %s", label)
 		}
 	}
+	byTitle := map[string]*Attempt{}
+	for _, a := range atts {
+		if a.SessionTitle != "" {
+			byTitle[a.SessionTitle] = a
+		}
+	}
 	launched := 0
 	for _, l := range h.f.launches {
+		if a := byTitle[l.Title]; a == nil || l.Account != a.Assignment.Account || l.Model != a.Assignment.Model || l.Effort != a.Assignment.Effort {
+			t.Errorf("launch %s (%s %s %s) does not match its attempt %+v", l.Title, l.Account, l.Model, l.Effort, a)
+		}
 		if l.Title == leadTitle(w, k) {
 			launched++
 		}

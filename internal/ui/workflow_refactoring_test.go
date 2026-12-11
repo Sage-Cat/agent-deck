@@ -63,9 +63,13 @@ func TestWorkflowKindRows_RefactoringProgress(t *testing.T) {
 		Attempts: []*workflow.Attempt{lead}, Running: []*workflow.Attempt{lead}, ResultPath: "/w/wfx/result.md",
 		Refactor: &workflow.RefactorProgress{Phase: workflow.PhaseCycle, Cycle: 2, CyclesPassed: 1, MinCycles: 3, MaxCycles: 6, Round: 1,
 			Repairs: 3, Candidate: "0123456789abcdef", Baseline: "passed on 0123456789ab, 0 exception(s)", Coverage: "plan v1 frozen, validated",
-			Findings: map[string]int{workflow.FindingClosed: 2}, Open: 1, Gates: []string{"integration 1 superseded"}, Device: "not_applicable"},
+			Findings: map[string]int{workflow.FindingClosed: 2}, Open: 1, Gates: []string{"integration 1 superseded"}, Device: "not_applicable",
+			Hold: "limit repairs_per_cycle is exhausted", Agents: []workflow.ResearchAgent{
+				{Label: "lead", Model: "claude-opus-5-5", Effort: "xhigh", Account: "personal"},
+				{Label: "regression", Model: "gpt-6.2-sol", Effort: "xhigh"}}},
 	}
 	got := stripAnsi(strings.Join(workflowKindRows(v, workflowDetail{}, "", 160), "\n"))
 	assertContains(t, got, "cycle 2 (passed 1/3, max 6)", "repair 1/3", "candidate 0123456", "baseline passed", "plan v1 frozen",
-		"findings: 1 open, 2 closed", "device not applicable")
+		"findings: 1 open, 2 closed", "device not applicable", "blocker: limit repairs_per_cycle is exhausted",
+		"lead Opus 5.5 (xhigh, personal)", "regression Sol 6.2 (xhigh)")
 }
