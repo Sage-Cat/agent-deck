@@ -377,6 +377,49 @@ their extensions. A ready workflow's verification is `passed`, or
 `passed_with_known_baseline_failures` when only approved baseline failures remain. `workflow
 status --json` adds `refactoring` (the progress).
 
+**Example lifecycle** (no hardware; the regression reviewer raises one blocking finding in
+cycle 1). After discovery, the frozen plan and a clean baseline, the lead implements; cycle 1
+finds the problem, the lead confirms and fixes it, a fresh closure check and the cycle's
+checks hold on the fix, and cycles 2 and 3 pass without changes. `workflow status` during
+cycle 2:
+
+```text
+  cycle    2 (passed 1 / minimum 3, at most 6), repair round 0 of 3
+  candidate 26f955a25eda
+  baseline passed on ed76b29263ed, 0 exception(s)
+  plan     plan v1 frozen, validated
+  findings 1 closed; 0 blocking or unruled open
+  device   not_applicable
+  agent    lead         claude Opus 5.5 (xhigh, default account)
+  agent    regression   codex Sol 6.2 (xhigh, default account)
+```
+
+The start of `result.md` once the workflow is ready (hashes shortened):
+
+```markdown
+# Refactoring wf548bdb4b: Replace the value store behind lib.txt with the new one.
+
+Verification: **passed**
+
+- Integrated commit: 35fae93c8b71… (tree 77a4e4b8fb68…) on branch wf/wf548bdb4b-integration
+- Target: main at ed76b29263ed…; base ed76b29263ed…; candidate 26f955a25eda…
+- Contract and test plan: version 1 (contract sha256 sha256:165095a1…, plan sha256 sha256:6bcfb762…)
+- Device tests: not_applicable (a library change no device runs)
+
+## Cycles
+
+- Cycle 1 (architecture and semantic correctness: the complete change …): passed on 26f955a25eda (reviewed edd79710e6cc), 4 review(s), 1 repair round(s)
+- Cycle 2 (behaviour and integration regression: the whole affected sy…): passed on 26f955a25eda, 4 review(s), 0 repair round(s)
+- Cycle 3 (adversarial reliability and whole-system regression: try to…): passed on 26f955a25eda, 4 review(s), 0 repair round(s)
+
+## Checks on the integrated commit
+
+- unit: passed, 2 case(s) executed
+```
+
+The result is the commit on `wf/<id>-integration`; the target branch is not changed. Merging it
+is up to you.
+
 **TUI:** the workflow block shows the phase, cycle N with the passed cycles against the
 minimum and the maximum, the repair round, the candidate, the baseline and plan coverage,
 open and closed findings, the gates and the device state; the steps show each agent with its
