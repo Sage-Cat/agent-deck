@@ -316,8 +316,12 @@ requires; the plan may not drop or redefine them. `--target` is the branch the r
 
 The verifier is the agent-deck program, not an agent. Reviewers, closure checks and the
 auditor run in fresh sub-sessions of the lead, each in its own detached checkout of the exact
-snapshot it judges. Every role runs on its tool's default account slot; the workflow never
-switches account, model or effort on its own.
+snapshot it judges. `[workflow.accounts.refactoring]` may name an account slot per label
+(`lead = "personal"`); a Claude role without one runs on the account a new session of the
+workflow's group gets at creation, a Codex role on Codex's default. The accounts are fixed
+when the workflow is created; a Claude step that would now start on another account or config
+dir blocks instead. The workflow never switches account, model or effort on its own, and
+`workflow retry` refuses another assignment.
 
 **Course:**
 1. **Discovery and baseline (before any production edit).** The lead maps the architecture
@@ -376,7 +380,8 @@ status --json` adds `refactoring` (the progress).
 **TUI:** the workflow block shows the phase, cycle N with the passed cycles against the
 minimum and the maximum, the repair round, the candidate, the baseline and plan coverage,
 open and closed findings, the gates and the device state; the steps show each agent with its
-model and effort. There is no web UI for workflows.
+model and effort, and the block lists the agents with effort and account and the blocker
+when one holds the workflow. There is no web UI for workflows.
 
 ## Research (`workflow create --kind research`)
 
