@@ -83,6 +83,29 @@ func TestSynthesis_KeepsEverySignificantContradiction(t *testing.T) {
 	}
 }
 
+// Contradictions are merged and named by their ids, so an analysis or a
+// synthesis that gives one without an id, or two under one id, is not
+// accepted.
+func TestContradictions_HaveIDsOfTheirOwn(t *testing.T) {
+	l := Ledger{Question: LedgerQuestion{Subquestions: []Subquestion{{ID: "Q1", Mandatory: true}}},
+		Evidence: []LedgerEvidence{{ID: "E1.1", Kind: "observation"}}}
+	one := Contradiction{ID: "X1", Statement: "a", Evidence: []string{"E1.1"}, Status: "unresolved", Significant: true}
+	other := Contradiction{ID: "X1", Statement: "b", Evidence: []string{"E1.1"}, Status: "unresolved", Significant: true}
+	blank := Contradiction{ID: " ", Statement: "c", Evidence: []string{"E1.1"}, Status: "unresolved", Significant: true}
+	for name, xs := range map[string][]Contradiction{"repeated": {one, other}, "missing": {blank}} {
+		if err := checkGaps(GapsReport{Contradictions: xs}, l, nil); err == nil {
+			t.Errorf("an analysis with a %s id: accepted", name)
+		}
+		r := SynthesisReport{Outcome: OutcomeAnswered,
+			Claims:         []Claim{{ID: "C1", Statement: "s", Class: ClassConfirmed, Supports: []string{"E1.1"}, Basis: "b"}},
+			Coverage:       []QuestionCoverage{{Subquestion: "Q1", Status: "answered", Claims: []string{"C1"}}},
+			Contradictions: xs}
+		if err := checkSynthesis(r, l); err == nil {
+			t.Errorf("a synthesis with a %s id: accepted", name)
+		}
+	}
+}
+
 // The answer itself names every significant contradiction of the
 // synthesis, as a word of its own.
 func TestSynthesis_TheAnswerNamesItsSignificantContradictions(t *testing.T) {
@@ -361,6 +384,42 @@ func TestResearch_AFailedTargetedWavePastTheBudgetGoesToTheSynthesis(t *testing.
 	}
 	if _, err := os.Stat(h.c.ResultPath(w)); err != nil {
 		t.Error(err)
+	}
+}
+
+// The first wave's only report says its source is unavailable, so nothing
+// was observed, and the targeted wave after it gives no report: the
+// research still ends, inconclusive, instead of waiting for a retry the
+// budget refuses.
+func TestResearch_AFailedWaveAfterOnlyBlockedReportsEndsInconclusive(t *testing.T) {
+	h, crew := newResearchHarness(t)
+	crew.jobs = crew.jobs[:1]
+	crew.findings = func(job *ResearchJob, a *Attempt, n int) *FindingsReport {
+		r := defaultFindings(job, a)
+		r.Status, r.Summary = "blocked", "the only permitted source is unavailable"
+		r.Sources[0].Access = "unavailable"
+		r.Observations, r.Interpretations = nil, nil
+		r.Searches = []Search{{Query: "firmware", Where: "permitted source", Outcome: "unavailable"}}
+		return r
+	}
+	crew.directions = []DirectionReport{{Decision: DecisionResearch, Jobs: []JobRequest{{
+		Role: ResearchInternal, Question: "Do the internal notes record the drop?", Sources: []string{"internal"},
+		Trigger: "the web source is unavailable", Why: "it is the only other source", Resolves: "a recorded drop",
+	}}}}
+	crew.silent["researcher/internal"] = 2
+	crew.synth = func(r *SynthesisReport, n int) {
+		r.Outcome, r.Claims = OutcomeInconclusive, nil
+		r.Coverage[0].Status, r.Coverage[0].Claims = "unanswered", nil
+	}
+	crew.audit = func(r *AuditReport, n int) { r.Checked, r.Reopened = nil, nil }
+	w := h.createResearch(&ResearchOptions{MaxSteps: 9, MaxRevisions: -1})
+	w = h.run(w.ID, 100)
+	if w.State != StateReady {
+		t.Fatalf("state %s, phase %s: %s", w.State, w.Phase, w.Reason)
+	}
+	res := h.researchResult(w)
+	if res.Outcome != OutcomeInconclusive || res.Stop.Code != StopBudget || !strings.Contains(res.Stop.Detail, "wave 2") {
+		t.Errorf("outcome %s, stop %+v", res.Outcome, res.Stop)
 	}
 }
 
