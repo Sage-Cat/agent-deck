@@ -297,6 +297,37 @@ func TestRefactoring_12_4_ConfirmedRegressionIsFixedAndClosedIndependently(t *te
 	}
 }
 
+// A repair in the last mandatory cycle: the cycle passes on the repaired
+// candidate once its closure and its checks hold there, and the final gate
+// accepts that candidate, not the snapshot the cycle's reviews judged.
+func TestRefactoring_12_4_RepairInTheLastCycle(t *testing.T) {
+	h, crew := newRefactorHarness(t)
+	crew.review = func(a *Attempt, label string, n int) []RefactorFinding {
+		if label == RefactorReliability && refactorRef(a) == "c3" {
+			return []RefactorFinding{blocking("L1", "a leak on reload")}
+		}
+		return nil
+	}
+	w := h.createRefactoring()
+	w = h.run(w.ID, 300)
+	mustState(t, w, StateReady)
+	st := h.refactorState(w.ID)
+	cy := st.cycle(3)
+	if len(st.Cycles) != 3 || cy.Round != 1 || cy.PassedOn == "" || cy.PassedOn == cy.Candidate {
+		t.Fatalf("cycles %d; cycle 3 reviewed %s, passed on %q in %d round(s)", len(st.Cycles), short(cy.Candidate), cy.PassedOn, cy.Round)
+	}
+	if in := st.integration(); in.Candidate != cy.PassedOn {
+		t.Fatalf("integrated %s, cycle 3 passed on %s", short(in.Candidate), short(cy.PassedOn))
+	}
+	if f := st.finding("C3-F1"); f == nil || f.Status != FindingClosed || f.FixedIn != cy.PassedOn {
+		t.Fatalf("finding %+v", f)
+	}
+	b, err := os.ReadFile(h.c.ResultPath(w))
+	if err != nil || !strings.Contains(string(b), "reviewed "+short(cy.Candidate)+", passed on "+short(cy.PassedOn)) {
+		t.Fatalf("result.md: %v\n%s", err, b)
+	}
+}
+
 func TestRefactoring_12_4_UnresolvedBlockerNeverPasses(t *testing.T) {
 	h, crew := newRefactorHarness(t)
 	crew.review = func(a *Attempt, label string, n int) []RefactorFinding {
