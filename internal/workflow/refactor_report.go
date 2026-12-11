@@ -271,9 +271,9 @@ func refactorResultMarkdown(w *Workflow, r RefactorResult) string {
 	for _, cy := range r.Cycles {
 		on := short(cy.Candidate)
 		if cy.PassedOn != "" && cy.PassedOn != cy.Candidate {
-			on = "reviewed " + short(cy.Candidate) + ", passed on " + short(cy.PassedOn)
+			on = short(cy.PassedOn) + " (reviewed " + short(cy.Candidate) + ")"
 		}
-		fmt.Fprintf(&b, "- Cycle %d (%s): %s, %s, %d review(s), %d repair round(s)%s\n", cy.N, firstLine(cy.Focus, 60), cy.State,
+		fmt.Fprintf(&b, "- Cycle %d (%s): %s on %s, %d review(s), %d repair round(s)%s\n", cy.N, firstLine(cy.Focus, 60), cy.State,
 			on, len(cy.Reviews), cy.Round, noteSuffix(cy.Cause))
 	}
 	b.WriteString("\n## Checks on the integrated commit\n\n")
