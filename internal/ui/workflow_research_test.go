@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -185,5 +186,33 @@ func TestWorkflowDialog_ResearchNeedsNoDirectory(t *testing.T) {
 	}
 	if o.Repo != "" || o.Goal != "What caused the change?" {
 		t.Errorf("options %+v", o)
+	}
+}
+
+// In a list longer than the panel, the window follows the chosen job down
+// and back up.
+func TestWorkflowPanel_TheChosenResearchJobStaysInView(t *testing.T) {
+	v, d := researchWorkflowView()
+	base := d.Research.Jobs[0]
+	for i := range 20 {
+		job := base
+		job.ID = fmt.Sprintf("j%02d", i+10)
+		job.Attempt = fmt.Sprintf("wfr1-%02d", i+10)
+		job.Question = fmt.Sprintf("question number %d", i+10)
+		d.Research.Jobs = append(d.Research.Jobs, job)
+		a := *v.Attempts[1]
+		a.ID = job.Attempt
+		v.Attempts = append(v.Attempts, &a)
+	}
+	p, _ := panelWith(t, []workflow.View{v}, map[string]workflowDetail{"wfr1": d})
+	p.details["wfr1"] = d
+	p.SetSize(100, 24)
+	p.Update(wfKey("h")) // the last job
+	if view := stripAnsi(p.View()); !strings.Contains(view, "question number 29") {
+		t.Fatalf("the last job is out of view:\n%s", view)
+	}
+	p.Update(wfKey("l")) // back to the first
+	if view := stripAnsi(p.View()); !strings.Contains(view, "Research") || !strings.Contains(view, d.Research.Jobs[0].Question) {
+		t.Fatalf("the first job is out of view:\n%s", view)
 	}
 }
