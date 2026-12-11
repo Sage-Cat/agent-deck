@@ -720,7 +720,7 @@ func workflowStatus(profile string, args []string) error {
 		printResearchStatus(c, w)
 	} else if len(tasks) > 0 && workflow.IsRefactoringKind(tasks[0].Kind) {
 		fmt.Printf("  kind     %s\n  result   %s\n", tasks[0].Kind, c.ResultPath(w))
-		printRefactoringStatus(c, w, atts)
+		printRefactoringStatus(c, w)
 	} else if len(tasks) > 0 && workflow.IsCatalogKind(tasks[0].Kind) {
 		fmt.Printf("  kind     %s\n", tasks[0].Kind)
 	}
@@ -949,7 +949,7 @@ func workflowApprove(profile string, args []string) error {
 // printRefactoringStatus prints where a refactoring workflow is: the
 // phase, the cycles against their minimum, the baseline, the findings, the
 // gates and what holds it.
-func printRefactoringStatus(c *workflow.Controller, w *workflow.Workflow, atts []*workflow.Attempt) {
+func printRefactoringStatus(c *workflow.Controller, w *workflow.Workflow) {
 	p, err := c.RefactorProgress(w)
 	if err != nil {
 		fmt.Printf("  refactoring record unreadable: %v\n", err)
@@ -981,20 +981,12 @@ func printRefactoringStatus(c *workflow.Controller, w *workflow.Workflow, atts [
 	for _, n := range p.Notes {
 		fmt.Printf("  note     %s\n", n)
 	}
-	var agents []string
-	seen := map[string]bool{}
-	for _, a := range atts {
-		if a.Assignment.Tool == "" {
-			continue
+	for _, a := range p.Agents {
+		account := a.Account
+		if account == "" {
+			account = "default account"
 		}
-		s := string(a.Role) + " " + a.Assignment.Model + ":" + a.Assignment.Effort
-		if !seen[s] {
-			seen[s] = true
-			agents = append(agents, s)
-		}
-	}
-	if len(agents) > 0 {
-		fmt.Printf("  agents   %s\n", strings.Join(agents, ", "))
+		fmt.Printf("  agent    %-12s %s %s (%s, %s)\n", a.Label, a.Tool, workflow.ModelName(a.Model), a.Effort, account)
 	}
 }
 

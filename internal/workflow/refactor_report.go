@@ -322,15 +322,33 @@ type RefactorProgress struct {
 	Device       string
 	Hold         string
 	Notes        []string
+	// Agents are the roles with their model, effort and the account
+	// fixed at creation ("" is the tool's default).
+	Agents []ResearchAgent
 }
 
 // RefactorProgress reads a refactoring workflow's progress.
 func (c *Controller) RefactorProgress(w *Workflow) (RefactorProgress, error) {
-	st, err := c.Store.View().RefactorState(w.ID)
+	v := c.Store.View()
+	st, err := v.RefactorState(w.ID)
 	if err != nil {
 		return RefactorProgress{}, err
 	}
-	return st.progress(w.Phase), nil
+	p := st.progress(w.Phase)
+	tasks, err := v.Tasks(w.ID)
+	if err != nil || len(tasks) == 0 {
+		return p, err
+	}
+	k, _ := LookupKind(tasks[0].Kind)
+	spec, err := tasks[0].Spec()
+	if err != nil {
+		return p, err
+	}
+	for _, s := range refactorRoles(k) {
+		p.Agents = append(p.Agents, ResearchAgent{Label: s.Label, Role: s.Name, Tool: s.Assignment.Tool, Model: s.Assignment.Model,
+			Effort: s.Assignment.Effort, Account: spec.Accounts[s.Label]})
+	}
+	return p, nil
 }
 
 func (st *RefactorState) progress(phase Phase) RefactorProgress {

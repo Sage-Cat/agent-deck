@@ -7152,8 +7152,10 @@ type WorkflowSettings struct {
 	// sonnet. A kind whose agent has no entry refuses to start; there is no
 	// default account to fall back on. [workflow.accounts.research] is
 	// optional and keyed by role (lead, web, internal, code, runtime,
-	// analyst, synthesizer, auditor): a role without an entry runs on its
-	// tool's default account as it is when the workflow is created.
+	// analyst, synthesizer, auditor), and so is
+	// [workflow.accounts.refactoring] (lead, architecture, regression,
+	// reliability, tests, audit, hardware): a role without an entry runs on
+	// its tool's default account as it is when the workflow is created.
 	// Accounts are fixed when a workflow is created.
 	Accounts map[string]map[string]string `toml:"accounts,omitempty"`
 }

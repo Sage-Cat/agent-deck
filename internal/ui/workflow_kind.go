@@ -220,5 +220,19 @@ func workflowRefactorRows(p workflow.RefactorProgress) []string {
 	gates := append([]string{}, p.Gates...)
 	gates = append(gates, "device "+strings.ReplaceAll(p.Device, "_", " "))
 	rows = append(rows, open+" · "+strings.Join(gates, " · "))
+	if p.Hold != "" {
+		rows = append(rows, "blocker: "+p.Hold)
+	}
+	var agents []string
+	for _, a := range p.Agents {
+		s := a.Label + " " + workflow.ModelName(a.Model) + " (" + a.Effort
+		if a.Account != "" {
+			s += ", " + a.Account
+		}
+		agents = append(agents, s+")")
+	}
+	if len(agents) > 0 {
+		rows = append(rows, "agents: "+strings.Join(agents, " · "))
+	}
 	return rows
 }

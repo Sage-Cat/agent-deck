@@ -219,7 +219,7 @@ func (c *Controller) createResearch(ctx context.Context, o CreateOptions, k Kind
 	if group == "" {
 		group = session.GroupPathForProject(dir)
 	}
-	accounts, err := researchAccounts(o, k, group)
+	accounts, err := kindAccounts(o, k, group, append(append([]Slot{k.Lead}, k.Peers...), k.Analyst, k.Synthesizer, k.Auditor))
 	if err != nil {
 		return nil, err
 	}
@@ -300,12 +300,13 @@ func researchRepo(ctx context.Context, r, dir string) ResearchRepo {
 	return repo
 }
 
-// researchAccounts are the accounts of the research roles: the one
-// [workflow.accounts.research] names for a role label, else for a Claude
-// role the account a new session of the workflow's group gets now
-// (defaultResearchAccount). They are frozen at creation, so neither a rerun
-// nor a later change of the default runs a role on another account.
-func researchAccounts(o CreateOptions, k Kind, group string) (map[string]string, error) {
+// kindAccounts are the accounts of a built-in kind's roles (slots, in the
+// order its error lists them): the one [workflow.accounts.<kind>] names for
+// a role label, else for a Claude role the account a new session of the
+// workflow's group gets now (defaultResearchAccount). They are frozen at
+// creation, so neither a rerun nor a later change of the default runs a
+// role on another account.
+func kindAccounts(o CreateOptions, k Kind, group string, roles []Slot) (map[string]string, error) {
 	cfg, cfgErr := session.LoadUserConfig()
 	given, fromConfig := o.Accounts, o.Accounts == nil
 	if fromConfig {
@@ -317,14 +318,18 @@ func researchAccounts(o CreateOptions, k Kind, group string) (map[string]string,
 		}
 	}
 	slots := map[string]Slot{}
-	for _, s := range append([]Slot{k.Lead, k.Analyst, k.Synthesizer, k.Auditor}, k.Peers...) {
+	var labels []string
+	for _, s := range roles {
+		if _, dup := slots[s.Label]; !dup {
+			labels = append(labels, s.Label)
+		}
 		slots[s.Label] = s
 	}
 	out := map[string]string{}
 	for label, acct := range given {
 		s, ok := slots[label]
 		if !ok {
-			return nil, fmt.Errorf("[workflow.accounts.%s] names %q, which is not a research role (lead, web, internal, code, runtime, analyst, synthesizer, auditor)", k.ID, label)
+			return nil, fmt.Errorf("[workflow.accounts.%s] names %q, which is not a %s role (%s)", k.ID, label, k.ID, strings.Join(labels, ", "))
 		}
 		if acct = strings.TrimSpace(acct); acct == "" {
 			continue

@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/asheshgoplani/agent-deck/internal/session"
 )
 
 // The refactoring kind ("Refactoring") restructures or replaces a part of
@@ -90,6 +92,9 @@ func refactorPhaseTag(p Phase) string {
 // label and ref, its stable identity whatever model it runs.
 func (c *Controller) newRefactorAttempt(w *Workflow, t *Task, k Kind, seq int, role Role, phase Phase, s Slot, ref, head string) *Attempt {
 	a := c.newKindAttempt(w, t, k, seq, role, phase, s, head)
+	if spec, err := t.Spec(); err == nil && spec.Accounts[s.Label] != "" {
+		a.Assignment.Account = spec.Accounts[s.Label] // fixed at creation
+	}
 	label := s.Label
 	switch role {
 	case RoleLead:
@@ -111,6 +116,21 @@ func (c *Controller) newRefactorAttempt(w *Workflow, t *Task, k Kind, seq int, r
 }
 
 // --- creation ---------------------------------------------------------------
+
+// refactorRoles are the agent slots of a refactoring workflow, one per
+// label (the test engineer is a peer and the plan's author), in the order
+// they are listed.
+func refactorRoles(k Kind) []Slot {
+	var out []Slot
+	seen := map[string]bool{}
+	for _, s := range append(append([]Slot{k.Lead}, k.Peers...), k.Tester, k.Auditor, k.Hardware) {
+		if !seen[s.Label] {
+			seen[s.Label] = true
+			out = append(out, s)
+		}
+	}
+	return out
+}
 
 // createRefactoring checks a refactoring workflow's inputs and stores it
 // with its first step, the lead's discovery. The goal and the success
@@ -153,8 +173,16 @@ func (c *Controller) createRefactoring(ctx context.Context, o CreateOptions, k K
 	if err != nil {
 		return nil, err
 	}
+	group := strings.TrimSpace(o.Group)
+	if group == "" {
+		group = session.GroupPathForProject(repo)
+	}
+	accounts, err := kindAccounts(o, k, group, refactorRoles(k))
+	if err != nil {
+		return nil, err
+	}
 	spec, err := json.Marshal(TaskSpec{Goal: o.Goal, DoneWhen: o.DoneWhen, Kind: k.ID, Head: base, Group: strings.TrimSpace(o.Group),
-		SourceDir: sourceDirectory(o.Repo, repo)})
+		SourceDir: sourceDirectory(o.Repo, repo), Accounts: accounts, ClaudeConfigDir: session.NewSessionClaudeConfigDir(group)})
 	if err != nil {
 		return nil, fmt.Errorf("encoding task spec: %w", err)
 	}
@@ -299,6 +327,17 @@ func (c *Controller) startRefactor(ctx context.Context, k Kind, w *Workflow, t *
 		return c.startRefactorVerify(ctx, w, t, st, atts, a)
 	case RoleIntegrate:
 		return c.refactorIntegrate(ctx, w, a)
+	}
+	if a.Assignment.Tool == "claude" && a.Assignment.Account == "" && (a.Role != RoleLead || c.liveLead(ctx, atts) == "") {
+		// Created when a new Claude session got no account: a default or
+		// a config dir set since would move this step onto another one.
+		spec, err := t.Spec()
+		if err != nil {
+			return false, err
+		}
+		if why := claudeAccountMoved(leadGroup(w, t), spec.ClaudeConfigDir); why != "" {
+			return true, c.blockAttempt(w, a, ExecBlocked, why+"; it does not change accounts: undo that change and retry, or cancel")
+		}
 	}
 	var err error
 	if a.Role == RoleLead {
