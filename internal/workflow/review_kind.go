@@ -874,8 +874,9 @@ func noUsableReview(k Kind, atts []*Attempt, a *Attempt) bool {
 	return true
 }
 
-// reviewReady ends a review workflow with its written result. The lead's
-// session stays open so the user can ask it about the result.
+// reviewReady ends a review workflow with its written result. Its driver
+// then closes the lead's session with the others; starting it again keeps
+// its conversation, so the user can still ask it about the result.
 func (c *Controller) reviewReady(w *Workflow, t *Task, last *Attempt) (bool, error) {
 	return true, c.Store.Update(func(tx *Tx) error {
 		t.ExecState, t.Phase, t.Acceptance, t.Reason = ExecFinished, PhaseDone, AccAccepted, ""

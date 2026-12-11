@@ -229,6 +229,7 @@ func TestDriver_EnsureStartsOnlyMissingDrivers(t *testing.T) {
 	h := newHarness(t)
 	running, missing, done := h.create(goodCheck), h.create(goodCheck), h.create(goodCheck)
 	setState(t, h.c, done.ID, StateReady)
+	markSessionsClosed(t, h.c, done.ID)
 	runDriver(t, h.c, running.ID)
 	waitDriver(t, h.c, running.ID, true)
 
@@ -304,8 +305,8 @@ func TestDriver_MissingBinaryIsAnError(t *testing.T) {
 	}
 }
 
-// A finished workflow needs no driver, and status says so instead of
-// "not running".
+// A finished workflow needs no driver, and status says so instead of "not
+// running", and whether its sessions are still being closed.
 func TestDriver_FinishedWorkflowNeedsNone(t *testing.T) {
 	h := newHarness(t)
 	w := h.create(goodCheck)
@@ -314,7 +315,14 @@ func TestDriver_FinishedWorkflowNeedsNone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d := got.Driver; d.Running || !d.Done || d.String() != "not needed: the workflow is finished" {
+	if d := got.Driver; d.Running || !d.Closing || !strings.Contains(d.String(), "its sessions are being closed") {
+		t.Fatalf("driver of a cancelled workflow with sessions to close: %+v %q", d, d.String())
+	}
+	markSessionsClosed(t, h.c, w.ID)
+	if got, err = h.c.Load(w.ID); err != nil {
+		t.Fatal(err)
+	}
+	if d := got.Driver; d.Running || !d.Done || d.Closing || d.String() != "not needed: the workflow is finished" {
 		t.Fatalf("driver of a cancelled workflow: %+v %q", d, d.String())
 	}
 }

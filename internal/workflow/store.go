@@ -360,6 +360,17 @@ func (t *Tx) Events(workflowID string) ([]Event, error) {
 	return out, rows.Err()
 }
 
+// LastEventID returns the id of workflowID's newest event of kind, 0 when
+// it has none. Event ids grow with time, so they order events without
+// relying on the clock.
+func (t *Tx) LastEventID(workflowID, kind string) (int64, error) {
+	var id int64
+	if err := t.q.QueryRow(`SELECT COALESCE(MAX(id), 0) FROM wf_events WHERE workflow_id=? AND kind=?`, workflowID, kind).Scan(&id); err != nil {
+		return 0, fmt.Errorf("reading the last %s event of workflow %s: %w", kind, workflowID, err)
+	}
+	return id, nil
+}
+
 // ReceiptRow indexes one check run whose receipt file holds the evidence.
 type ReceiptRow struct {
 	AttemptID     string `json:"attempt_id"`
