@@ -112,6 +112,12 @@ func (c *Controller) researchPrompt(k Kind, w *Workflow, t *Task, run *researchR
 		k.slotOf(a).Name, w.ID, a.ID, q)
 	var b strings.Builder
 	b.WriteString(head)
+	// A step that ran before this one and was not accepted: say why, so
+	// the rerun does not repeat it.
+	if prev := byID(atts, a.PrevAttemptID); prev != nil && a.Role != RoleLead && prev.Reason != "" &&
+		(prev.SessionID != "" || strings.HasPrefix(prev.Reason, ranOnceMore)) {
+		fmt.Fprintf(&b, "Step %s did this step before you and was not accepted: %s. Do not repeat that.\n\n", prev.ID, strings.TrimPrefix(prev.Reason, ranOnceMore))
+	}
 	ledger := c.LedgerPath(w)
 	accepted := func(role Role, phase Phase) string {
 		if p := lastFinished(atts, role, phase); p != nil {
@@ -425,7 +431,7 @@ Write the answer to %s in %s, as Markdown. Begin with the title and the question
 5. Implementations and alternatives.
 6. Competing explanations.
 7. Evidence and claims: each claim with its id, class and evidence ids.
-8. Contradictions.
+8. Contradictions: each significant one under its id, explained or unresolved.
 9. Uncertainty and open questions.
 10. Outcome: answered, partial or inconclusive, and why.
 11. Sources: every source cited, with its locator.
@@ -444,7 +450,7 @@ Write the answer, then %s, then stop:
  "open": [{"id": "O1", "question": "...", "why": "...", "next_action": "..."}],
  "coverage": [{"subquestion": "Q1", "status": "answered|partial|unanswered", "claims": ["C1"], "note": ""}]}
 
-Answered needs every mandatory subquestion answered; answered and partial need at least one confirmed or likely claim. The coverage cites only claim ids of this report: an answered subquestion cites a confirmed or likely claim, a partial one at least one claim. Inconclusive is a legitimate outcome: never fill a gap with a guess. A contradiction keeps the analyst's id; one you leave out stays in the ledger as the analyst recorded it, so explain or document every significant one.
+Answered needs every mandatory subquestion answered; answered and partial need at least one confirmed or likely claim. The coverage cites only claim ids of this report: an answered subquestion cites a confirmed or likely claim, a partial one at least one claim. Inconclusive is a legitimate outcome: never fill a gap with a guess. A contradiction keeps the analyst's id. List every significant contradiction of the evidence in the report, and name each by its id in the answer's contradictions section: explained, with its explanation, or unresolved. A synthesis that leaves one out is not accepted, and none can be made insignificant.
 `, plan, c.LedgerPath(w), orNone(gaps), c.jobsPath(w), revision, draftPath(a), language, format, researchRules(a, ""), report, w.ID, a.ID)
 }
 

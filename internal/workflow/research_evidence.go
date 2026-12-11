@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -191,9 +192,12 @@ type ledgerInput struct {
 	plan       *ResearchPlanReport
 	jobs       []jobFindings
 	gaps       *GapsReport
-	synthesis  *SynthesisReport
-	audit      *AuditReport
-	auditOf    *Attempt
+	// earlierGaps are the analyses before gaps, oldest first: their
+	// contradictions stay unless a later report restates them.
+	earlierGaps []*GapsReport
+	synthesis   *SynthesisReport
+	audit       *AuditReport
+	auditOf     *Attempt
 }
 
 // sourceID is the stable id of a source key.
@@ -269,22 +273,32 @@ func buildLedger(in ledgerInput) Ledger {
 			l.Hypotheses = append(l.Hypotheses, LedgerHypothesis{PlanHypothesis: h})
 		}
 	}
-	// byKey maps every key a source is known by to its index: a paper
-	// found once by its DOI and once by its URL alone is one source, under
-	// the key it was first found by.
-	byKey := map[string]int{}
-	addSource := func(keys []string, s FoundSource, job string) int {
-		i, ok := -1, false
-		for _, k := range keys {
-			if i, ok = byKey[k]; ok {
-				break
-			}
+	// The names of one document meet through any report that gives two of
+	// them, whatever the order of the reports: a paper found by its URL,
+	// then by its DOI, then by both is one source. Every name is grouped
+	// before any source is made, and a group is known by the name found
+	// first, so a source keeps the id it had before another name joined it.
+	names := newKeyGroups()
+	for _, jf := range in.jobs {
+		if jf.findings == nil {
+			continue
 		}
+		for _, s := range jf.findings.Sources {
+			names.join(sourceKeys(s))
+		}
+	}
+	// byKey maps every key a source is known by to its index.
+	byKey := map[string]int{}
+	byGroup := map[string]int{}
+	addSource := func(keys []string, s FoundSource, job string) int {
+		group := names.find(keys[0])
+		i, ok := byGroup[group]
 		if !ok {
-			id := sourceID(keys[0])
-			l.Sources = append(l.Sources, LedgerSource{ID: id, Key: keys[0], Kind: s.Kind, Title: s.Title, Locator: strings.TrimSpace(s.Locator),
+			id := sourceID(group)
+			l.Sources = append(l.Sources, LedgerSource{ID: id, Key: group, Kind: s.Kind, Title: s.Title, Locator: strings.TrimSpace(s.Locator),
 				Original: id, Boundary: s.Boundary, Access: s.Access, Published: s.Published, Status: s.Status, DOI: normDOI(s.DOI), FoundBy: []string{}})
 			i = len(l.Sources) - 1
+			byGroup[group] = i
 		}
 		for _, k := range keys {
 			byKey[k] = i
@@ -396,9 +410,14 @@ func buildLedger(in ledgerInput) Ledger {
 		l.Availability[s.Access]++
 	}
 	l.Shared = sharedOriginals(l.Sources)
+	for _, g := range in.earlierGaps {
+		if g != nil {
+			l.Contradictions = mergeContradictions(l.Contradictions, g.Contradictions)
+		}
+	}
 	if in.gaps != nil {
 		l.Gaps = append(l.Gaps, in.gaps.Gaps...)
-		l.Contradictions = append(l.Contradictions, in.gaps.Contradictions...)
+		l.Contradictions = mergeContradictions(l.Contradictions, in.gaps.Contradictions)
 		l.Coverage = append(l.Coverage, in.gaps.Coverage...)
 	}
 	if s := in.synthesis; s != nil {
@@ -408,7 +427,7 @@ func buildLedger(in ledgerInput) Ledger {
 		}
 		// The synthesis restates what it explains or answers; what it
 		// leaves out stays as the analysis found it.
-		l.Contradictions = mergeByID(l.Contradictions, s.Contradictions, func(x Contradiction) string { return x.ID })
+		l.Contradictions = mergeContradictions(l.Contradictions, s.Contradictions)
 		l.Coverage = mergeByID(l.Coverage, s.Coverage, func(c QuestionCoverage) string { return c.Subquestion })
 		l.OpenQuestions = append(l.OpenQuestions, s.Open...)
 		for _, h := range s.Hypotheses {
@@ -442,6 +461,68 @@ func mergeByID[T any](base, update []T, id func(T) string) []T {
 		}
 		at[id(x)] = len(out)
 		out = append(out, x)
+	}
+	return out
+}
+
+// keyGroups groups the keys that name one document: a union of the keys
+// each report gives together, each group known by its key seen first.
+type keyGroups struct {
+	parent map[string]string
+	order  map[string]int
+}
+
+func newKeyGroups() *keyGroups {
+	return &keyGroups{parent: map[string]string{}, order: map[string]int{}}
+}
+
+// find is the group of key k; a key never seen is a group of its own.
+func (g *keyGroups) find(k string) string {
+	if _, ok := g.parent[k]; !ok {
+		g.parent[k], g.order[k] = k, len(g.order)
+		return k
+	}
+	root := k
+	for g.parent[root] != root {
+		root = g.parent[root]
+	}
+	for k != root {
+		next := g.parent[k]
+		g.parent[k] = root
+		k = next
+	}
+	return root
+}
+
+// join puts keys in one group, known by the earliest of their groups.
+func (g *keyGroups) join(keys []string) {
+	for _, k := range keys {
+		g.find(k)
+	}
+	for _, k := range keys[1:] {
+		a, b := g.find(keys[0]), g.find(k)
+		if a == b {
+			continue
+		}
+		if g.order[b] < g.order[a] {
+			a, b = b, a
+		}
+		g.parent[b] = a
+	}
+}
+
+// mergeContradictions restates contradictions by id: a later report
+// updates one it names again, and one it leaves out stays as recorded. A
+// contradiction once significant stays significant: a report may explain
+// it, not wave it away.
+func mergeContradictions(base, update []Contradiction) []Contradiction {
+	weight := map[string]bool{}
+	for _, x := range base {
+		weight[x.ID] = weight[x.ID] || x.Significant
+	}
+	out := mergeByID(base, update, func(x Contradiction) string { return x.ID })
+	for i := range out {
+		out[i].Significant = out[i].Significant || weight[out[i].ID]
 	}
 	return out
 }
@@ -827,13 +908,27 @@ func checkSynthesis(r SynthesisReport, l Ledger) error {
 			return fmt.Errorf("hypothesis %s: class %q is not a claim class", h.ID, h.Class)
 		}
 	}
+	listed := map[string]bool{}
 	for _, x := range r.Contradictions {
 		if x.Status != "unresolved" && x.Status != "explained" {
 			return fmt.Errorf("contradiction %s: status %q is neither unresolved nor explained", x.ID, x.Status)
 		}
+		if x.Status == "explained" && strings.TrimSpace(x.Explanation) == "" {
+			return fmt.Errorf("contradiction %s is explained without an explanation", x.ID)
+		}
 		if err := knownEvidence(set, x.Evidence); err != nil {
 			return fmt.Errorf("contradiction %s: %w", x.ID, err)
 		}
+		listed[x.ID] = true
+	}
+	var left []string
+	for _, x := range l.Contradictions {
+		if x.Significant && !listed[x.ID] {
+			left = append(left, x.ID)
+		}
+	}
+	if len(left) > 0 {
+		return fmt.Errorf("the evidence records significant contradictions %s, which the synthesis leaves out: list each under its id, explained with its explanation or unresolved", strings.Join(left, ", "))
 	}
 	if err := checkCoverage(r.Coverage, l, true); err != nil {
 		return err
@@ -872,6 +967,25 @@ func checkSynthesis(r SynthesisReport, l Ledger) error {
 				return fmt.Errorf("the outcome is answered but mandatory subquestion %s is %s", c.Subquestion, c.Status)
 			}
 		}
+	}
+	return nil
+}
+
+// contradictionsNamed checks that the answer names every significant
+// contradiction of its synthesis by its id, as a word of its own, so the
+// delivered answer documents each one the audit reads.
+func contradictionsNamed(body []byte, r SynthesisReport) error {
+	var missing []string
+	for _, x := range r.Contradictions {
+		if !x.Significant {
+			continue
+		}
+		if !regexp.MustCompile(`(^|[^\pL\pN_])` + regexp.QuoteMeta(x.ID) + `($|[^\pL\pN_])`).Match(body) {
+			missing = append(missing, x.ID)
+		}
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("the answer does not name significant contradictions %s: document each under its id in its contradictions section", strings.Join(missing, ", "))
 	}
 	return nil
 }

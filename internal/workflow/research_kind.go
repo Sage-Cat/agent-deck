@@ -33,7 +33,7 @@ import (
 // from the accepted report of the newest finished attempt of each job.
 
 // researchPromptVersion is recorded with every research workflow.
-const researchPromptVersion = 1
+const researchPromptVersion = 2
 
 // ranOnceMore prefixes the reason of a step that ran once more.
 const ranOnceMore = "runs once more: "
@@ -688,7 +688,7 @@ func (c *Controller) observeResearch(ctx context.Context, k Kind, w *Workflow, t
 		r, err = ReadSynthesisReport(path, a)
 		if err == nil && r.Status == "done" {
 			if err = checkSynthesis(r, c.researchLedger(w, run, atts)); err == nil {
-				err = c.freezeVersion(w, run, a)
+				err = c.freezeVersion(w, run, a, r)
 			}
 		}
 		status, summary, accepted = r.Status, r.Summary, r
@@ -1089,7 +1089,7 @@ func draftPath(a *Attempt) string { return filepath.Join(a.ArtifactsDir, ResultF
 
 // freezeVersion copies a synthesis's draft to the workflow's versions: the
 // audit checks that copy, and the delivered answer is that copy.
-func (c *Controller) freezeVersion(w *Workflow, run *researchRun, a *Attempt) error {
+func (c *Controller) freezeVersion(w *Workflow, run *researchRun, a *Attempt, r SynthesisReport) error {
 	b, err := os.ReadFile(draftPath(a))
 	if err != nil || len(bytes.TrimSpace(b)) == 0 {
 		return fmt.Errorf("the answer %s is missing or empty", draftPath(a))
@@ -1098,6 +1098,9 @@ func (c *Controller) freezeVersion(w *Workflow, run *researchRun, a *Attempt) er
 		if line = strings.TrimSpace(line); line != "" && !bytes.Contains(b, []byte(line)) {
 			return fmt.Errorf("the answer must quote the question verbatim, and it lacks %q", line)
 		}
+	}
+	if err := contradictionsNamed(b, r); err != nil {
+		return err
 	}
 	path := c.versionPath(w, a.ID)
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -1164,8 +1167,18 @@ func (c *Controller) researchLedger(w *Workflow, run *researchRun, atts []*Attem
 		}
 		in.jobs = append(in.jobs, jf)
 	}
+	latest := lastFinished(atts, RoleAnalyst, PhaseAnalyze)
+	for _, a := range atts {
+		if a.Role != RoleAnalyst || a.Phase != PhaseAnalyze || a.ExecState != ExecFinished || a == latest {
+			continue
+		}
+		var g GapsReport
+		if read(a, &g) {
+			in.earlierGaps = append(in.earlierGaps, &g)
+		}
+	}
 	var gaps GapsReport
-	if read(lastFinished(atts, RoleAnalyst, PhaseAnalyze), &gaps) {
+	if read(latest, &gaps) {
 		in.gaps = &gaps
 	}
 	var synth SynthesisReport
@@ -1644,12 +1657,14 @@ type ResearchResult struct {
 	Coverage         []QuestionCoverage `json:"coverage"`
 	OpenQuestions    int                `json:"open_questions"`
 	// UnresolvedContradictions counts the significant ones.
-	UnresolvedContradictions int               `json:"unresolved_contradictions"`
-	Availability             map[string]int    `json:"source_availability"`
-	Budget                   ResearchBudget    `json:"budget"`
-	Used                     ResearchUsed      `json:"used"`
-	DroppedJobs              []droppedJob      `json:"dropped_jobs"`
-	Files                    map[string]string `json:"files"`
+	UnresolvedContradictions int `json:"unresolved_contradictions"`
+	// Contradictions are those significant unresolved contradictions.
+	Contradictions []Contradiction   `json:"contradictions"`
+	Availability   map[string]int    `json:"source_availability"`
+	Budget         ResearchBudget    `json:"budget"`
+	Used           ResearchUsed      `json:"used"`
+	DroppedJobs    []droppedJob      `json:"dropped_jobs"`
+	Files          map[string]string `json:"files"`
 }
 
 // ResearchAudit is the audit of the delivered version.
@@ -1716,7 +1731,7 @@ func (c *Controller) researchReady(ctx context.Context, w *Workflow, t *Task, ru
 			Checked: nonNil(rep.Checked), Reopened: nonNil(rep.Reopened), Findings: rep.Findings, Rounds: synthRounds(atts)},
 		Claims: map[string]int{}, Coverage: s.Coverage, OpenQuestions: len(s.Open), Availability: ledger.Availability,
 		Budget: run.spec.Budget, Used: ResearchUsed{Waves: run.wave(), Jobs: len(run.jobs), Steps: len(atts), Revisions: synthRounds(atts) - 1},
-		DroppedJobs: []droppedJob{},
+		DroppedJobs: []droppedJob{}, Contradictions: []Contradiction{},
 		Files: map[string]string{"report": c.ResultPath(w), "result": c.researchResultJSON(w), "evidence": c.LedgerPath(w),
 			"versions": filepath.Dir(c.versionPath(w, synth.ID)), "audited_version": c.versionPath(w, synth.ID)}}
 	if res.Audit.Findings == nil {
@@ -1728,9 +1743,12 @@ func (c *Controller) researchReady(ctx context.Context, w *Workflow, t *Task, ru
 	for _, cl := range s.Claims {
 		res.Claims[cl.Class]++
 	}
-	for _, x := range s.Contradictions {
+	// Counted as the progress counts them: on the ledger, where what the
+	// synthesis left out stays as the analysis recorded it.
+	for _, x := range ledger.Contradictions {
 		if x.Significant && x.Status == "unresolved" {
 			res.UnresolvedContradictions++
+			res.Contradictions = append(res.Contradictions, x)
 		}
 	}
 	if events, err := c.Store.View().Events(w.ID); err == nil {
@@ -1810,6 +1828,12 @@ func auditTrailer(r ResearchResult) string {
 		r.Used.Waves, r.Budget.MaxWaves, r.Used.Jobs, r.Budget.MaxJobs, r.Used.Steps, r.Budget.MaxSteps, max(0, r.Used.Revisions), r.Budget.MaxRevisions)
 	if n := len(r.DroppedJobs); n > 0 {
 		fmt.Fprintf(&b, "- Jobs not run: %d (reasons in result.json).\n", n)
+	}
+	if len(r.Contradictions) > 0 {
+		b.WriteString("\nSignificant contradictions left unresolved:\n\n")
+		for _, x := range r.Contradictions {
+			fmt.Fprintf(&b, "- %s: %s (evidence %s)\n", x.ID, x.Statement, orNoneList(x.Evidence))
+		}
 	}
 	open := append([]AuditFinding{}, r.Audit.Findings...)
 	sort.SliceStable(open, func(i, j int) bool { return open[i].Significant && !open[j].Significant })
