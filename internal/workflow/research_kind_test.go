@@ -54,7 +54,7 @@ func newResearchHarness(t *testing.T) (*harness, *researchCrew) {
 	crew := &researchCrew{t: t, c: h.c, silent: map[string]int{}, inTurn: map[string]bool{}, prompts: map[string]string{}, runs: map[string]int{},
 		jobs: []JobRequest{
 			{Role: ResearchWeb, Question: "What do the standard and the vendors say about link loss on a channel switch?", Sources: []string{"web"}, Subquestions: []string{"Q1"}},
-			{Role: ResearchCode, Question: "How does the code handle a channel switch, and how did it change?", Sources: []string{"repository history"}, Subquestions: []string{"Q2"}},
+			{Role: ResearchCode, Question: "How does the code handle a channel switch, and how did it change?", Sources: []string{"repository"}, Subquestions: []string{"Q2"}},
 		}}
 	f.agent = crew.act
 	return h, crew

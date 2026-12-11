@@ -155,7 +155,7 @@ func TestJobDedupeKey_TheScopeCounts(t *testing.T) {
 
 func TestResearch_JobsWithDifferentScopesBothRun(t *testing.T) {
 	h, crew := newResearchHarness(t)
-	base := JobRequest{Role: ResearchCode, Question: "What versions support this feature?", Sources: []string{"local repository"}}
+	base := JobRequest{Role: ResearchCode, Question: "What versions support this feature?", Sources: []string{"repository"}}
 	current, history := base, base
 	current.Scope, history.Scope = "inspect the current implementation", "inspect the release tags"
 	crew.jobs = []JobRequest{current, history}

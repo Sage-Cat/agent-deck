@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // --- max_parallel queues jobs, it does not drop them -------------------------------
@@ -333,6 +334,100 @@ func TestResearch_CancelledJobReleasesLeaseWhenItsSessionStops(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The review's case: a cancelled workflow whose step's session has not
+// stopped yet keeps its driver while that step holds a device lease; once
+// the session stops, the driver frees the lease and goes.
+func TestResearch_ACancelledWorkflowKeepsItsDriverUntilTheLeaseGoes(t *testing.T) {
+	h, crew := newResearchHarness(t)
+	activeFixtureJob(crew)
+	crew.inTurn["researcher/runtime"] = true
+	w := h.createResearch(fixtureOptions())
+	h.run(w.ID, 4)
+	job := h.attempts(w.ID)[1]
+	h.c.Sessions = &stopIgnored{fakeSessions: h.f, id: job.SessionID}
+	res, err := h.c.Cancel(context.Background(), w.ID)
+	if err != nil || len(res.Kept) != 1 {
+		t.Fatalf("fixture needs a stop the session ignores: %+v, %v", res, err)
+	}
+	if w, _ = h.c.Store.View().Workflow(w.ID); h.c.driverDone(w) {
+		t.Fatal("a cancelled workflow that holds a lease needs no driver")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- h.c.RunWorkflow(ctx, w.ID, time.Millisecond, false) }()
+	select {
+	case err := <-done:
+		t.Fatalf("the driver went while the step still holds its lease: %v", err)
+	case <-time.After(300 * time.Millisecond):
+		setSessionStatus(h, job.SessionTitle, "stopped")
+	}
+	if err := <-done; err != nil || ctx.Err() != nil {
+		t.Fatalf("waiting for the driver: %v, %v", err, ctx.Err())
+	}
+	if leases := mustLeases(t, h.c); len(leases) != 0 {
+		t.Fatalf("the stopped session still holds %v", leases)
+	}
+	if w, _ = h.c.Store.View().Workflow(w.ID); !h.c.driverDone(w) {
+		t.Fatal("the driver is still needed after the lease went")
+	}
+}
+
+// A targeted job gets, with an observation, the original that observation
+// rests on, also when another report named another original for the same
+// source.
+func TestResearch_TargetedInputsCarryTheOriginalOfEachObservation(t *testing.T) {
+	h, crew := newResearchHarness(t)
+	const roundup = "https://example.org/roundup"
+	primary := map[int]string{1: "https://study.example.org/first", 2: "https://study.example.org/second"}
+	crew.jobs = []JobRequest{
+		{Role: ResearchWeb, Question: "What does the roundup say about the first study?", Sources: []string{roundup}, Subquestions: []string{"Q1"}},
+		{Role: ResearchWeb, Question: "What does the roundup say about the second study?", Sources: []string{roundup}, Subquestions: []string{"Q1"}},
+	}
+	crew.findings = func(job *ResearchJob, a *Attempt, _ int) *FindingsReport {
+		rep := defaultFindings(job, a)
+		if p, ok := primary[job.Seq]; ok {
+			rep.Sources[0].Locator, rep.Sources[0].Primary = roundup, p
+		}
+		return rep
+	}
+	crew.directions = []DirectionReport{{Decision: DecisionResearch, Jobs: []JobRequest{{
+		Role: ResearchWeb, Question: "Does the second study say what the roundup says?", Sources: []string{"web"},
+		Trigger: "E2.1", Why: "the roundup may misreport it", Resolves: "the study's own text", Inputs: []string{"E2.1"},
+	}}}}
+	w := h.createResearch(nil)
+	if w = h.run(w.ID, 120); w.State != StateReady {
+		t.Fatalf("state %s: %s", w.State, w.Reason)
+	}
+	var l Ledger
+	if err := readJSONLoose(h.c.LedgerPath(w), &l); err != nil {
+		t.Fatal(err)
+	}
+	original := ""
+	for _, e := range l.Evidence {
+		if e.ID == "E2.1" {
+			original = e.Original
+		}
+	}
+	for _, a := range h.attempts(w.ID) {
+		var got struct {
+			Sources []LedgerSource `json:"sources"`
+		}
+		if err := readJSONLoose(filepath.Join(a.ArtifactsDir, "inputs.json"), &got); errors.Is(err, ErrNoReport) {
+			continue
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		for _, src := range got.Sources {
+			if src.ID == original && strings.Contains(src.Key, "study.example.org/second") {
+				return
+			}
+		}
+		t.Fatalf("E2.1 came without its original %s (the second study): %+v", original, got.Sources)
+	}
+	t.Fatal("no targeted inputs")
 }
 
 // A revision the budget cannot run again ends the research with the

@@ -270,7 +270,7 @@ func TestResearch_ALeadDecisionPastTheBudgetGivesWayToTheSynthesis(t *testing.T)
 func TestResearch_ARerunPastTheBudgetFailsTheJob(t *testing.T) {
 	h, crew := newResearchHarness(t)
 	crew.jobs = append(crew.jobs, JobRequest{Role: ResearchWeb, Question: "What do the release notes say about channel switches?",
-		Sources: []string{"release notes"}, Subquestions: []string{"Q2"}})
+		Sources: []string{"https://vendor.example.org/release-notes"}, Subquestions: []string{"Q2"}})
 	crew.silent["researcher/web"], crew.silent["researcher/code"] = 2, 1
 	w := h.createResearch(&ResearchOptions{Depth: DepthQuick, MaxRevisions: -1, MaxParallel: 3, MaxJobs: 3, MaxSteps: 8})
 	w = h.run(w.ID, 100)
