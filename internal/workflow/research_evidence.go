@@ -795,6 +795,9 @@ func checkGaps(r GapsReport, l Ledger, spec *ResearchSpec) error {
 			}
 		}
 	}
+	if err := contradictionIDs(r.Contradictions); err != nil {
+		return err
+	}
 	for _, x := range r.Contradictions {
 		if x.Status != "unresolved" && x.Status != "explained" {
 			return fmt.Errorf("contradiction %s: status %q is neither unresolved nor explained", x.ID, x.Status)
@@ -804,6 +807,19 @@ func checkGaps(r GapsReport, l Ledger, spec *ResearchSpec) error {
 		}
 	}
 	return checkCoverage(r.Coverage, l, false)
+}
+
+// contradictionIDs checks that every contradiction has an id of its own:
+// the ledger merges them by id, and the answer names them by it.
+func contradictionIDs(xs []Contradiction) error {
+	seen := map[string]bool{}
+	for i, x := range xs {
+		if strings.TrimSpace(x.ID) == "" || seen[x.ID] {
+			return fmt.Errorf("contradiction %d: missing or repeated id %q", i+1, x.ID)
+		}
+		seen[x.ID] = true
+	}
+	return nil
 }
 
 func evidenceSet(l Ledger) map[string]bool {
@@ -907,6 +923,9 @@ func checkSynthesis(r SynthesisReport, l Ledger) error {
 		if !claimClasses[h.Class] {
 			return fmt.Errorf("hypothesis %s: class %q is not a claim class", h.ID, h.Class)
 		}
+	}
+	if err := contradictionIDs(r.Contradictions); err != nil {
+		return err
 	}
 	listed := map[string]bool{}
 	for _, x := range r.Contradictions {
