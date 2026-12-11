@@ -380,6 +380,76 @@ func TestRunChecks_ContainerIsRemovedAndRuntimeFailuresAreInfra(t *testing.T) {
 	}
 }
 
+// A container stopped or killed from outside (the runtime reports 143 for
+// SIGTERM, 137 for SIGKILL) ended before the suite could give a verdict:
+// its partial output is not a regression and the lead gets no repair for
+// it. A crash stays a product failure, a plan that names the code as a
+// product failure is obeyed, and a check run on this machine keeps the
+// exit-code rule of every other workflow.
+func TestRunChecks_ContainerEndedBySignalIsNoProductVerdict(t *testing.T) {
+	repo := newRepo(t)
+	head := gitT(t, repo, "rev-parse", "HEAD")
+	dir := t.TempDir()
+	log, rt := filepath.Join(dir, "calls.log"), filepath.Join(dir, "runtime")
+	writeT(t, rt, strings.NewReplacer("LOG", log, "STUCK", filepath.Join(dir, "stuck.flag"), "DOWN", filepath.Join(dir, "down.flag")).
+		Replace(containerRuntimeFixture))
+	if err := os.Chmod(rt, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ct := &Container{Runtime: rt, Image: testImage}
+	run := func(c Check) (VerificationSummary, map[string][]Receipt) {
+		t.Helper()
+		spec := CheckRunSpec{WorkflowID: "wf", AttemptID: "wf-01", SnapshotID: "s", Phase: "verify", Worktree: repo, Candidate: head,
+			Artifacts: filepath.Join(dir, c.Name), Profile: Profile{Checks: []Check{c}}}
+		sum, err := RunChecks(context.Background(), spec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		receipts, err := readReceipts(spec.Artifacts, sum)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sum, receipts
+	}
+	exit := func(code string) []string { return []string{"sh", "-c", "exit " + code} }
+	for _, code := range []string{"143", "137"} {
+		sum, _ := run(Check{Name: "ended" + code, Argv: exit(code), Timeout: "30s", Container: ct})
+		if sum.Checks[0].Outcome != OutcomeInfra || sum.Verdict != VerdictInconclusive {
+			t.Fatalf("a container ended with %s: %s, %s", code, sum.Checks[0].Outcome, sum.Verdict)
+		}
+		calls, _ := os.ReadFile(log)
+		if !strings.Contains(string(calls), "rm --force wfcheck-wf-01-ended"+code+"-check-1") {
+			t.Fatalf("the container ended with %s was not removed:\n%s", code, calls)
+		}
+	}
+	for _, code := range []string{"134", "139"} {
+		if sum, _ := run(Check{Name: "crash" + code, Argv: exit(code), Timeout: "30s", Container: ct}); sum.Checks[0].Outcome != OutcomeFail {
+			t.Fatalf("a crash with %s: %s", code, sum.Checks[0].Outcome)
+		}
+	}
+	if sum, _ := run(Check{Name: "named", Argv: exit("137"), Timeout: "30s", Container: ct, FailExitCodes: []int{137}}); sum.Checks[0].Outcome != OutcomeFail {
+		t.Fatalf("a plan that names 137 a product failure: %s", sum.Checks[0].Outcome)
+	}
+	if sum, _ := run(Check{Name: "host", Argv: exit("143"), Timeout: "30s"}); sum.Checks[0].Outcome != OutcomeFail {
+		t.Fatalf("a check on this machine ended with 143: %s", sum.Checks[0].Outcome)
+	}
+
+	// The gate: half the suite ran before the container was stopped. The
+	// cases that did not run are not lost coverage, and nothing is repaired.
+	partial := `printf '%s\n' '{"Action":"run","Package":"p","Test":"TestA"}' '{"Action":"pass","Package":"p","Test":"TestA"}'; exit 143`
+	sum, receipts := run(Check{Name: "unit", Argv: []string{"sh", "-c", partial}, Timeout: "30s", Container: ct, Cases: casesGoTestJSON})
+	if got := len(receipts["unit"]); got != 1 || len(receipts["unit"][0].Cases) != 1 {
+		t.Fatalf("the partial run's cases were not read: %+v", receipts["unit"])
+	}
+	base := &Baseline{State: "approved", Checks: []GateCheck{{Name: "unit", Executed: 2, Environment: "docker " + testImage,
+		Cases: []CaseResult{{ID: "p.TestA", Outcome: CasePass}, {ID: "p.TestB", Outcome: CasePass}}}}}
+	pc := []PlanCheck{{Name: "unit", Cases: casesGoTestJSON, Environment: "docker", Image: testImage}}
+	v := classifyGate(GateFinal, pc, base, sum, receipts, head)
+	if v.Verdict != VerdictInconclusive || v.Checks[0].Class != ClassInfra {
+		t.Fatalf("a stopped container judged %s (%s: %s)", v.Verdict, v.Checks[0].Class, v.Checks[0].Note)
+	}
+}
+
 // A device gate without a check that proves the running build is refused:
 // otherwise the device suite could pass on an old build.
 func TestRefactoring_DeviceGateNeedsAnIdentityCheck(t *testing.T) {
