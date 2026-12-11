@@ -148,3 +148,47 @@ func TestResearch_LaunchIdentityStoredBeforeTheConfigFilesCounted(t *testing.T) 
 		t.Errorf("a stored identity with the config files missed the provider change: %q", why)
 	}
 }
+
+// An identity recorded before credentials counted by their value holds a
+// credential as "set" and lacks the command's own assignments: neither
+// stops a step, and a variable added since still does.
+func TestResearch_AnIdentityWithCredentialsAsSetStillRuns(t *testing.T) {
+	isolateLaunchConfig(t)
+	env := filepath.Join(t.TempDir(), "claude.env")
+	writeT(t, env, "ANTHROPIC_API_KEY=sk-test-1\n")
+	writeClaudeConfig(t, fmt.Sprintf("[claude]\nenv_file = %q\n[codex]\ncommand = \"OPENAI_API_KEY=sk-test-2 codex\"\n", env))
+	for _, tool := range []string{"claude", "codex"} {
+		now := session.NewSessionLaunchIdentity(tool, "", "research")
+		old, older := map[string]string{}, 0
+		for k, v := range now {
+			switch {
+			case strings.HasSuffix(k, " in the command"):
+				older++
+			case strings.HasPrefix(k, "ANTHROPIC_API_KEY in"):
+				old[k] = "set"
+				older++
+			default:
+				old[k] = v
+			}
+		}
+		old[session.LaunchConfigFiles] = "recorded"
+		if older == 0 {
+			t.Fatalf("fixture: nothing in the %s identity %v was recorded otherwise before", tool, now)
+		}
+		key := accountKey(tool, "")
+		if why := launchMoved(map[string]map[string]string{key: old}, tool, "", "research"); why != "" {
+			t.Errorf("%s: an identity recorded with credentials as set blocks: %s", tool, why)
+		}
+	}
+	writeT(t, env, "ANTHROPIC_API_KEY=sk-test-1\nCLAUDE_CODE_USE_BEDROCK=1\n")
+	now := session.NewSessionLaunchIdentity("claude", "", "research")
+	old := map[string]string{session.LaunchConfigFiles: "recorded"}
+	for k, v := range now {
+		if !strings.HasPrefix(k, "CLAUDE_CODE_USE_BEDROCK") && k != session.LaunchConfigFiles {
+			old[k] = v
+		}
+	}
+	if why := launchMoved(map[string]map[string]string{accountKey("claude", ""): old}, "claude", "", "research"); !strings.Contains(why, "CLAUDE_CODE_USE_BEDROCK") {
+		t.Errorf("a variable added since an older record was not seen: %q", why)
+	}
+}

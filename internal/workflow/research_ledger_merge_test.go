@@ -417,6 +417,7 @@ func TestAudit_ThePromptStatesWhichClaimsMustBeChecked(t *testing.T) {
 			"every claim that cites evidence must be in it, or, with a fail verdict, have a finding",
 			"A claim counts as verified only when it is in \"checked\" and you reopened evidence that supports it",
 			"Reopening only a claim's counterevidence, or evidence it does not rest on, verifies nothing",
+			"reopening an interpretation alone verifies nothing: open the observation under it or its source",
 			"A pass verifies every claim that cites evidence",
 		} {
 			if !strings.Contains(p, want) {

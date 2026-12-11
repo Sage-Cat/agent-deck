@@ -8,11 +8,12 @@ import (
 )
 
 // A claim counts as verified only when the auditor checked it and reopened
-// evidence that supports it (that evidence, an observation under it, or
-// the source or original of one): reopening only what contradicts it, or
-// evidence it does not rest on, verifies nothing. A contradicted claim
-// rests on what contradicts it. A pass needs every claim that cites
-// evidence verified.
+// an observation that supports it (one it cites, or one under an
+// interpretation it cites) or the source or original of one: an
+// interpretation is a reading, and reopening it alone, what contradicts
+// the claim, or evidence it does not rest on verifies nothing. A
+// contradicted claim rests on what contradicts it. A pass needs every
+// claim that cites evidence verified.
 func TestAudit_AClaimIsVerifiedOnlyByItsSupport(t *testing.T) {
 	l := Ledger{
 		Sources: []LedgerSource{{ID: "S1", Original: "S1"}, {ID: "S2", Original: "S2"}, {ID: "S3", Original: "S1"}, {ID: "S4", Original: "S4"}},
@@ -35,7 +36,9 @@ func TestAudit_AClaimIsVerifiedOnlyByItsSupport(t *testing.T) {
 		findings []AuditFinding
 		ok       bool
 	}{
-		{"checked, its supporting evidence reopened", confirmed, []string{"C1"}, []string{"E1.2"}, nil, true},
+		{"checked, only the interpretation it cites reopened", confirmed, []string{"C1"}, []string{"E1.2"}, nil, false},
+		{"checked, the interpretation and the observation under it reopened", confirmed, []string{"C1"}, []string{"E1.2", "E1.1"}, nil, true},
+		{"checked, the observation it cites reopened", Claim{ID: "C1", Class: ClassConfirmed, Supports: []string{"E4.1"}}, []string{"C1"}, []string{"E4.1"}, nil, true},
 		{"checked, the observation under it reopened", confirmed, []string{"C1"}, []string{"E1.1"}, nil, true},
 		{"checked, the source of its support reopened", confirmed, []string{"C1"}, []string{"S1"}, nil, true},
 		{"checked, another copy of its original reopened", confirmed, []string{"C1"}, []string{"S3"}, nil, false},
@@ -129,6 +132,53 @@ func TestResearch_AuditRequiresIndependentCheckOfSupport(t *testing.T) {
 			}
 			if _, err := os.Stat(h.c.ResultPath(w)); !errors.Is(err, os.ErrNotExist) {
 				t.Errorf("an answer was delivered: %v", err)
+			}
+		})
+	}
+}
+
+// The review's case: a likely claim that rests on a researcher's
+// interpretation alone, audited by reopening only that interpretation, is
+// no pass: the audit is refused, saying what to open, and no answer goes
+// out as verified. Reopening the observation under it passes.
+func TestResearch_AuditDoesNotVerifyFromAnInterpretationAlone(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		reopened []string
+		pass     bool
+	}{
+		{"only the interpretation", []string{"E1.2"}, false},
+		{"the observation under it", []string{"E1.2", "E1.1"}, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h, crew := newResearchHarness(t)
+			crew.synth = func(r *SynthesisReport, _ int) {
+				r.Claims[0].Class = ClassLikely
+				r.Claims[0].Supports = []string{"E1.2"}
+				r.Claims[0].Basis = "inferred in the researcher's interpretation"
+			}
+			crew.audit = func(r *AuditReport, _ int) { r.Reopened = c.reopened }
+			w := h.createResearch(&ResearchOptions{Depth: DepthQuick, MaxRevisions: -1})
+			w = h.run(w.ID, 120)
+			if c.pass {
+				if res := h.researchResult(w); w.State != StateReady || !res.Audit.Passed || res.Outcome != OutcomeAnswered {
+					t.Fatalf("state %s: %s; result %+v", w.State, w.Reason, res)
+				}
+				return
+			}
+			if w.State == StateReady {
+				if res := h.researchResult(w); res.Outcome == OutcomeAnswered || res.Audit.Passed {
+					t.Fatalf("outcome %s, audit passed %t, reopened %v: the audit read the interpretation alone", res.Outcome, res.Audit.Passed, res.Audit.Reopened)
+				}
+			}
+			var audits []*Attempt
+			for _, a := range h.attempts(w.ID) {
+				if a.Role == RoleAuditor {
+					audits = append(audits, a)
+				}
+			}
+			if len(audits) == 0 || !strings.Contains(audits[0].Reason, "C1") || !strings.Contains(audits[0].Reason, "interpretation") {
+				t.Fatalf("the audit was not refused for C1's interpretation: %+v", audits)
 			}
 		})
 	}

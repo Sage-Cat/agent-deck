@@ -81,8 +81,9 @@ func TestResearch_ACodexCommandThatMovesTheHomeStopsTheStep(t *testing.T) {
 
 // Every setting that decides a role's account, config dir, provider or
 // billing stops the role's next step when it changes after creation, with
-// a reason that names it and no secret in it; put back, the step runs. A
-// new value of the same credential changes nothing.
+// a reason that names it and no secret in it; put back, the step runs.
+// Another value of a credential is such a change: another key may be
+// another account or payer. A variable that picks nothing changes nothing.
 func TestResearch_EveryLaunchSettingThatMovesARoleStopsIt(t *testing.T) {
 	for _, c := range []struct {
 		name, tool    string
@@ -102,14 +103,18 @@ func TestResearch_EveryLaunchSettingThatMovesARoleStopsIt(t *testing.T) {
 		{name: "shell env file moves the base URL", tool: "claude", before: "[shell]\nenv_files = [\"%[1]s/shell.env\"]\n", after: "[shell]\nenv_files = [\"%[1]s/shell.env\"]\n",
 			files: map[string][2]string{"shell.env": {"ANTHROPIC_BASE_URL=https://a.example\n", "ANTHROPIC_BASE_URL=https://b.example\n"}}, want: "ANTHROPIC_BASE_URL"},
 		{name: "group command", tool: "claude", before: "", after: "[groups.\"fixture\".claude]\ncommand = \"ANTHROPIC_API_KEY=sk-test-cmd claude --debug\"\n", want: "claude --debug"},
-		{name: "rotated API key", tool: "claude", before: "[claude]\nenv_file = \"%[1]s/claude.env\"\n", after: "[claude]\nenv_file = \"%[1]s/claude.env\"\n",
-			files: map[string][2]string{"claude.env": {"ANTHROPIC_API_KEY=sk-test-old\n", "ANTHROPIC_API_KEY=sk-test-new\n"}}},
+		{name: "another API key", tool: "claude", before: "[claude]\nenv_file = \"%[1]s/claude.env\"\n", after: "[claude]\nenv_file = \"%[1]s/claude.env\"\n",
+			files: map[string][2]string{"claude.env": {"ANTHROPIC_API_KEY=sk-test-old\n", "ANTHROPIC_API_KEY=sk-test-new\n"}}, want: "ANTHROPIC_API_KEY in"},
+		{name: "another API key in the command", tool: "codex", before: "[codex]\ncommand = \"OPENAI_API_KEY=sk-test-old codex\"\n", after: "[codex]\ncommand = \"OPENAI_API_KEY=sk-test-new codex\"\n",
+			want: "OPENAI_API_KEY in"},
+		{name: "an unrelated variable", tool: "claude", before: "[claude]\nenv_file = \"%[1]s/claude.env\"\n", after: "[claude]\nenv_file = \"%[1]s/claude.env\"\n",
+			files: map[string][2]string{"claude.env": {"ANTHROPIC_API_KEY=sk-test-old\nFOO=1\n", "ANTHROPIC_API_KEY=sk-test-old\nFOO=2\n"}}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			h, crew := newResearchHarness(t)
 			crew.jobs = crew.jobs[:1] // the web job, a Claude role
 			if c.tool == "codex" {
-				crew.jobs = []JobRequest{{Role: ResearchCode, Question: "How does the code handle a channel switch?", Sources: []string{"repository history"}, Subquestions: []string{"Q2"}}}
+				crew.jobs = []JobRequest{{Role: ResearchCode, Question: "How does the code handle a channel switch?", Sources: []string{"repository"}, Subquestions: []string{"Q2"}}}
 			}
 			isolateLaunchConfig(t)
 			tmp := t.TempDir()
@@ -128,7 +133,7 @@ func TestResearch_EveryLaunchSettingThatMovesARoleStopsIt(t *testing.T) {
 			w = h.run(w.ID, 40)
 			if c.want == "" {
 				if w.State != StateReady {
-					t.Fatalf("a rotated key stopped the workflow: %s: %s", w.State, w.Reason)
+					t.Fatalf("a variable that picks nothing stopped the workflow: %s: %s", w.State, w.Reason)
 				}
 				return
 			}
