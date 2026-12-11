@@ -318,8 +318,10 @@ func (d *workflowDialog) options() (workflow.CreateOptions, error) {
 	}
 	o.DoneWhen = strings.TrimSpace(d.done.Value())
 	if d.kind.Family == workflow.FamilyRefactoring {
-		o.DoneWhen = strings.TrimSpace(d.criteria.Value())
-		if o.DoneWhen == "" {
+		// The contract keeps the goal and the criteria verbatim, as
+		// `workflow create` takes them: leading indentation can be markup.
+		o.Goal, o.DoneWhen = d.goal.Value(), d.criteria.Value()
+		if strings.TrimSpace(o.DoneWhen) == "" {
 			return o, fmt.Errorf("a refactoring workflow needs its success criteria: the requirements and the tests that must show them")
 		}
 	}

@@ -139,6 +139,15 @@ func NewWorkflowPanel(src workflowSource, ctx func() context.Context) *WorkflowP
 	return &WorkflowPanel{src: src, ctx: ctx, details: map[string]workflowDetail{}, catalog: workflow.Catalog(), fixLimit: workflowFixLimitFromConfig}
 }
 
+// actionCtx is the context of an action; a panel built without one acts
+// under context.Background.
+func (p *WorkflowPanel) actionCtx() context.Context {
+	if p.ctx == nil {
+		return context.Background()
+	}
+	return p.ctx()
+}
+
 // SetRepoDefault sets the project a new workflow starts with.
 func (p *WorkflowPanel) SetRepoDefault(dir string) {
 	if p != nil {
@@ -507,16 +516,21 @@ func (p *WorkflowPanel) retryCmd(v workflow.View) tea.Cmd {
 		attempt = step.ID
 	} else if workflowBuiltIn(v.Kind) {
 		step := workflowSelectedStep(v, p.stepSel)
-		if step == nil {
+		switch {
+		case step != nil:
+			attempt = step.ID
+		case v.Refactor != nil && v.Refactor.Hold != "":
+			// A hold of the whole workflow (a spent limit, a refused gate):
+			// the controller lifts it and picks the step.
+		default:
 			p.setStatus("no step waits for you; nothing to retry", true)
 			return nil
 		}
-		attempt = step.ID
 	}
 	if !p.begin("retrying…") {
 		return nil
 	}
-	src, ctx, id := p.src, p.ctx(), v.Workflow.ID
+	src, ctx, id := p.src, p.actionCtx(), v.Workflow.ID
 	return func() tea.Msg {
 		a, err := src.Retry(ctx, id, attempt)
 		text := ""
@@ -591,7 +605,7 @@ func (p *WorkflowPanel) diffCmd(v workflow.View) tea.Cmd {
 	if !p.begin("reading diff…") {
 		return nil
 	}
-	src, ctx := p.src, p.ctx()
+	src, ctx := p.src, p.actionCtx()
 	title := v.Workflow.Title
 	return func() tea.Msg {
 		text, err := src.Diff(ctx, v)
@@ -634,7 +648,7 @@ func (p *WorkflowPanel) updateDialog(key tea.KeyMsg) tea.Cmd {
 
 // createCmd creates the workflow off the Update goroutine.
 func (p *WorkflowPanel) createCmd(o workflow.CreateOptions) tea.Cmd {
-	src, ctx, fixLimit := p.src, p.ctx(), p.fixLimit
+	src, ctx, fixLimit := p.src, p.actionCtx(), p.fixLimit
 	return func() tea.Msg {
 		if k, ok := workflow.LookupKind(o.Kind); ok && k.Family == workflow.FamilyCode && fixLimit != nil {
 			n := fixLimit() // reads the config file: off the Update goroutine
@@ -655,7 +669,7 @@ func (p *WorkflowPanel) updateConfirm(key tea.KeyMsg) tea.Cmd {
 		if !p.begin("cancelling… (stopping its sessions can take a while)") {
 			return nil
 		}
-		src, ctx, id := p.src, p.ctx(), p.confirmID
+		src, ctx, id := p.src, p.actionCtx(), p.confirmID
 		return func() tea.Msg {
 			res, err := src.Cancel(ctx, id)
 			text := "cancelled; worktrees, branches and artifacts are kept"
