@@ -128,7 +128,7 @@ func (c *Controller) researchPrompt(k Kind, w *Workflow, t *Task, run *researchR
 	}
 	switch {
 	case a.Role == RoleLead && a.Phase == PhasePlan:
-		c.planPrompt(&b, k, w, run, a, report)
+		c.planPrompt(&b, k, w, run, atts, a, report)
 	case a.Role == RoleResearcher:
 		if err := c.researcherPrompt(&b, w, run, atts, a, report); err != nil {
 			return nil, err
@@ -226,19 +226,20 @@ report_sha256 is the hash above: the version you audited. "checked" lists the cl
 	return []byte(b.String()), nil
 }
 
-func (c *Controller) planPrompt(b *strings.Builder, k Kind, w *Workflow, run *researchRun, a *Attempt, report string) {
+func (c *Controller) planPrompt(b *strings.Builder, k Kind, w *Workflow, run *researchRun, atts []*Attempt, a *Attempt, report string) {
 	bud := run.spec.Budget
 	var roles strings.Builder
 	for _, p := range k.Peers {
 		fmt.Fprintf(&roles, "- %s (%s, %s): %s\n", p.Label, p.Name, p.describe(), p.Focus)
 	}
+	firstWave, _ := admission(bud, run, atts, 1)
 	language := "the language the question is written in"
 	if run.spec.Language != "" {
 		language = run.spec.Language + ", as the user asked"
 	}
 	fmt.Fprintf(b, `You are the research lead: you plan this research, direct it, and decide when it stops. Researchers run as your sub-sessions; the workflow starts them from the jobs you ask for, collects their evidence and gives it to you.
 
-Depth %s. Budget: at most %d waves of jobs, %d researchers in a wave, %d jobs in all, %d steps in all (planning, analysis, synthesis and audits included); the answer may be revised %d times after a failed audit. These are upper limits: stop earlier when the question is answered.
+Depth %s. Budget: at most %d waves of jobs, %d researchers at once (the jobs of a wave past that wait their turn), %d jobs in all, %d steps in all (planning, analysis, synthesis and audits included); the answer may be revised %d times after a failed audit. These are upper limits: stop earlier when the question is answered.
 
 ## Researcher roles
 
@@ -253,7 +254,7 @@ Plan the research. Do not answer the question yet and do not research it yoursel
 - List the terminology and alternative search terms, in the languages the sources use.
 - State competing hypotheses, each with the evidence that would contradict it. For a causal question, list competing explanations; for a comparative one, the comparison criteria.
 - List the sources and tools you found available, and the completion criteria.
-- Ask for the first wave: at most %d jobs. Each job gets the question file and its own job, nothing else: state each job's question and scope neutrally, without your preferred explanation or your hypotheses (neither their ids nor their statements), so the first wave explores independently. A first-wave job has only the fields below; a trigger, a reason or earlier evidence is for later waves, and the workflow does not pass them to the first.
+- Ask for the first wave: at most %d jobs; every job it takes is one fewer for later, targeted waves. Each job gets the question file and its own job, nothing else: state each job's question and scope neutrally, without your preferred explanation or your hypotheses (neither their ids nor their statements), so the first wave explores independently. A first-wave job has only the fields below; a trigger, a reason or earlier evidence is for later waves, and the workflow does not pass them to the first.
 The answer will be written in %s.
 
 %s
@@ -268,7 +269,7 @@ Write %s, then stop:
  "jobs": [{"role": "web|internal|code|runtime", "question": "...", "scope": "...", "sources": ["..."], "subquestions": ["Q1"], "targets": [], "active": false}]}
 
 Status "blocked" with your question in summary only when you need the user before anything can start.
-`, run.spec.Depth, bud.MaxWaves, bud.MaxParallel, bud.MaxJobs, bud.MaxSteps, bud.MaxRevisions, roles.String(), bud.MaxParallel, language,
+`, run.spec.Depth, bud.MaxWaves, bud.MaxParallel, bud.MaxJobs, bud.MaxSteps, bud.MaxRevisions, roles.String(), firstWave, language,
 		researchRules(a, ""), report, w.ID, a.ID)
 }
 

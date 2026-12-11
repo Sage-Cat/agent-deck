@@ -37,7 +37,7 @@ func addResearchFlags(fs *flag.FlagSet) *researchFlags {
 	fs.Var(&r.tickets, "tickets", "Research only: issues, merge requests and CI jobs; repeatable or comma-separated")
 	fs.Var(&r.hosts, "hosts", "Research only: machines and devices it may inspect; repeatable or comma-separated")
 	r.maxWaves = fs.Int("max-waves", 0, "Research only: at most this many waves of jobs (default: the depth's)")
-	r.maxParallel = fs.Int("max-parallel", 0, "Research only: at most this many researchers at once (default: the depth's)")
+	r.maxParallel = fs.Int("max-parallel", 0, "Research only: at most this many researchers at once; a wave's other jobs wait their turn (default: the depth's)")
 	r.maxJobs = fs.Int("max-jobs", 0, "Research only: at most this many research jobs (default: the depth's)")
 	r.maxRevisions = fs.Int("max-revisions", 0, "Research only: at most this many revisions after a failed audit, 0 for none (default 2)")
 	r.maxSteps = fs.Int("max-steps", 0, "Research only: at most this many agent steps in all (default: the depth's)")

@@ -1537,10 +1537,9 @@ func admission(b ResearchBudget, run *researchRun, atts []*Attempt, wave int) (i
 	if left <= 0 {
 		return 0, fmt.Sprintf("all %d jobs of the budget are used", b.MaxJobs)
 	}
-	n, why := b.MaxParallel, fmt.Sprintf("a wave runs at most %d researchers", b.MaxParallel)
-	if left < n {
-		n, why = left, fmt.Sprintf("%d of the budget's %d jobs are left", left, b.MaxJobs)
-	}
+	// max_parallel bounds how many researchers work at once, not how many
+	// jobs a wave has: the jobs past it wait their turn (researcherWait).
+	n, why := left, fmt.Sprintf("%d of the budget's %d jobs are left", left, b.MaxJobs)
 	// The wave, its analysis and the lead's decision, then the synthesis
 	// and every audit round that may still come. The analysis and the
 	// decision give way to one job: without a job they have nothing to
