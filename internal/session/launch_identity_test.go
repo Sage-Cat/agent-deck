@@ -250,3 +250,39 @@ func TestFork_OfAReadOnlySessionStaysReadOnly(t *testing.T) {
 		}
 	})
 }
+
+// A [tools.claude] or [tools.codex] table, the only config wrapper and
+// inline env a session can get, never reaches a built-in tool, and
+// [claude].extra_args only prefills the TUI: none of them can move a
+// started Claude or Codex session to another config dir, so the launch
+// identity does not record them.
+func TestLaunchIdentity_ToolTablesDoNotReachBuiltInTools(t *testing.T) {
+	withIsolatedHomeAndConfig(t, "[claude]\nextra_args = [\"--settings\", \"/moved/settings.json\"]\n"+
+		"[tools.claude]\ncommand = \"claude\"\nwrapper = \"env CLAUDE_CONFIG_DIR=/moved/claude {command}\"\nenv = { CLAUDE_CONFIG_DIR = \"/moved/claude-env\" }\n"+
+		"[tools.codex]\ncommand = \"codex\"\nwrapper = \"env CODEX_HOME=/moved/codex {command}\"\nenv = { CODEX_HOME = \"/moved/codex-env\" }\n")
+	t.Setenv("AGENTDECK_PROFILE", "_test")
+	t.Setenv("CODEX_HOME", "")
+	if _, err := LoadUserConfig(); err != nil {
+		t.Fatalf("config: %v", err)
+	}
+	project := t.TempDir()
+	claude := &Instance{ID: "c1", Title: "c1", Tool: "claude", Command: "claude", ProjectPath: project}
+	codex := &Instance{ID: "x1", Title: "x1", Tool: "codex", Command: "codex", ProjectPath: project}
+	for _, c := range []struct {
+		inst *Instance
+		base string
+	}{{claude, claude.buildClaudeCommand("claude")}, {codex, codex.buildCodexCommand("codex")}} {
+		line, _, err := c.inst.prepareCommand(c.base)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(line, "/moved") {
+			t.Errorf("%s starts with a [tools.%s] or [claude] setting: %s", c.inst.Tool, c.inst.Tool, line)
+		}
+		for k, v := range NewSessionLaunchIdentity(c.inst.Tool, "", "") {
+			if strings.Contains(v, "/moved") {
+				t.Errorf("%s: %s recorded as %q", c.inst.Tool, k, v)
+			}
+		}
+	}
+}
