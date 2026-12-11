@@ -328,11 +328,15 @@ dir blocks instead. The workflow never switches account, model or effort on its 
    (`architecture.md`, `impact-map.json`) and drafts the acceptance contract: every criterion
    with a stable id, the user's mandatory, each with the place it is shown (Docker, device or
    review). The test engineer writes the test plan in parallel and the architecture reviewer
-   reviews the design. The lead freezes contract and plan (only test files may change
-   before the baseline), and the regression reviewer validates the frozen version. The
-   verifier then runs the baseline in Docker on the original code. Cases are compared by
-   case id and failure signature, not by suite name. A failure the plan did not expect
-   holds the workflow until `approve --gate baseline` accepts exactly those failures.
+   reviews the design. The lead freezes contract and plan, and the regression reviewer
+   validates the frozen version. Only test files may change before the baseline: a changed
+   file counts as a test when a `test_paths` glob matches it and it also lives in a test
+   directory (`test`, `tests`, `testdata`, `spec`, `__tests__`, `fixtures`, ...) or is named
+   like one (`x_test.go`, `test_x.py`, `x.spec.ts`, `XTest.java`); a glob that matches every
+   file, such as `*`, is refused. The verifier then runs the baseline in Docker on the
+   original code. Cases are compared by case id and failure signature, not by suite name. A
+   failure the plan did not expect holds the workflow until `approve --gate baseline`
+   accepts exactly those failures.
 2. **Implementation.** The lead implements on the workflow's branch.
 3. **Cycles.** At least three (`min_cycles`), one after another, each on the whole change
    from base to candidate: (1) architecture and semantic correctness, (2) behaviour and
@@ -351,10 +355,16 @@ dir blocks instead. The workflow never switches account, model or effort on its 
    the end: if it moved, the work is integrated and checked again.
 5. **Device gate.** When the plan says the task needs hardware, the hardware engineer
    prepares the device suite after the Docker gate passes. It runs only after
-   `approve --gate device`, holds the leases of its devices, runs each preflight first, and
-   must print the candidate's build id (its first 12 hex digits). A device failure goes back
-   to the lead and through full revalidation. A required device that is unavailable blocks the
-   workflow. A task without hardware records `not_applicable` with its reason.
+   `approve --gate device`, leases every device the plan names in `hardware.targets` before
+   any device command runs, and runs each preflight first. The identity check prints, on
+   every run, a line `RUNNING_BUILD=<commit id>` with the build the device reports (12 hex
+   digits at least); a missing line or another build makes it inconclusive. A device check
+   that ends without a product verdict (a lost link, a timeout, a voided run) leaves the
+   device in an unknown state: the workflow blocks with its leases kept, and `workflow retry`
+   is refused until you have checked the device and freed it with `workflow release-lease`. A
+   device failure goes back to the lead and through full revalidation. A required device that
+   is unavailable blocks the workflow. A task without hardware records `not_applicable` with
+   its reason; a criterion the contract places on a device cannot be shown without one.
 
 **Limits** (defaults; an exhausted limit blocks with a message naming it, and `workflow retry`
 allows one more, recorded in the result): `min_cycles` 3, `max_cycles` 6, `repairs_per_cycle`
@@ -364,10 +374,27 @@ allows one more, recorded in the result): `min_cycles` 3, `max_cycles` 6, `repai
 Evidence from an older snapshot, a late report of a superseded attempt or a duplicate is never
 counted, and a retry or restart of the driver counts nothing twice. A check's result is one
 of `passed`, `regression`, `known_baseline_failure`, `flaky`, `inconclusive`,
-`infrastructure_failure`, `blocked` or `not_applicable`; zero executed cases never pass. A
-check gives cases as `go-test-json` or `junit:<path>`. A verifier that ends without a summary
-blocks the workflow and keeps its device leases; `workflow release-lease <resource>` frees one
-once you have checked it.
+`infrastructure_failure`, `blocked` or `not_applicable`; zero executed cases never pass.
+Every check of the plan gives its cases as `go-test-json` or `junit:<path>`; a check judged
+by its exit code alone shows no criterion. Each criterion is shown where the contract places
+it: on a device by a device check, in Docker by a Docker check of the final gate. A known
+baseline failure is the same check, case, failure signature and environment (image); a
+signature keeps every value of the output but times, durations, addresses, temporary paths,
+goroutine and process ids and local ports, so a test failing with 403 where it failed with
+503 is a regression. A run the verifier voided (the checkout changed under a check, a
+process outlived it) is never accepted. The final gate checks again the receipts of the
+baseline, of the run each cycle passed on, of the audit, the full suite and the device
+suite. A verifier that ends without a summary blocks the workflow and keeps its device
+leases; `workflow release-lease <resource>` frees one once you have checked it.
+
+**Docker checks:** every check of the plan outside the device gate names a pinned image
+(`"environment": "docker", "image": "<name>@sha256:<digest>"` or `sha256:<image id>`) and runs
+in a fresh `docker run --rm` container of it: the checkout and the step's directory mounted
+at their own paths, the repository's git directory and the plan's inputs read only, the
+user's uid and gid, no network unless the plan sets `"network": true`. A container left after
+a timeout is removed; one that cannot be removed counts as a survivor and keeps the leases.
+Exit codes 125 to 127 are the runtime's own and never a product verdict. The user's own
+`--check` and `--profile` checks run as given on this machine.
 
 **Result:** `result.md` and `refactoring/report.json` in the workflow directory. The report
 gives the integrated commit and tree on its branch, the target tip, the candidate, the plan
