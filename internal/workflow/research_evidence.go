@@ -1124,7 +1124,7 @@ func mandatory(l Ledger, id string) bool {
 // class: a contradicted claim rests on what contradicts it) was checked
 // or has a finding, it checked only claims the answer makes and reopened
 // only sources and evidence of the ledger, and a pass has no significant
-// finding and reopened something each such claim rests on.
+// finding and verified every such claim (auditVerified).
 func checkAudit(r AuditReport, version string, claims []Claim, l Ledger) error {
 	if r.ReportSHA256 != version {
 		return fmt.Errorf("it audited version %q, not the version it was given (%s)", r.ReportSHA256, version)
@@ -1174,7 +1174,7 @@ func checkAudit(r AuditReport, version string, claims []Claim, l Ledger) error {
 	if r.Status != "done" {
 		return nil
 	}
-	var missing, unopened []string
+	var missing, unchecked, unopened []string
 	for _, c := range claims {
 		if len(citedEvidence(c)) == 0 {
 			continue
@@ -1182,17 +1182,57 @@ func checkAudit(r AuditReport, version string, claims []Claim, l Ledger) error {
 		if !checked[c.ID] && !found[c.ID] {
 			missing = append(missing, c.ID)
 		}
-		if r.Verdict == AuditPass && !reopensAny(reopened, claimGrounds(l, c)) {
+		if r.Verdict != AuditPass {
+			continue
+		}
+		switch {
+		case !checked[c.ID]:
+			unchecked = append(unchecked, c.ID)
+		case !reopensAny(reopened, claimGrounds(l, claimBasis(c))):
 			unopened = append(unopened, c.ID)
 		}
 	}
 	if len(missing) > 0 {
 		return fmt.Errorf("it did not check claims %s", strings.Join(missing, ", "))
 	}
+	if len(unchecked) > 0 {
+		return fmt.Errorf("the verdict is pass, yet it did not check claims %s itself: a pass verifies every claim that cites evidence", strings.Join(unchecked, ", "))
+	}
 	if len(unopened) > 0 {
-		return fmt.Errorf("the verdict is pass, yet it reopened no source or evidence that claims %s rest on", strings.Join(unopened, ", "))
+		return fmt.Errorf("the verdict is pass, yet for claims %s it reopened no source or evidence that supports them: what contradicts a claim, or evidence it does not rest on, does not verify it", strings.Join(unopened, ", "))
 	}
 	return nil
+}
+
+// auditVerified reports whether an audit verified claim c: it checked the
+// claim itself and reopened evidence that supports it (that evidence, an
+// observation under it, or the source or original of one). Reopening only
+// what contradicts the claim, or evidence it does not rest on, verifies
+// nothing.
+func auditVerified(r AuditReport, c Claim, l Ledger) bool {
+	if !slices.Contains(r.Checked, c.ID) {
+		return false
+	}
+	reopened := map[string]bool{}
+	for _, id := range r.Reopened {
+		reopened[id] = true
+	}
+	return reopensAny(reopened, claimGrounds(l, claimBasis(c)))
+}
+
+// claimBasis is the claim reduced to the evidence its class rests on: a
+// contradicted claim on what contradicts it, any other on what supports
+// it. A claim of another class that cites only counterevidence (a
+// hypothesis, say) rests on that.
+func claimBasis(c Claim) Claim {
+	basis := Claim{ID: c.ID, Class: c.Class}
+	switch {
+	case c.Class == ClassContradicted, len(c.Supports) == 0 && c.Class != ClassConfirmed && c.Class != ClassLikely:
+		basis.Supports = c.Contradicts
+	default:
+		basis.Supports = c.Supports
+	}
+	return basis
 }
 
 // claimGrounds are the ledger ids a claim rests on: the evidence it cites
