@@ -600,6 +600,11 @@ func TestResearch_SessionsRunReadOnlyInTheirOwnDirectory(t *testing.T) {
 		if rel, err := filepath.Rel(l.Path, filepath.Join(a.ArtifactsDir, ReportFile)); err != nil || strings.HasPrefix(rel, "..") {
 			t.Errorf("%s writes its report outside its directory: %s", l.Title, rel)
 		}
+		// Nothing waits for an approval: another write is refused.
+		if b, err := os.ReadFile(filepath.Join(a.ArtifactsDir, PromptFile)); err != nil || strings.Contains(string(b), "approval") ||
+			!strings.Contains(string(b), "anything else that writes is refused") {
+			t.Errorf("%s: the prompt does not say other writes are refused (%v)", l.Title, err)
+		}
 	}
 	if args := LaunchArgs(LaunchSpec{Title: "v", Command: "true", ReadOnly: true}); slices.Contains(args, "--read-only") {
 		t.Errorf("a program session got --read-only: %v", args)
@@ -615,11 +620,13 @@ func TestResearch_ClaudeStepsReadTheirSources(t *testing.T) {
 	docs, other := t.TempDir(), t.TempDir()
 	doc := filepath.Join(other, "spec.pdf")
 	writeT(t, doc, "%PDF")
-	w := h.createResearch(&ResearchOptions{Depth: DepthQuick, Paths: []string{docs, doc}, Repos: []string{h.repo}})
+	writeT(t, filepath.Join(h.repo, "notes", "a.md"), "notes")
+	// A relative path is read from the research's directory.
+	w := h.createResearch(&ResearchOptions{Depth: DepthQuick, Paths: []string{docs, doc, "notes"}, Repos: []string{h.repo}})
 	if w = h.run(w.ID, 80); w.State != StateReady {
 		t.Fatalf("state %s: %s", w.State, w.Reason)
 	}
-	want := []string{filepath.Join(h.c.Root, w.ID), h.repo, docs, other}
+	want := []string{filepath.Join(h.c.Root, w.ID), h.repo, docs, other, filepath.Join(h.repo, "notes")}
 	claude := 0
 	for _, l := range h.f.launches {
 		if l.Tool != "claude" {
