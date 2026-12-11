@@ -379,3 +379,22 @@ func TestRunChecks_ContainerIsRemovedAndRuntimeFailuresAreInfra(t *testing.T) {
 		t.Fatalf("exit 1: %s", sum.Checks[0].Outcome)
 	}
 }
+
+// A device gate without a check that proves the running build is refused:
+// otherwise the device suite could pass on an old build.
+func TestRefactoring_DeviceGateNeedsAnIdentityCheck(t *testing.T) {
+	w := &Workflow{Goal: refactorGoal, DoneWhen: refactorDone}
+	ct, p := defaultContract(w), defaultPlan()
+	hardwarePlan(&p, deviceOK)
+	if probs := planProblems(w, ct, p, nil); len(probs) != 0 {
+		t.Fatalf("the device fixture is refused: %v", probs)
+	}
+	p.Checks[1].Identity = false
+	found := false
+	for _, x := range planProblems(w, ct, p, nil) {
+		found = found || strings.Contains(x, "no check of the device gate proves the build")
+	}
+	if !found {
+		t.Fatalf("a device gate without an identity check was accepted: %v", planProblems(w, ct, p, nil))
+	}
+}
