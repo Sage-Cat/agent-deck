@@ -25,6 +25,9 @@ type View struct {
 	ResultPath string
 	// Driver says who runs the workflow's steps.
 	Driver Driver
+	// Refactor is a refactoring workflow's progress: phase, cycles,
+	// baseline, findings, gates and what holds it; nil for other kinds.
+	Refactor *RefactorProgress
 }
 
 // NeedsUser reports whether the workflow waits for the user: an answer, a
@@ -52,6 +55,11 @@ func (c *Controller) Load(id string) (View, error) {
 	switch {
 	case RunsSteps(t.Kind):
 		v.Kind, v.LeadSessionID, v.ResultPath = t.Kind, leadSession(atts), c.ResultPath(w)
+		if IsRefactoringKind(t.Kind) {
+			if p, err := c.RefactorProgress(w); err == nil {
+				v.Refactor = &p
+			}
+		}
 	case codeLeadMode(t):
 		v.Kind, v.LeadSessionID = t.Kind, codeLead(atts)
 	}

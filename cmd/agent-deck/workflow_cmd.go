@@ -40,6 +40,12 @@ Commands:
                rebased onto), or anything else --target names (files, logs,
                artifacts, a pipeline; empty: the whole project) as it is;
                --kind code --goal <text> --check NAME=CMD implements it;
+               --kind refactoring --goal <text> --done-when <criteria>
+               [--target <branch>] restructures existing code: maps it,
+               freezes the criteria and tests, runs a baseline, at least
+               three independent review cycles, a final audit and the full
+               suite on the integrated commit (--check and --profile add
+               mandatory checks; --goal-file, --done-when-file);
                --kind research --goal <question> answers a question with
                evidence, outside git (--depth quick|deep|exhaustive,
                --context, --repos, --paths, --urls, --tickets, --hosts,
@@ -57,7 +63,11 @@ Commands:
   retry <id>   Start a new attempt of the blocked or waiting step
                (--code/--review/--think <assignment> to run it with another assignment;
                --step <attempt id> to pick one when several wait, or a research
-               job that failed in the running wave)
+               job that failed in the running wave); a refactoring workflow
+               held at an exhausted limit gets one more of it
+  approve <id> --gate baseline|device
+               Refactoring: accept the original code's failures as known
+               baseline failures, or allow the device suite to run
   assign <id> --role code|review|think <assignment>
                Change a role's assignment for steps that have not started
   report <id>  Export report.json and report.md (--out <dir>)
@@ -96,6 +106,8 @@ func handleWorkflow(profile string, args []string) {
 		err = workflowCancel(profile, args[1:])
 	case "retry":
 		err = workflowRetry(profile, args[1:])
+	case "approve":
+		err = workflowApprove(profile, args[1:])
 	case "assign":
 		err = workflowAssign(profile, args[1:])
 	case "report", "export":
@@ -143,11 +155,12 @@ func workflowProfilePath(name string) (string, error) {
 func workflowCreate(profile string, args []string) error {
 	fs := flag.NewFlagSet("workflow create", flag.ContinueOnError)
 	repo := fs.String("repo", ".", "Repository (any directory inside it). Research: the directory it starts from, read only; need not be a repository")
-	target := fs.String("target", "", "Code: the branch the result is for (default: the repository's current branch). Review: what to review, a branch (compared with its base: main, master or the branch it was rebased onto) or any text naming files, logs, artifacts or a pipeline (default: the whole project). Writing: the manuscript, a path in the repository (required; created when missing)")
+	target := fs.String("target", "", "Code: the branch the result is for (default: the repository's current branch). Review: what to review, a branch (compared with its base: main, master or the branch it was rebased onto) or any text naming files, logs, artifacts or a pipeline (default: the whole project). Writing: the manuscript, a path in the repository (required; created when missing). Refactoring: the branch the result is for (default: the current branch)")
 	goal := fs.String("goal", "", "What to achieve. Research: the question, kept verbatim; the answer is in its language")
 	goalFile := fs.String("goal-file", "", "Read the goal (research: the question) from a file")
-	doneWhen := fs.String("done-when", "", "Acceptance criteria in words")
-	kind := fs.String("kind", "feature", "A built-in workflow (code, review, review-deep, scientific-writing, research; see `workflow kinds`), or feature, bugfix, refactor or docs for an implementation workflow with chosen roles")
+	doneWhen := fs.String("done-when", "", "Acceptance criteria in words (refactoring: the success criteria, required)")
+	doneWhenFile := fs.String("done-when-file", "", "Read the acceptance criteria from a file")
+	kind := fs.String("kind", "feature", "A built-in workflow (code, review, review-deep, scientific-writing, research, refactoring; see `workflow kinds`), or feature, bugfix, refactor or docs for an implementation workflow with chosen roles")
 	title := fs.String("title", "", "Short title (default: first line of the goal)")
 	profName := fs.String("profile", "", "Workflow profile name (<config>/workflow-profiles/<name>.toml)")
 	profFile := fs.String("profile-file", "", "Workflow profile file")
@@ -174,6 +187,16 @@ func workflowCreate(profile string, args []string) error {
 			return fmt.Errorf("reading goal file: %w", err)
 		}
 		*goal = string(b)
+	}
+	if *doneWhenFile != "" {
+		if *doneWhen != "" {
+			return fmt.Errorf("give --done-when or --done-when-file, not both")
+		}
+		b, err := os.ReadFile(*doneWhenFile)
+		if err != nil {
+			return fmt.Errorf("reading done-when file: %w", err)
+		}
+		*doneWhen = string(b)
 	}
 	mats, err := writingInputs(*kind, *target, *rules, materials)
 	if err != nil {
@@ -208,7 +231,7 @@ func workflowCreate(profile string, args []string) error {
 		prof.Checks = append(prof.Checks, workflow.Check{Name: name, Argv: []string{"sh", "-c", cmd}})
 	}
 	k, builtIn := workflow.LookupKind(*kind)
-	if builtIn && k.Family != workflow.FamilyCode {
+	if builtIn && k.Family != workflow.FamilyCode && k.Family != workflow.FamilyRefactoring {
 		if k.Family == workflow.FamilyResearch && (len(checks) > 0 || path != "") {
 			return fmt.Errorf("--kind %s runs no checks: drop --check, --profile and --profile-file", k.ID)
 		}
@@ -245,6 +268,18 @@ func workflowCreate(profile string, args []string) error {
 		Group: workflowGroup(profile, *group)})
 	if err != nil {
 		return err
+	}
+	if builtIn && k.Family == workflow.FamilyRefactoring {
+		if *jsonOut {
+			d, derr := createdDriver(c, w.ID, *noDriver)
+			return printWorkflowJSON(map[string]any{"success": true, "id": w.ID, "kind": k.ID, "title": w.Title, "repo": w.RepoPath,
+				"target": w.TargetRef, "base_commit": w.BaseCommit, "state": w.State, "agents": k.Agents(), "result": c.ResultPath(w),
+				"user_checks": len(prof.Checks), "driver": driverJSON(d, derr)})
+		}
+		fmt.Printf("Created %s workflow %s (%s) on %s at %.12s\n", k.Title, w.ID, w.Title, w.TargetRef, w.BaseCommit)
+		fmt.Printf("  agents: %s\n  result: %s\n", k.Agents(), c.ResultPath(w))
+		printDriverStarted(c, w.ID, *noDriver)
+		return nil
 	}
 	if *jsonOut {
 		d, derr := createdDriver(c, w.ID, *noDriver)
@@ -609,6 +644,13 @@ func workflowStatus(profile string, args []string) error {
 			} else {
 				out["research_error"] = err.Error()
 			}
+		} else if len(tasks) > 0 && workflow.IsRefactoringKind(tasks[0].Kind) {
+			out["kind"], out["result"] = tasks[0].Kind, c.ResultPath(w)
+			if p, err := c.RefactorProgress(w); err == nil {
+				out["refactoring"] = p
+			} else {
+				out["refactoring_error"] = err.Error()
+			}
 		} else if len(tasks) > 0 && workflow.IsCatalogKind(tasks[0].Kind) {
 			out["kind"] = tasks[0].Kind
 		}
@@ -676,6 +718,9 @@ func workflowStatus(profile string, args []string) error {
 	} else if len(tasks) > 0 && workflow.IsResearchKind(tasks[0].Kind) {
 		fmt.Printf("  kind     %s\n  result   %s\n", tasks[0].Kind, c.ResultPath(w))
 		printResearchStatus(c, w)
+	} else if len(tasks) > 0 && workflow.IsRefactoringKind(tasks[0].Kind) {
+		fmt.Printf("  kind     %s\n  result   %s\n", tasks[0].Kind, c.ResultPath(w))
+		printRefactoringStatus(c, w, atts)
 	} else if len(tasks) > 0 && workflow.IsCatalogKind(tasks[0].Kind) {
 		fmt.Printf("  kind     %s\n", tasks[0].Kind)
 	}
@@ -865,9 +910,99 @@ func workflowRetry(profile string, args []string) error {
 	if err != nil {
 		return err
 	}
+	if a == nil {
+		// A refactoring workflow's hold was lifted: a limit raised by one,
+		// or a gate to check again.
+		fmt.Printf("%s: the hold is lifted; the workflow goes on\n", fs.Arg(0))
+		ensureDriverAfter(c, fs.Arg(0))
+		return nil
+	}
 	fmt.Printf("%s: new attempt %s (%s, %s) queued\n", fs.Arg(0), a.ID, a.Role, a.Phase)
 	ensureDriverAfter(c, fs.Arg(0))
 	return nil
+}
+
+// workflowApprove records the user's approval of a refactoring gate.
+func workflowApprove(profile string, args []string) error {
+	fs := flag.NewFlagSet("workflow approve", flag.ContinueOnError)
+	gate := fs.String("gate", "", "The gate to approve: baseline (the original code's failures become known baseline failures) or device (the device suite may run)")
+	if err := fs.Parse(reorderPositionalLast(fs, args)); err != nil {
+		return err
+	}
+	if fs.NArg() != 1 || (*gate != "baseline" && *gate != "device") {
+		return fmt.Errorf("usage: agent-deck workflow approve <id> --gate baseline|device")
+	}
+	c, done, err := openWorkflowController(profile)
+	if err != nil {
+		return err
+	}
+	defer done()
+	digest, err := c.Approve(context.Background(), fs.Arg(0), *gate)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("%s: %s gate approved (digest %.16s)\n", fs.Arg(0), *gate, digest)
+	ensureDriverAfter(c, fs.Arg(0))
+	return nil
+}
+
+// printRefactoringStatus prints where a refactoring workflow is: the
+// phase, the cycles against their minimum, the baseline, the findings, the
+// gates and what holds it.
+func printRefactoringStatus(c *workflow.Controller, w *workflow.Workflow, atts []*workflow.Attempt) {
+	p, err := c.RefactorProgress(w)
+	if err != nil {
+		fmt.Printf("  refactoring record unreadable: %v\n", err)
+		return
+	}
+	fmt.Printf("  cycle    %d (passed %d / minimum %d, at most %d), repair round %d of %d\n", p.Cycle, p.CyclesPassed, p.MinCycles,
+		p.MaxCycles, p.Round, p.Repairs)
+	if p.Candidate != "" {
+		fmt.Printf("  candidate %s\n", shortCommit(p.Candidate))
+	}
+	fmt.Printf("  baseline %s\n  plan     %s\n", p.Baseline, p.Coverage)
+	keys := make([]string, 0, len(p.Findings))
+	for k := range p.Findings {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var fs []string
+	for _, k := range keys {
+		fs = append(fs, fmt.Sprintf("%d %s", p.Findings[k], k))
+	}
+	fmt.Printf("  findings %s; %d blocking or unruled open\n", orNoneText(strings.Join(fs, ", ")), p.Open)
+	if len(p.Gates) > 0 {
+		fmt.Printf("  gates    %s\n", strings.Join(p.Gates, ", "))
+	}
+	fmt.Printf("  device   %s\n", p.Device)
+	if p.Hold != "" {
+		fmt.Printf("  blocker  %s\n", p.Hold)
+	}
+	for _, n := range p.Notes {
+		fmt.Printf("  note     %s\n", n)
+	}
+	var agents []string
+	seen := map[string]bool{}
+	for _, a := range atts {
+		if a.Assignment.Tool == "" {
+			continue
+		}
+		s := string(a.Role) + " " + a.Assignment.Model + ":" + a.Assignment.Effort
+		if !seen[s] {
+			seen[s] = true
+			agents = append(agents, s)
+		}
+	}
+	if len(agents) > 0 {
+		fmt.Printf("  agents   %s\n", strings.Join(agents, ", "))
+	}
+}
+
+func orNoneText(s string) string {
+	if s == "" {
+		return "none"
+	}
+	return s
 }
 
 func workflowAssign(profile string, args []string) error {

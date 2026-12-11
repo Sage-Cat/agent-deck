@@ -37,8 +37,10 @@ type workflowDialog struct {
 	// order is the fields in tab order; it depends on the kind.
 	order []workflowDialogField
 	goal  textarea.Model
-
-	focus int // index into workflowDialogOrder
+	// criteria is a refactoring workflow's success criteria: several
+	// lines, required.
+	criteria textarea.Model
+	focus    int // index into workflowDialogOrder
 	// targetAuto is true while the target holds the repository's current
 	// branch that the dialog filled in, so a changed project may replace it.
 	targetAuto bool
@@ -58,6 +60,7 @@ const (
 	wfFieldMaterials
 	wfFieldDepth
 	wfFieldContext
+	wfFieldCriteria
 )
 
 // workflowDialogOrder is the tab order of a review's form; a code workflow
@@ -74,6 +77,13 @@ var workflowCodeDialogOrder = []workflowDialogField{
 // the target is the manuscript.
 var workflowWritingDialogOrder = []workflowDialogField{
 	wfFieldProject, wfFieldTarget, wfFieldRules, wfFieldMaterials, wfFieldGoal, wfFieldDone,
+}
+
+// workflowRefactoringDialogOrder is the tab order of a refactoring
+// workflow's form: where, then the goal and the success criteria, both
+// several lines and both required.
+var workflowRefactoringDialogOrder = []workflowDialogField{
+	wfFieldProject, wfFieldTarget, wfFieldGoal, wfFieldCriteria,
 }
 
 // workflowResearchDialogOrder is the tab order of a research workflow's
@@ -123,6 +133,7 @@ func newWorkflowDialog(kind workflow.Kind, repo string) *workflowDialog {
 		depth:     newWorkflowInput("quick, deep or exhaustive; empty: deep", 20),
 		context:   newWorkflowInput("optional: context, instructions, sources to use or avoid", 4000),
 		goal:      textarea.New(),
+		criteria:  textarea.New(),
 	}
 	d.order = workflowDialogOrder
 	switch kind.Family {
@@ -131,6 +142,8 @@ func newWorkflowDialog(kind workflow.Kind, repo string) *workflowDialog {
 		d.target = newWorkflowInput("path of the text in the repository; created when missing", 500)
 	case workflow.FamilyCode:
 		d.order = workflowCodeDialogOrder
+	case workflow.FamilyRefactoring:
+		d.order = workflowRefactoringDialogOrder
 	case workflow.FamilyResearch:
 		d.order = workflowResearchDialogOrder
 		d.project = newWorkflowInput("directory the research starts from, read only (default: the current one); need not be a repository", 512)
@@ -147,9 +160,16 @@ func newWorkflowDialog(kind workflow.Kind, repo string) *workflowDialog {
 		d.goal.Placeholder = "document type, language, audience, topic, aim, size"
 	case workflow.FamilyResearch:
 		d.goal.Placeholder = "the question to answer; the answer is written in its language"
+	case workflow.FamilyRefactoring:
+		d.goal.Placeholder = "the architectural change and what it should achieve"
 	}
 	d.goal.SetHeight(3)
 	d.goal.CharLimit = 0
+	d.criteria.ShowLineNumbers = false
+	d.criteria.Prompt = ""
+	d.criteria.Placeholder = "the requirements, the tests that must pass and how they are run"
+	d.criteria.SetHeight(3)
+	d.criteria.CharLimit = 0
 	d.project.SetValue(repo)
 	d.setSize(0, 0)
 	d.setFocus(0)
@@ -198,8 +218,11 @@ func (d *workflowDialog) setFocus(i int) {
 		}
 	}
 	d.goal.Blur()
+	d.criteria.Blur()
 	if f := d.field(); f == wfFieldGoal {
 		d.goal.Focus()
+	} else if f == wfFieldCriteria {
+		d.criteria.Focus()
 	} else if in := d.input(f); in != nil {
 		in.Focus()
 	}
@@ -221,10 +244,16 @@ func (d *workflowDialog) move(delta int) tea.Cmd {
 // branch; a review's is left as the user wrote it.
 func (d *workflowDialog) branchCmd() tea.Cmd {
 	repo := strings.TrimSpace(d.project.Value())
-	if d.kind.Family != workflow.FamilyCode || repo == "" || (strings.TrimSpace(d.target.Value()) != "" && !d.targetAuto) {
+	if !d.targetIsBranch() || repo == "" || (strings.TrimSpace(d.target.Value()) != "" && !d.targetAuto) {
 		return nil
 	}
 	return workflowBranchCmd(repo)
+}
+
+// targetIsBranch reports whether the form's target is the branch the result
+// is for: a code or refactoring workflow's.
+func (d *workflowDialog) targetIsBranch() bool {
+	return d.kind.Family == workflow.FamilyCode || d.kind.Family == workflow.FamilyRefactoring
 }
 
 // workflowBranchCmd reads the current branch of the repository at repo.
@@ -241,7 +270,7 @@ func workflowBranchCmd(repo string) tea.Cmd {
 // SetBranch fills the target with the repository's current branch when the
 // answer is still for the project shown and the user has not typed a target.
 func (d *workflowDialog) SetBranch(m workflowBranchMsg) {
-	if d.kind.Family != workflow.FamilyCode || m.branch == "" || strings.TrimSpace(d.project.Value()) != m.repo {
+	if !d.targetIsBranch() || m.branch == "" || strings.TrimSpace(d.project.Value()) != m.repo {
 		return
 	}
 	if cur := strings.TrimSpace(d.target.Value()); cur != "" && !d.targetAuto {
@@ -288,6 +317,12 @@ func (d *workflowDialog) options() (workflow.CreateOptions, error) {
 		o.Profile = workflow.Profile{Checks: []workflow.Check{{Name: "check", Argv: []string{"sh", "-c", cmd}}}}
 	}
 	o.DoneWhen = strings.TrimSpace(d.done.Value())
+	if d.kind.Family == workflow.FamilyRefactoring {
+		o.DoneWhen = strings.TrimSpace(d.criteria.Value())
+		if o.DoneWhen == "" {
+			return o, fmt.Errorf("a refactoring workflow needs its success criteria: the requirements and the tests that must show them")
+		}
+	}
 	return o, nil
 }
 
@@ -342,21 +377,25 @@ func (d *workflowDialog) Update(key tea.KeyMsg) (submit, closeForm bool, cmd tea
 	case "shift+tab", "ctrl+p":
 		return false, false, d.move(-1)
 	case "enter":
-		if f != wfFieldGoal {
+		if f != wfFieldGoal && f != wfFieldCriteria {
 			return true, false, nil
 		}
 	case "down":
-		if f != wfFieldGoal {
+		if f != wfFieldGoal && f != wfFieldCriteria {
 			return false, false, d.move(1)
 		}
 	case "up":
-		if f != wfFieldGoal {
+		if f != wfFieldGoal && f != wfFieldCriteria {
 			return false, false, d.move(-1)
 		}
 	}
 	d.err = ""
 	if f == wfFieldGoal {
 		d.goal, cmd = d.goal.Update(key)
+		return false, false, cmd
+	}
+	if f == wfFieldCriteria {
+		d.criteria, cmd = d.criteria.Update(key)
 		return false, false, cmd
 	}
 	in := d.input(f)
@@ -399,6 +438,7 @@ func (d *workflowDialog) setSize(width, height int) {
 		}
 	}
 	d.goal.SetWidth(fieldW)
+	d.criteria.SetWidth(fieldW)
 }
 
 // workflowPriceNote explains the price shown next to a workflow's name.
@@ -447,7 +487,16 @@ func (d *workflowDialog) View() string {
 	} else {
 		d.addWhereRows(add, row, in)
 		add(wfFieldGoal, strings.Join(goalRows, "\n"))
-		add(wfFieldDone, row(wfFieldDone, "Done when", in(wfFieldDone)))
+		if d.kind.Family == workflow.FamilyRefactoring {
+			critRows := strings.Split(d.criteria.View(), "\n")
+			critRows[0] = row(wfFieldCriteria, "Done when", critRows[0])
+			for i := 1; i < len(critRows); i++ {
+				critRows[i] = strings.Repeat(" ", labelW) + critRows[i]
+			}
+			add(wfFieldCriteria, strings.Join(critRows, "\n"))
+		} else {
+			add(wfFieldDone, row(wfFieldDone, "Done when", in(wfFieldDone)))
+		}
 	}
 
 	title := lipgloss.NewStyle().Bold(true).Foreground(ColorAccent).Render(truncateDisplay(d.kind.Title, max(inner-lipgloss.Width(d.kind.Price)-2, 8), "…"))

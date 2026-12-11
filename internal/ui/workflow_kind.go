@@ -131,6 +131,11 @@ func workflowKindRows(v workflow.View, d workflowDetail, sel string, width int) 
 	if w.Reason != "" && (v.NeedsUser() || w.State == workflow.StateFailed || w.State == workflow.StateCancelled) {
 		add("  ", yellow.Render(w.Reason))
 	}
+	if p := v.Refactor; p != nil {
+		for _, row := range workflowRefactorRows(*p) {
+			add("  ", row)
+		}
+	}
 	chosen := workflowSelectedStep(v, sel)
 	for _, a := range v.Running {
 		glyph, color := execGlyph(a.ExecState)
@@ -196,4 +201,24 @@ func workflowCatalogName(k workflow.Kind, on bool, width int) string {
 	title := truncateDisplay(k.Title, max(width-2-lipgloss.Width(price)-2, 6), "…")
 	gap := max(width-2-lipgloss.Width(title)-lipgloss.Width(price), 2)
 	return truncateDisplay(mark+name.Render(title)+strings.Repeat(" ", gap)+lipgloss.NewStyle().Foreground(ColorYellow).Render(price), width, "…")
+}
+
+// workflowRefactorRows is a refactoring workflow's progress: the cycle
+// against its minimum, the repair round, the candidate, the baseline, the
+// findings and the gates.
+func workflowRefactorRows(p workflow.RefactorProgress) []string {
+	cycle := fmt.Sprintf("phase %s · cycle %d (passed %d/%d, max %d) · repair %d/%d", strings.ReplaceAll(string(p.Phase), "_", " "),
+		p.Cycle, p.CyclesPassed, p.MinCycles, p.MaxCycles, p.Round, p.Repairs)
+	if p.Candidate != "" {
+		cycle += " · candidate " + shortHash(p.Candidate)
+	}
+	rows := []string{cycle, "baseline " + p.Baseline + " · " + p.Coverage}
+	open := fmt.Sprintf("findings: %d open", p.Open)
+	if n := p.Findings[workflow.FindingClosed]; n > 0 {
+		open += fmt.Sprintf(", %d closed", n)
+	}
+	gates := append([]string{}, p.Gates...)
+	gates = append(gates, "device "+strings.ReplaceAll(p.Device, "_", " "))
+	rows = append(rows, open+" · "+strings.Join(gates, " · "))
+	return rows
 }
