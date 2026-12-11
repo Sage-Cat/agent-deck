@@ -41,8 +41,9 @@ Commands:
                artifacts, a pipeline; empty: the whole project) as it is;
                --kind code --goal <text> --check NAME=CMD implements it
   run [<id>]   Run a workflow's driver in the foreground until the workflow
-               finishes (--once: one pass); without an id, start in the
-               background the driver of every workflow that needs one
+               finishes and its agent sessions are closed (--once: one
+               pass); without an id, start in the background the driver of
+               every workflow that needs one
   list         List workflows
   status <id>  Show one workflow: phase, attempts, evidence, reason
   pause <id>   Stop new steps (running ones continue)
@@ -779,6 +780,8 @@ func workflowCancel(profile string, args []string) error {
 	if err != nil {
 		return err
 	}
+	// Its driver closes the sessions Cancel leaves: those of finished steps.
+	ensureDriverAfter(c, fs.Arg(0))
 	if *jsonOut {
 		return printWorkflowJSON(res)
 	}

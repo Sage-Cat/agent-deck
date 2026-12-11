@@ -16,8 +16,8 @@ import (
 )
 
 // Each workflow has its own driver: one process that runs its steps, holds
-// its driver lock (<Root>/<id>/driver.lock) until the workflow is finished,
-// and records its pid and version there. `agent-deck workflow run <id>` is
+// its driver lock (<Root>/<id>/driver.lock) until the workflow is finished
+// and its agent sessions are closed, and records its pid and version there. `agent-deck workflow run <id>` is
 // that process; creating a workflow starts it in the background, and a TUI
 // starts it again when it is gone (a reboot, a crash). A build that does
 // not know a workflow's kind or spec version never drives it, so an older
@@ -58,6 +58,9 @@ type Driver struct {
 	Blocked string
 	// Done is true when the workflow is finished and needs no driver.
 	Done bool
+	// Closing is true, with Done, while a finished workflow still has its
+	// sessions to close: a driver does that and ends.
+	Closing bool
 }
 
 // String is the driver as status shows it.
@@ -71,6 +74,8 @@ func (d Driver) String() string {
 		return "starting"
 	case d.Blocked != "":
 		return "not running: " + d.Blocked
+	case d.Closing:
+		return "not running: the workflow is finished; a driver will close its sessions"
 	case d.Done:
 		return "not needed: the workflow is finished"
 	}
@@ -196,7 +201,11 @@ func (c *Controller) driverOf(w *Workflow, t *Task) Driver {
 		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
 	}
 	if finished(w) {
-		return Driver{Done: true}
+		d := Driver{Done: true}
+		if ok, _ := CanDrive(t); ok && !c.settled(w) && !c.legacyHolds() {
+			d.Closing = true
+		}
+		return d
 	}
 	if ok, why := CanDrive(t); !ok {
 		return Driver{Blocked: why}
@@ -207,10 +216,10 @@ func (c *Controller) driverOf(w *Workflow, t *Task) Driver {
 	return Driver{}
 }
 
-// RunWorkflow drives workflow id until it is finished or ctx ends: it holds
-// the workflow's driver lock (ErrDriverBusy when another process does) and
-// passes every interval. once makes a single pass. It returns only after
-// its last pass has finished.
+// RunWorkflow drives workflow id until it is finished and its sessions are
+// closed, or ctx ends: it holds the workflow's driver lock (ErrDriverBusy
+// when another process does) and passes every interval. once makes a
+// single pass. It returns only after its last pass has finished.
 func (c *Controller) RunWorkflow(ctx context.Context, id string, interval time.Duration, once bool) error {
 	_, t, _, err := c.load(id)
 	if err != nil {
@@ -243,18 +252,28 @@ func (c *Controller) RunWorkflow(ctx context.Context, id string, interval time.D
 			return nil
 		case <-timer.C:
 		}
-		progressed, err := c.tickWorkflow(ctx, id)
-		if err != nil && !errors.Is(err, context.Canceled) {
+		if w, err := c.Store.View().Workflow(id); err == nil && finished(w) {
+			done, err := c.closeSessions(ctx, id)
+			if err != nil && !errors.Is(err, context.Canceled) {
+				wfLog.Warn("workflow_close_sessions_failed", slog.String("workflow", id), slog.String("error", err.Error()))
+			}
+			if done || once {
+				return nil
+			}
+			timer.Reset(interval)
+			continue
+		}
+		if _, err := c.tickWorkflow(ctx, id); err != nil && !errors.Is(err, context.Canceled) {
 			wfLog.Warn("workflow_tick_failed", slog.String("workflow", id), slog.String("error", err.Error()))
 		}
 		if once {
 			return nil
 		}
-		if !progressed {
-			w, err := c.Store.View().Workflow(id)
-			if err == nil && finished(w) {
-				return nil
-			}
+		if w, err := c.Store.View().Workflow(id); err == nil && finished(w) {
+			// It has just finished: close its sessions at once rather than
+			// an interval later.
+			timer.Reset(0)
+			continue
 		}
 		timer.Reset(interval)
 	}
@@ -303,14 +322,15 @@ func (c *Controller) WorkflowAndTask(id string) (*Workflow, *Task, error) {
 }
 
 // EnsureDriver starts workflow id's driver when it needs one and has none,
-// and returns who drives it.
+// and returns who drives it. A finished workflow needs one until its
+// sessions are closed.
 func (c *Controller) EnsureDriver(id string, start DriverStarter) (Driver, error) {
 	w, t, _, err := c.load(id)
 	if err != nil {
 		return Driver{}, err
 	}
 	d := c.DriverOf(w, t)
-	if d.Running || d.Blocked != "" || finished(w) {
+	if d.Running || d.Blocked != "" || (d.Done && !d.Closing) {
 		return d, nil
 	}
 	if err := start(id); err != nil {
@@ -328,12 +348,15 @@ func (c *Controller) EnsureDrivers(start DriverStarter) (map[string]Driver, erro
 	out := map[string]Driver{}
 	var errs []error
 	for _, w := range wfs {
-		if finished(w) {
+		if c.settled(w) {
 			continue
 		}
 		d, err := c.EnsureDriver(w.ID, start)
 		if err != nil {
 			errs = append(errs, err)
+		}
+		if d.Done && !d.Closing {
+			continue // finished, and this build cannot close its sessions
 		}
 		out[w.ID] = d
 	}
