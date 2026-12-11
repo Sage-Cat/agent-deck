@@ -59,7 +59,7 @@ type Driver struct {
 	// Done is true when the workflow is finished and needs no driver.
 	Done bool
 	// Closing is true, with Done, while a finished workflow still has its
-	// sessions to close: a driver does that and ends.
+	// sessions to close: EnsureDriver closes them without a driver.
 	Closing bool
 }
 
@@ -75,7 +75,7 @@ func (d Driver) String() string {
 	case d.Blocked != "":
 		return "not running: " + d.Blocked
 	case d.Closing:
-		return "not running: the workflow is finished; a driver will close its sessions"
+		return "not needed: the workflow is finished; its sessions are being closed"
 	case d.Done:
 		return "not needed: the workflow is finished"
 	}
@@ -252,28 +252,41 @@ func (c *Controller) RunWorkflow(ctx context.Context, id string, interval time.D
 			return nil
 		case <-timer.C:
 		}
-		if w, err := c.Store.View().Workflow(id); err == nil && finished(w) {
-			done, err := c.closeSessions(ctx, id)
-			if err != nil && !errors.Is(err, context.Canceled) {
-				wfLog.Warn("workflow_close_sessions_failed", slog.String("workflow", id), slog.String("error", err.Error()))
-			}
-			if done || once {
+		progressed, err := c.tickWorkflow(ctx, id)
+		if err != nil && !errors.Is(err, context.Canceled) {
+			wfLog.Warn("workflow_tick_failed", slog.String("workflow", id), slog.String("error", err.Error()))
+		}
+		if once || !progressed {
+			if w, err := c.Store.View().Workflow(id); err == nil && finished(w) {
+				c.closeSessionsUntilDone(ctx, id, interval, once)
 				return nil
 			}
-			timer.Reset(interval)
-			continue
-		}
-		if _, err := c.tickWorkflow(ctx, id); err != nil && !errors.Is(err, context.Canceled) {
-			wfLog.Warn("workflow_tick_failed", slog.String("workflow", id), slog.String("error", err.Error()))
 		}
 		if once {
 			return nil
 		}
-		if w, err := c.Store.View().Workflow(id); err == nil && finished(w) {
-			// It has just finished: close its sessions at once rather than
-			// an interval later.
-			timer.Reset(0)
-			continue
+		timer.Reset(interval)
+	}
+}
+
+// closeSessionsUntilDone closes finished workflow id's sessions, passing
+// every interval while it waits for a busy one, until they are closed or
+// ctx ends. once makes a single pass.
+func (c *Controller) closeSessionsUntilDone(ctx context.Context, id string, interval time.Duration, once bool) {
+	timer := time.NewTimer(0)
+	defer timer.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+		}
+		done, err := c.closeSessions(ctx, id)
+		if err != nil && !errors.Is(err, context.Canceled) {
+			wfLog.Warn("workflow_close_sessions_failed", slog.String("workflow", id), slog.String("error", err.Error()))
+		}
+		if done || once {
+			return
 		}
 		timer.Reset(interval)
 	}
@@ -322,15 +335,23 @@ func (c *Controller) WorkflowAndTask(id string) (*Workflow, *Task, error) {
 }
 
 // EnsureDriver starts workflow id's driver when it needs one and has none,
-// and returns who drives it. A finished workflow needs one until its
-// sessions are closed.
+// and returns who drives it. For a finished workflow whose sessions are
+// still open and that no driver runs (it ended first, or an older
+// agent-deck drove it) it makes a closing pass itself: a driver would also
+// do the finishing work again.
 func (c *Controller) EnsureDriver(id string, start DriverStarter) (Driver, error) {
 	w, t, _, err := c.load(id)
 	if err != nil {
 		return Driver{}, err
 	}
 	d := c.DriverOf(w, t)
-	if d.Running || d.Blocked != "" || (d.Done && !d.Closing) {
+	if d.Closing && !d.Running {
+		if _, err := c.closeSessions(context.Background(), id); err != nil {
+			return d, fmt.Errorf("closing the sessions of workflow %s: %w", id, err)
+		}
+		return c.DriverOf(w, t), nil
+	}
+	if d.Running || d.Blocked != "" || d.Done {
 		return d, nil
 	}
 	if err := start(id); err != nil {
