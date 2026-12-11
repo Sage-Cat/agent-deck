@@ -397,6 +397,28 @@ func inheritForkModel(source *Instance, opts *ClaudeOptions) *ClaudeOptions {
 	return &out
 }
 
+// keepReadOnly is opts for a fork of i: when i is read only, the fork
+// keeps its restriction, its tools and the directories it reads, whatever
+// opts asks for.
+func (i *Instance) keepReadOnly(opts *ClaudeOptions) *ClaudeOptions {
+	from := i.GetClaudeOptions()
+	if !i.ReadOnly() || from == nil {
+		return opts
+	}
+	var out ClaudeOptions
+	if opts != nil {
+		out = *opts
+	} else {
+		userConfig, _ := LoadUserConfig()
+		out = *NewClaudeOptions(userConfig)
+	}
+	out.Restricted, out.PermissionMode, out.SkipPermissions, out.AutoMode = true, from.PermissionMode, false, false
+	out.Tools = append([]string(nil), from.Tools...)
+	out.AllowedTools = append([]string(nil), from.AllowedTools...)
+	out.ReadDirs = append([]string(nil), from.ReadDirs...)
+	return &out
+}
+
 func (i *Instance) createForkedClaudeInstance(
 	newTitle, newGroupPath string,
 	opts *ClaudeOptions,
@@ -440,7 +462,7 @@ func (i *Instance) createForkedClaudeInstance(
 	// suggestions off), and Start() runs the baked command verbatim.
 	parent.applyTo(forked)
 
-	opts = inheritForkModel(i, opts)
+	opts = inheritForkModel(i, i.keepReadOnly(opts))
 	cmd, err := i.buildClaudeForkCommandForTarget(forked, opts)
 	if err != nil {
 		return nil, "", err
@@ -665,10 +687,15 @@ func (i *Instance) CreateForkedCodexInstanceWithOptions(
 		baseCommand = "codex"
 	}
 	forked.Command = baseCommand
-	if parentOpts := i.GetCodexOptions(); parentOpts != nil && parentOpts.ReasoningEffort != "" {
+	if parentOpts := i.GetCodexOptions(); parentOpts != nil && (parentOpts.ReasoningEffort != "" || parentOpts.Sandbox != "") {
 		forkOpts := &CodexOptions{ReasoningEffort: parentOpts.ReasoningEffort}
+		if parentOpts.Sandbox != "" {
+			// A fork of a read-only session goes on in the same sandbox.
+			no := false
+			forkOpts.Sandbox, forkOpts.YoloMode = parentOpts.Sandbox, &no
+		}
 		if err := forked.SetCodexOptions(forkOpts); err != nil {
-			return nil, "", fmt.Errorf("persist fork reasoning effort: %w", err)
+			return nil, "", fmt.Errorf("persist fork options: %w", err)
 		}
 	}
 
