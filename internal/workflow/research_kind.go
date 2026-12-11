@@ -835,11 +835,13 @@ func (c *Controller) researchReadDirs(w *Workflow, run *researchRun, a *Attempt)
 }
 
 // researcherWait says why a researcher must wait before it starts, "" when
-// it may: at most max_parallel researcher sessions work at once, and a
-// session counts until it is known to be stopped. A running step counts;
-// so does one that failed or was cancelled while its session could not be
-// stopped (a rerun's predecessor, a job the user retries), which this
-// stops again on every pass, and a blocked one whose session is not gone.
+// it may: at most max_parallel researchers work at once, and every
+// researcher counts until it is known to be done. A running one counts; a
+// finished one while its agent is still in its turn (a report read once it
+// settled); one that failed or was cancelled while its session could not
+// be stopped (a rerun's predecessor, a job the user retries), which this
+// stops again on every pass; a blocked one whose session is not gone; and
+// any whose session cannot be told.
 func (c *Controller) researcherWait(ctx context.Context, b ResearchBudget, atts []*Attempt, a *Attempt) string {
 	var busy []string
 	for _, p := range atts {
@@ -847,8 +849,12 @@ func (c *Controller) researcherWait(ctx context.Context, b ResearchBudget, atts 
 			continue
 		}
 		switch p.ExecState {
-		case ExecQueued, ExecFinished:
+		case ExecQueued:
 			continue
+		case ExecFinished:
+			if c.stepIdle(ctx, p) {
+				continue
+			}
 		case ExecFailed, ExecCancelled:
 			if c.stepGone(ctx, p) || c.stopStep(ctx, p) {
 				continue
@@ -863,8 +869,8 @@ func (c *Controller) researcherWait(ctx context.Context, b ResearchBudget, atts 
 	if len(busy) < max(b.MaxParallel, 1) {
 		return ""
 	}
-	return fmt.Sprintf("waiting for a researcher's place: at most %d run at once, and the sessions of %s are not known to be stopped",
-		b.MaxParallel, strings.Join(busy, ", "))
+	return fmt.Sprintf("waiting for a researcher's place: at most %d work at once, and %s %s not known to be done (in its turn, or its session not stopped)",
+		b.MaxParallel, strings.Join(busy, ", "), map[bool]string{true: "is", false: "are"}[len(busy) == 1])
 }
 
 // deviceResource is the lease of a machine or device.
@@ -1535,7 +1541,7 @@ func (c *Controller) advanceResearch(ctx context.Context, k Kind, w *Workflow, t
 		return c.startWave(k, w, t, run, atts, 1, plan, rep.Jobs)
 	case PhaseExplore:
 		var last *Attempt
-		usable := 0
+		usable, ran := 0, 0
 		for _, j := range run.jobs {
 			if j.Wave != wave {
 				continue
@@ -1544,7 +1550,7 @@ func (c *Controller) advanceResearch(ctx context.Context, k Kind, w *Workflow, t
 			if len(ja) == 0 {
 				continue
 			}
-			last = ja[len(ja)-1]
+			last, ran = ja[len(ja)-1], ran+1
 			// Every accepted report counts, a blocked one too: a source
 			// that cannot be reached is a finding the analysis and the
 			// lead weigh.
@@ -1561,10 +1567,13 @@ func (c *Controller) advanceResearch(ctx context.Context, k Kind, w *Workflow, t
 			// first wave that gave nothing waits for the user.
 			if wave == 1 {
 				next := "retry runs this job again, or cancel"
-				if !rerunFits(b, atts, last) {
-					next = fmt.Sprintf("the budget's %d steps leave no room to run it again: cancel, or create the research again with more steps", b.MaxSteps)
+				if ran > 1 {
+					next = "retry runs a job of the wave again (by default " + last.ID + "), or cancel"
 				}
-				return true, c.blockAttempt(w, last, ExecBlocked, fmt.Sprintf("no job of wave %d gave a usable report (the last: %s); %s",
+				if !rerunFits(b, atts, last) {
+					next = fmt.Sprintf("the budget's %d steps leave no room to run a job again: cancel, or create the research again with more steps", b.MaxSteps)
+				}
+				return true, c.blockWave(w, last, fmt.Sprintf("no job of wave %d gave a usable report (the last: %s); %s",
 					wave, orNone(last.Reason), next))
 			}
 			failed = fmt.Sprintf("no job of wave %d gave a usable report, and ", wave)
@@ -1626,6 +1635,30 @@ func (c *Controller) advanceResearch(ctx context.Context, k Kind, w *Workflow, t
 		return c.nextResearch(w, t, PhaseSynthesize, nil, step(RoleSynthesizer, PhaseSynthesize, k.Synthesizer, ref("r", rounds+1)))
 	}
 	return false, nil
+}
+
+// blockWave stops a wave none of whose jobs gave a usable report until the
+// user retries one: the newest step of its last job holds the block, and
+// keeps its own reason; the workflow says why. A retry of any job of the
+// wave lifts it (waveBlocked).
+func (c *Controller) blockWave(w *Workflow, last *Attempt, reason string) error {
+	return c.Store.Update(func(tx *Tx) error {
+		last.ExecState = ExecBlocked
+		if err := tx.UpdateAttempt(last); err != nil {
+			return err
+		}
+		w.State, w.Reason = StateBlocked, reason
+		if err := tx.UpdateWorkflow(w); err != nil {
+			return err
+		}
+		return tx.AddEvent(w.ID, last.ID, string(ExecBlocked), reason)
+	})
+}
+
+// waveBlocked reports whether a holds the block of its wave (blockWave):
+// a researcher's step that ended, then blocked.
+func waveBlocked(a *Attempt) bool {
+	return a.Role == RoleResearcher && a.ExecState == ExecBlocked && !a.FinishedAt.IsZero()
 }
 
 // nextResearch moves to a phase with its first step, recording why
@@ -1854,12 +1887,30 @@ func (c *Controller) retryResearch(ctx context.Context, w *Workflow, t *Task, at
 	}
 	err = c.Store.Update(func(tx *Tx) error {
 		if old.ExecState != ExecFailed { // a failed job keeps its reason
-			old.ExecState, old.FinishedAt = ExecFailed, c.now()
+			if !waveBlocked(old) {
+				old.FinishedAt = c.now()
+			}
+			old.ExecState = ExecFailed
 			if old.Reason == "" {
 				old.Reason = "retried"
 			}
 			if err := tx.UpdateAttempt(old); err != nil {
 				return err
+			}
+		}
+		// A retry of any job of a wave that gave nothing lifts its block:
+		// the wave waits for the retry, and blocks again if it gives
+		// nothing either.
+		if job := run.byID[researchRef(old)]; old.Role == RoleResearcher && job != nil {
+			for _, b := range atts {
+				if b != old && waveBlocked(b) {
+					if bj := run.byID[researchRef(b)]; bj != nil && bj.Wave == job.Wave {
+						b.ExecState = ExecFailed
+						if err := tx.UpdateAttempt(b); err != nil {
+							return err
+						}
+					}
+				}
 			}
 		}
 		if stopped { // else releaseEndedLeases frees it once the session is gone
