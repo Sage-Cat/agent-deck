@@ -1294,14 +1294,27 @@ func (c *Controller) advanceResearch(ctx context.Context, k Kind, w *Workflow, t
 				usable++
 			}
 		}
+		b := run.spec.Budget
+		failed := ""
 		if usable == 0 && last != nil {
-			return true, c.blockAttempt(w, last, ExecBlocked, fmt.Sprintf("no job of wave %d gave a usable report (the last: %s); retry runs this job again, or cancel",
-				wave, orNone(last.Reason)))
+			// A wave after evidence was found is a finding like any other:
+			// the analysis and the lead weigh it, or the synthesis answers
+			// from the earlier waves. Only a research with nothing found
+			// waits for the user.
+			if len(c.researchLedger(w, run, atts).Evidence) == 0 {
+				next := "retry runs this job again, or cancel"
+				if !rerunFits(b, atts, last) {
+					next = fmt.Sprintf("the budget's %d steps leave no room to run it again: cancel, or create the research again with more steps", b.MaxSteps)
+				}
+				return true, c.blockAttempt(w, last, ExecBlocked, fmt.Sprintf("no job of wave %d gave a usable report (the last: %s); %s",
+					wave, orNone(last.Reason), next))
+			}
+			failed = fmt.Sprintf("no job of wave %d gave a usable report, and ", wave)
 		}
 		c.writeLedger(w, run, atts)
-		if b := run.spec.Budget; len(atts)+2+reserveLeft(b, atts) > b.MaxSteps {
+		if len(atts)+2+reserveLeft(b, atts) > b.MaxSteps {
 			stop := &researchStop{Code: StopBudget, By: "controller", Step: last.ID,
-				Detail: fmt.Sprintf("the budget's %d steps leave no room for the analysis and the lead's decision before the synthesis and its audits", b.MaxSteps)}
+				Detail: fmt.Sprintf("%sthe budget's %d steps leave no room for the analysis and the lead's decision before the synthesis and its audits; the answer rests on what was found", failed, b.MaxSteps)}
 			return c.nextResearch(w, t, PhaseSynthesize, stop, step(RoleSynthesizer, PhaseSynthesize, k.Synthesizer, ref("r", synthRounds(atts)+1)))
 		}
 		return c.nextResearch(w, t, PhaseAnalyze, nil, step(RoleAnalyst, PhaseAnalyze, k.Analyst, ref("w", wave)))
