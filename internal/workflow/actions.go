@@ -258,6 +258,8 @@ func (c *Controller) Retry(ctx context.Context, id string, o RetryOptions) (*Att
 		return c.retryKind(ctx, w, t, atts, o)
 	case FamilyResearch:
 		return c.retryResearch(ctx, w, t, atts, o)
+	case FamilyRefactoring:
+		return c.retryRefactoring(ctx, w, t, atts, o)
 	}
 	lead := ""
 	if codeLeadMode(t) {

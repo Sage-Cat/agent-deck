@@ -55,6 +55,14 @@ type Check struct {
 	// AllowBaselineFailures lets a check that also fails on the base commit
 	// pass the gate as a known baseline failure instead of a regression.
 	AllowBaselineFailures bool `toml:"allow_baseline_failures,omitempty" json:"allow_baseline_failures,omitempty"`
+	// Cases is how the verifier reads the test cases a run executed, so a
+	// result can be compared case by case: "go-test-json" (go test -json
+	// on stdout) or "junit:<path>" (a JUnit XML file; placeholders work).
+	// Empty: the run is judged by its exit code alone.
+	Cases string `toml:"cases,omitempty" json:"cases,omitempty"`
+	// Signatures records a normalised signature of every failing run, so
+	// a failure can be told apart from another failure of the same check.
+	Signatures bool `toml:"signatures,omitempty" json:"signatures,omitempty"`
 }
 
 var checkNameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
@@ -110,6 +118,9 @@ func (p Profile) Validate() error {
 			if strings.TrimSpace(r) == "" {
 				return fmt.Errorf("check %q: empty resource name", c.Name)
 			}
+		}
+		if err := validCases(c.Cases); err != nil {
+			return fmt.Errorf("check %q: %w", c.Name, err)
 		}
 	}
 	return nil

@@ -130,8 +130,10 @@ func (r Report) Markdown() string {
 		fmt.Fprintf(&b, "- Result: `%s` on branch `%s` (local; not merged into %s, not pushed)\n", short(r.ResultCommit), r.ResultBranch, r.Target)
 	}
 	k, builtIn := LookupKind(r.Kind)
-	review := builtIn && k.Family != FamilyCode
+	review := builtIn && k.Family != FamilyCode && k.Family != FamilyRefactoring
 	switch {
+	case builtIn && k.Family == FamilyRefactoring:
+		fmt.Fprintf(&b, "- Workflow: %s (%s); result: `%s`\n- Profile: %s (`%s`)\n\n", k.Title, k.ID, r.ResultFile, orDash(r.Profile), r.ProfileDigest)
 	case review:
 		fmt.Fprintf(&b, "- Workflow: %s (%s); result: `%s`\n\n", k.Title, k.ID, r.ResultFile)
 	case builtIn:
@@ -198,6 +200,13 @@ func (r Report) Markdown() string {
 		b.WriteString("- Each researcher's independence and the neutral first wave are kept by the prompts and by what each agent is given, not by a sandbox.\n")
 		b.WriteString("- The answer is only as good as the sources the agents could reach; result.json says which were unavailable or denied.\n")
 		b.WriteString("- The audit checks the delivered version of the answer; an audit that did not pass is marked as such, never counted as verification.\n")
+		return b.String()
+	}
+	if builtIn && k.Family == FamilyRefactoring {
+		b.WriteString("- Checks were run by the verifier itself from the frozen test plan; an agent's own test runs are not counted.\n")
+		b.WriteString("- The reviewers' independence and the neutral findings register are kept by the prompts and by what each agent is given, not by a sandbox.\n")
+		b.WriteString("- Hashes detect accidental change of evidence; they are not protection against a process with full access to this machine.\n")
+		b.WriteString("- No finding is not proof of the absence of defects; refactoring/report.json records every gate, finding and ruling.\n")
 		return b.String()
 	}
 	if review {

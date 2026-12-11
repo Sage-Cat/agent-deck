@@ -177,6 +177,8 @@ func (c *Controller) step(ctx context.Context, id string) (bool, error) {
 		return c.stepWriting(ctx, w, t, atts)
 	case FamilyResearch:
 		return c.stepResearch(ctx, w, t, atts)
+	case FamilyRefactoring:
+		return c.stepRefactoring(ctx, w, t, atts)
 	}
 	a := live(atts)
 	if a == nil {

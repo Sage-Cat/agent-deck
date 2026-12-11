@@ -158,6 +158,20 @@ var workflowSchemaStatements = []string{
 	`CREATE UNIQUE INDEX IF NOT EXISTS idx_wf_research_jobs_origin ON wf_research_jobs(workflow_id, origin)`,
 	`CREATE INDEX IF NOT EXISTS idx_wf_research_jobs_dedupe ON wf_research_jobs(workflow_id, dedupe_key)`,
 	`CREATE INDEX IF NOT EXISTS idx_wf_research_jobs_workflow ON wf_research_jobs(workflow_id, seq)`,
+	// One row per refactoring workflow: the program's record of its gates
+	// (the frozen acceptance contract and test plan versions, the baseline,
+	// the review cycles with their findings, the integration, the final
+	// audit and the device gate) and its limits. The controller rewrites
+	// the whole record in the transaction that makes a transition, with
+	// the row revision guarding against a stale writer, so a cycle is
+	// counted once however often a step is seen.
+	`CREATE TABLE IF NOT EXISTS wf_refactorings (
+		workflow_id  TEXT PRIMARY KEY,
+		state_json   TEXT NOT NULL DEFAULT '',
+		created_at   INTEGER NOT NULL,
+		updated_at   INTEGER NOT NULL,
+		rev          INTEGER NOT NULL DEFAULT 0
+	)`,
 }
 
 func migrateWorkflowTables(e execer) error {

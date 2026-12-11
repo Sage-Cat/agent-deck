@@ -60,6 +60,13 @@ type Receipt struct {
 	// Survivors is set when processes of the check's group still lived
 	// after it ended and a SIGKILL: its resources cannot be taken as free.
 	Survivors bool `json:"survivors,omitempty"`
+	// Cases are the test cases the run executed, read the way the check's
+	// Cases says; CasesError is why they could not be read.
+	Cases      []CaseResult `json:"cases,omitempty"`
+	CasesError string       `json:"cases_error,omitempty"`
+	// Signature is the normalised signature of a failing run, for a check
+	// that records signatures.
+	Signature string `json:"failure_signature,omitempty"`
 }
 
 // RunRef points at one receipt from a summary.
@@ -366,6 +373,9 @@ func runOne(ctx context.Context, spec CheckRunSpec, c Check, dir, kind string, r
 				r.Untracked = append(r.Untracked, strings.TrimSpace(d[2:]))
 			}
 		}
+	}
+	if kind == "check" {
+		readCases(&r, c, spec, buildDir)
 	}
 	b, err := json.MarshalIndent(r, "", "  ")
 	if err != nil {

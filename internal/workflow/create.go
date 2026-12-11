@@ -139,6 +139,8 @@ func (c *Controller) Create(ctx context.Context, o CreateOptions) (*Workflow, er
 			return c.createReview(ctx, o, k)
 		case FamilyResearch:
 			return c.createResearch(ctx, o, k)
+		case FamilyRefactoring:
+			return c.createRefactoring(ctx, o, k)
 		case FamilyCode:
 			if o.Roles.Code.Tool != "" || o.Roles.Review.Tool != "" || o.Roles.Think != nil || o.Preset != "" {
 				return nil, fmt.Errorf("workflow %s has fixed agents; for chosen roles use kind feature, bugfix, refactor or docs", k.ID)
@@ -153,7 +155,7 @@ func (c *Controller) Create(ctx context.Context, o CreateOptions) (*Workflow, er
 	switch o.Kind {
 	case "", KindCode, "feature", "bugfix", "refactor", "docs":
 	default:
-		return nil, fmt.Errorf("unknown workflow kind %q: want code, review, review-deep, scientific-writing, research, feature, bugfix, refactor or docs", o.Kind)
+		return nil, fmt.Errorf("unknown workflow kind %q: want code, review, review-deep, scientific-writing, research, refactoring, feature, bugfix, refactor or docs", o.Kind)
 	}
 	if strings.TrimSpace(o.Goal) == "" {
 		return nil, fmt.Errorf("a workflow needs a goal")

@@ -36,6 +36,12 @@ type Kind struct {
 	Analyst     Slot
 	Synthesizer Slot
 	Auditor     Slot
+	// A refactoring kind: the Peers review every cycle independently; the
+	// Tester (also one of the Peers) writes the test plan; a fresh Auditor
+	// audits the integrated candidate; the Hardware engineer prepares the
+	// device tests when the user requires them.
+	Tester   Slot
+	Hardware Slot
 }
 
 // Family is what a built-in workflow does. It is stated for every kind:
@@ -56,6 +62,13 @@ const (
 	// FamilyResearch answers a question with evidence and writes
 	// result.md. It needs neither a repository nor a target.
 	FamilyResearch Family = "research"
+	// FamilyRefactoring restructures an existing system under a frozen
+	// acceptance contract: a persistent lead writes the change, the
+	// program runs a baseline and at least three review-repair-verification
+	// cycles of several independent reviewers, integrates the candidate,
+	// has a fresh auditor check it and runs the full and device suites.
+	// The result is a local integration commit with its evidence.
+	FamilyRefactoring Family = "refactoring"
 )
 
 // Requirements are what a kind needs before it can run.
@@ -117,6 +130,9 @@ const (
 	KindCode       = "code"
 	KindWriting    = "scientific-writing"
 	KindResearch   = "research"
+	// KindRefactoring is the built-in Refactoring workflow; "refactor" is
+	// the older implementation kind with chosen roles and stays as it was.
+	KindRefactoring = "refactoring"
 )
 
 // Labels of the research roles: the identity of each role, in session
@@ -130,6 +146,20 @@ const (
 	ResearchAnalyst     = "analyst"
 	ResearchSynthesizer = "synthesizer"
 	ResearchAuditor     = "auditor"
+)
+
+// Labels of the refactoring roles: each role's identity in session titles,
+// dispatch keys and records, whatever model it runs. Three roles run the
+// same model with the same account and effort, so a role is never told by
+// its model.
+const (
+	RefactorLead         = "lead"
+	RefactorArchitecture = "architecture"
+	RefactorRegression   = "regression"
+	RefactorReliability  = "reliability"
+	RefactorTests        = "tests"
+	RefactorAudit        = "audit"
+	RefactorHardware     = "hardware"
 )
 
 // Catalog lists the built-in kinds in menu order.
@@ -213,6 +243,28 @@ func Catalog() []Kind {
 			Synthesizer: Slot{Label: ResearchSynthesizer, Name: "synthesis", Assignment: agentOpus},
 			Auditor:     Slot{Label: ResearchAuditor, Name: "evidence audit", Assignment: agentAstra},
 		},
+		{
+			ID:      KindRefactoring,
+			Title:   "Refactoring",
+			Summary: "restructures or replaces a subsystem from a goal and success criteria: Opus maps the old system and freezes an acceptance contract and a baseline, then writes the change; at least three cycles of independent reviews (architecture Astra, regression Sol, reliability Sonnet, tests Astra) with repairs and checks; a fresh Astra audits the integrated commit before the full and device suites",
+			Price:   "estimate ~$12, +~$2.50 per extra cycle",
+			Family:  FamilyRefactoring,
+			Needs:   Requirements{Git: true, Target: true, Checks: true, Commit: true},
+			Lead:    Slot{Label: RefactorLead, Name: "lead and implementer", Assignment: agentOpus},
+			Peers: []Slot{
+				{Label: RefactorArchitecture, Name: "architecture review", Assignment: agentAstra,
+					Focus: "system-wide architecture, invariants, interfaces, dependency direction and boundaries, removed or duplicated functionality, the migration strategy"},
+				{Label: RefactorRegression, Name: "regression review", Assignment: agentSol,
+					Focus: "old against new behaviour, every caller and consumer, data, configuration and API compatibility, reachable regressions and unauthorised behaviour changes"},
+				{Label: RefactorReliability, Name: "reliability review", Assignment: agentSonnet,
+					Focus: "concurrency, ordering, lifecycle and resource ownership, errors, timeouts, cancellation, restart and recovery, repeated calls, performance risks"},
+				{Label: RefactorTests, Name: "test engineering", Assignment: agentAstra,
+					Focus: "test integrity: omitted, weakened or deleted tests, changed expected values, coverage of every criterion, characterization and differential tests, test sensitivity"},
+			},
+			Tester:   Slot{Label: RefactorTests, Name: "test engineering", Assignment: agentAstra},
+			Auditor:  Slot{Label: RefactorAudit, Name: "final audit", Assignment: agentAstra},
+			Hardware: Slot{Label: RefactorHardware, Name: "hardware tests", Assignment: agentSol},
+		},
 	}
 }
 
@@ -256,6 +308,10 @@ func IsResearchKind(id string) bool { return familyOf(id) == FamilyResearch }
 // IsCodeKind reports whether a task kind is the built-in code workflow.
 func IsCodeKind(id string) bool { return familyOf(id) == FamilyCode }
 
+// IsRefactoringKind reports whether a task kind is the built-in
+// refactoring workflow. The older implementation kind "refactor" is not.
+func IsRefactoringKind(id string) bool { return familyOf(id) == FamilyRefactoring }
+
 // KindNeeds returns what a task kind needs to run. A kind with chosen roles
 // (feature, bugfix, ...) works on a branch, checks it and commits.
 func KindNeeds(id string) Requirements {
@@ -267,10 +323,10 @@ func KindNeeds(id string) Requirements {
 
 // RunsSteps reports whether a task kind is a built-in workflow whose lead
 // runs several steps at once, each retried on its own, and whose result
-// is result.md: a review, a writing or a research workflow.
+// is result.md: a review, a writing, a research or a refactoring workflow.
 func RunsSteps(id string) bool {
 	switch familyOf(id) {
-	case FamilyReview, FamilyWriting, FamilyResearch:
+	case FamilyReview, FamilyWriting, FamilyResearch, FamilyRefactoring:
 		return true
 	}
 	return false
@@ -303,6 +359,15 @@ func (k Kind) Agents() string {
 			parts = append(parts, s.Name+" "+s.describe())
 		}
 		return strings.Join(parts, ", ")
+	case FamilyRefactoring:
+		parts := []string{k.Lead.Name + " " + k.Lead.describe()}
+		for _, p := range k.Peers {
+			parts = append(parts, p.Name+" "+p.describe())
+		}
+		for _, s := range []Slot{k.Auditor, k.Hardware} {
+			parts = append(parts, s.Name+" "+s.describe())
+		}
+		return strings.Join(append(parts, "checks by the agent-deck verifier"), ", ")
 	}
 	parts := []string{"lead " + k.Lead.describe()}
 	for _, p := range k.Peers {
@@ -349,8 +414,11 @@ func ModelName(model string) string {
 // slotOf finds the slot of a kind an attempt runs: by role and assignment,
 // and for a research attempt by the role label it carries.
 func (k Kind) slotOf(a *Attempt) Slot {
-	if k.Family == FamilyResearch {
+	switch k.Family {
+	case FamilyResearch:
 		return k.researchSlot(a)
+	case FamilyRefactoring:
+		return k.refactorSlot(a)
 	}
 	switch a.Role {
 	case RoleLead:

@@ -1,0 +1,544 @@
+package workflow
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+)
+
+// The verifier's runs of a refactoring workflow: the baseline on the
+// original code, the checks of every cycle, the full suite and the device
+// suite on the integrated commit. The verifier is the program, not an
+// agent: it runs exactly the frozen plan's commands and writes receipts.
+// The controller then classifies every check against the baseline by the
+// identity of its failures, never by its name alone.
+
+// verifyGate is the gate a verifier attempt runs.
+func verifyGate(a *Attempt) string {
+	switch a.Phase {
+	case PhaseBaseline:
+		return GateBaseline
+	case PhaseFinalVerify:
+		return GateFinal
+	case PhaseDevice:
+		return GateDevice
+	}
+	n, _ := refCycle(refactorRef(a))
+	return cycleGate(n)
+}
+
+// refCycle reads the cycle and round of a ref "c<n>r<round>" or "c<n>".
+func refCycle(ref string) (n, round int) {
+	if _, err := fmt.Sscanf(ref, "c%dr%d", &n, &round); err == nil {
+		return n, round
+	}
+	_, _ = fmt.Sscanf(ref, "c%d", &n)
+	return n, 0
+}
+
+// startRefactorVerify starts the verifier on a frozen snapshot: the gate's
+// checks of the newest frozen plan, with all their resources leased first.
+func (c *Controller) startRefactorVerify(ctx context.Context, w *Workflow, t *Task, st *RefactorState, atts []*Attempt, a *Attempt) (bool, error) {
+	_, plan, err := c.frozenPlan(st)
+	if err != nil {
+		return true, c.blockAttempt(w, a, ExecBlocked, "the frozen plan cannot be read: "+err.Error())
+	}
+	gate := verifyGate(a)
+	if gate == GateDevice && !st.approved("device", st.Device.Digest) {
+		// The device gate never runs without the user's approval of exactly
+		// these commands and targets.
+		return true, c.blockAttempt(w, a, ExecWaitingInput, "the device tests need your approval: agent-deck workflow approve "+w.ID+" --gate device")
+	}
+	profile := gateProfile(plan, st.UserChecks, gate)
+	if len(profile.Checks) == 0 {
+		return true, c.blockAttempt(w, a, ExecBlocked, "the frozen plan has no check for the "+gate+" gate")
+	}
+	resources := map[string]bool{}
+	for _, ch := range profile.Checks {
+		for _, r := range ch.Resources {
+			resources[r] = true
+		}
+	}
+	names := make([]string, 0, len(resources))
+	for r := range resources {
+		names = append(names, r)
+	}
+	sort.Strings(names)
+	err = c.Store.Update(func(tx *Tx) error {
+		for _, r := range names {
+			if err := tx.AcquireLease(r, w.ID, a.ID, "refactoring "+gate+" check"); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	var held *LeaseHeldError
+	if errors.As(err, &held) {
+		return false, c.noteWaiting(a, "waiting for "+held.Error())
+	} else if err != nil {
+		return false, err
+	}
+	if err := EnsureDetachedWorktree(ctx, w.RepoPath, a.Workspace, a.CandidateCommit); err != nil {
+		return true, c.blockAttempt(w, a, ExecBlocked, "preparing the verifier's checkout: "+err.Error())
+	}
+	man, err := BuildManifest(ctx, w.RepoPath, w.RepoIdentity, a.BaseCommit, a.CandidateCommit, t.SpecDigest, w.ProfileDigest,
+		planInputs(st.plan(), plan))
+	if err != nil {
+		return true, c.blockAttempt(w, a, ExecBlocked, "pinning the snapshot: "+err.Error())
+	}
+	snap, err := man.ID()
+	if err != nil {
+		return false, err
+	}
+	if a.SnapshotID != "" && a.SnapshotID != snap {
+		return true, c.blockAttempt(w, a, ExecBlocked, "the snapshot changed since the step was planned (a pinned input changed); retry plans it again")
+	}
+	a.SnapshotID = snap
+	spec := CheckRunSpec{WorkflowID: w.ID, TaskID: t.ID, AttemptID: a.ID, SnapshotID: snap, Phase: "verify",
+		Worktree: a.Workspace, Candidate: a.CandidateCommit, Artifacts: a.ArtifactsDir, Profile: profile, Manifest: man}
+	if err := os.MkdirAll(a.ArtifactsDir, 0o755); err != nil {
+		return false, fmt.Errorf("creating artifacts dir: %w", err)
+	}
+	if err := writeJSONFile(filepath.Join(a.ArtifactsDir, "snapshot.json"), man); err != nil {
+		return false, err
+	}
+	specPath := filepath.Join(a.ArtifactsDir, SpecFile)
+	if err := writeJSONFile(specPath, spec); err != nil {
+		return false, err
+	}
+	if err := c.Store.Update(func(tx *Tx) error { return tx.UpdateAttempt(a) }); err != nil {
+		return false, err
+	}
+	parent, group := c.refactorPlacement(ctx, w, atts)
+	return c.dispatch(ctx, w, a, LaunchSpec{Path: a.Workspace, Command: c.RunnerCommand(specPath), Parent: parent, Group: group})
+}
+
+// readReceipts reads the receipts a verified summary names, by check.
+func readReceipts(dir string, sum VerificationSummary) (map[string][]Receipt, error) {
+	out := map[string][]Receipt{}
+	for _, ch := range sum.Checks {
+		for _, r := range ch.Runs {
+			b, err := os.ReadFile(filepath.Join(dir, r.Receipt))
+			if err != nil {
+				return nil, fmt.Errorf("receipt %s: %w", r.Receipt, err)
+			}
+			var rc Receipt
+			if err := json.Unmarshal(b, &rc); err != nil {
+				return nil, fmt.Errorf("receipt %s: %w", r.Receipt, err)
+			}
+			if rc.Kind == "check" {
+				out[ch.Name] = append(out[ch.Name], rc)
+			}
+		}
+	}
+	return out, nil
+}
+
+// gateVerdict is the result of one gate run.
+type gateVerdict struct {
+	Checks  []GateCheck
+	Verdict string // pass, fail, inconclusive, waiting_input
+	Reason  string
+	// Unexpected are a baseline's failures the plan did not expect.
+	Unexpected []CaseFailure
+	Known      bool // a known baseline failure was accepted
+}
+
+// mergeCases joins the cases of a series' runs: a case failed when any run
+// failed it.
+func mergeCases(runs []Receipt) ([]CaseResult, string, string) {
+	byID := map[string]CaseResult{}
+	sig, casesErr := "", ""
+	for _, r := range runs {
+		if r.Signature != "" && sig == "" {
+			sig = r.Signature
+		}
+		if r.CasesError != "" {
+			casesErr = r.CasesError
+		}
+		for _, cr := range r.Cases {
+			old, seen := byID[cr.ID]
+			if !seen || (old.Outcome != CaseFail && cr.Outcome == CaseFail) || (old.Outcome == CaseSkip && cr.Outcome == CasePass) {
+				byID[cr.ID] = cr
+			}
+		}
+	}
+	out := make([]CaseResult, 0, len(byID))
+	for _, cr := range byID {
+		out = append(out, cr)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out, sig, casesErr
+}
+
+func executed(cases []CaseResult) int {
+	n := 0
+	for _, c := range cases {
+		if c.Outcome != CaseSkip {
+			n++
+		}
+	}
+	return n
+}
+
+// minCases is how many cases a check with a case list must execute.
+func minCases(pc PlanCheck) int {
+	if pc.Cases == "" {
+		return 0
+	}
+	return max(pc.MinCases, 1)
+}
+
+// classifyGate judges one verifier run of a gate against the plan and, for
+// every gate after it, the baseline. Each check is one of: passed,
+// regression, known_baseline_failure (the same case with the same failure
+// signature failed on the baseline and the user approved it, and nothing
+// else got worse), flaky (passed under its pass rule with failed runs),
+// inconclusive (no product verdict, too few cases, no build identity),
+// infrastructure_failure, blocked (a preflight). A check of the plan that
+// did not run is never a pass.
+func classifyGate(gate string, checks []PlanCheck, base *Baseline, sum VerificationSummary, receipts map[string][]Receipt, candidate string) gateVerdict {
+	v := gateVerdict{Verdict: VerdictPass}
+	outcomes := map[string]CheckOutcome{}
+	for _, o := range sum.Checks {
+		outcomes[o.Name] = o
+	}
+	var baseChecks map[string]GateCheck
+	if base != nil {
+		baseChecks = map[string]GateCheck{}
+		for _, g := range base.Checks {
+			baseChecks[g.Name] = g
+		}
+	}
+	exception := map[CaseFailure]bool{}
+	if base != nil {
+		for _, e := range base.Exceptions {
+			exception[e] = true
+		}
+	}
+	var notes []string
+	for _, pc := range checks {
+		g := GateCheck{Name: pc.Name}
+		o, ran := outcomes[pc.Name]
+		runs := receipts[pc.Name]
+		var casesErr string
+		g.Cases, g.Signature, casesErr = mergeCases(runs)
+		g.Executed = executed(g.Cases)
+		g.Outcome = o.Outcome
+		switch {
+		case !ran:
+			g.Class, g.Note = ClassInconclusive, "did not run: "+orDash(sum.Reason)
+		case o.Outcome == OutcomePreflight:
+			g.Class, g.Note = ClassBlocked, o.Reason
+		case o.Outcome == OutcomeInfra || o.Outcome == OutcomeTimeout:
+			g.Class, g.Note = ClassInfra, "no product verdict ("+o.Outcome+")"
+		case gate == GateBaseline:
+			classifyBaseline(&g, pc, o, casesErr, &v)
+		default:
+			classifyCandidate(&g, pc, o, casesErr, baseChecks, exception, candidate, runs)
+		}
+		if g.Class == ClassKnown {
+			v.Known = true
+		}
+		v.Checks = append(v.Checks, g)
+	}
+	rank := map[string]int{ClassRegression: 4, ClassBlocked: 3, ClassInfra: 2, ClassInconclusive: 2}
+	worst := 0
+	for _, g := range v.Checks {
+		if rank[g.Class] > worst {
+			worst = rank[g.Class]
+		}
+		if rank[g.Class] > 0 {
+			notes = append(notes, g.Name+": "+g.Class+noteSuffix(g.Note))
+		}
+	}
+	switch worst {
+	case 4:
+		v.Verdict = VerdictFail
+	case 3:
+		v.Verdict = VerdictWaitInput
+	case 2:
+		v.Verdict = VerdictInconclusive
+	}
+	if gate == GateBaseline && worst < 2 && len(v.Unexpected) > 0 {
+		notes = append(notes, fmt.Sprintf("%d failure(s) on the original code the plan did not expect", len(v.Unexpected)))
+	}
+	v.Reason = strings.Join(notes, "; ")
+	return v
+}
+
+func noteSuffix(n string) string {
+	if n == "" {
+		return ""
+	}
+	return " (" + n + ")"
+}
+
+// classifyBaseline judges a check on the original code: a failure the plan
+// did not expect is recorded, case by case, for the user to approve or
+// reject; a run that executed no case is no baseline.
+func classifyBaseline(g *GateCheck, pc PlanCheck, o CheckOutcome, casesErr string, v *gateVerdict) {
+	expect := pc.ExpectOnBase
+	if expect == "" {
+		expect = "pass"
+	}
+	if pc.Cases != "" && g.Executed < minCases(pc) && o.Outcome == OutcomePass {
+		g.Class, g.Note = ClassInconclusive, fmt.Sprintf("executed %d case(s), needs at least %d%s", g.Executed, minCases(pc), noteSuffix(casesErr))
+		return
+	}
+	switch {
+	case o.Outcome == OutcomePass:
+		g.Class = ClassPassed
+		if expect == "fail" {
+			g.Note = "the test of an intended change passes on the original code: it may not detect the change"
+		}
+	case expect != "pass":
+		g.Class, g.Note = ClassPassed, "fails on the original code as the plan expects"
+	default:
+		g.Class = ClassBaseFailure
+		failed := false
+		for _, cr := range g.Cases {
+			if cr.Outcome == CaseFail {
+				v.Unexpected = append(v.Unexpected, CaseFailure{Check: pc.Name, Case: cr.ID, Signature: cr.Signature})
+				failed = true
+			}
+		}
+		if !failed {
+			v.Unexpected = append(v.Unexpected, CaseFailure{Check: pc.Name, Signature: g.Signature})
+		}
+		g.Note = "fails on the original code"
+	}
+}
+
+// classifyCandidate judges a check on a candidate against the baseline.
+func classifyCandidate(g *GateCheck, pc PlanCheck, o CheckOutcome, casesErr string, baseChecks map[string]GateCheck,
+	exception map[CaseFailure]bool, candidate string, runs []Receipt) {
+	var lost []string
+	if bc, ok := baseChecks[pc.Name]; ok && pc.Cases != "" {
+		now := map[string]bool{}
+		for _, cr := range g.Cases {
+			if cr.Outcome != CaseSkip {
+				now[cr.ID] = true
+			}
+		}
+		for _, cr := range bc.Cases {
+			if cr.Outcome == CasePass && !now[cr.ID] {
+				lost = append(lost, cr.ID)
+			}
+		}
+	}
+	if len(lost) > 0 {
+		// A case that passed on the original code and no longer runs is
+		// lost coverage, whatever the exit code says.
+		g.Class, g.Note = ClassRegression, "cases that passed on the baseline no longer run: "+strings.Join(limitList(lost, 8), ", ")
+		return
+	}
+	if pc.Cases != "" && g.Executed < minCases(pc) {
+		g.Class, g.Note = ClassInconclusive, fmt.Sprintf("executed %d case(s), needs at least %d%s", g.Executed, minCases(pc), noteSuffix(casesErr))
+		if bc, ok := baseChecks[pc.Name]; ok && bc.Executed > 0 {
+			g.Class = ClassRegression
+		}
+		return
+	}
+	if o.Outcome == OutcomePass {
+		g.Class = ClassPassed
+		if o.Passed < len(nonPreflight(o.Runs)) {
+			g.Class, g.Note = ClassFlaky, fmt.Sprintf("passed %d of %d runs under its pass rule %s", o.Passed, len(nonPreflight(o.Runs)), o.PassRule)
+		}
+		if pc.Identity && !namesCandidate(runs, candidate) {
+			g.Class, g.Note = ClassInconclusive, "the device did not report the candidate's build identity "+short(candidate)+": it may run an old build"
+		}
+		return
+	}
+	// A failure is known only when every failure is one the user approved
+	// on the baseline, with the same signature.
+	var news []string
+	if pc.Cases != "" && casesErr == "" {
+		for _, cr := range g.Cases {
+			if cr.Outcome == CaseFail && !exception[CaseFailure{Check: pc.Name, Case: cr.ID, Signature: cr.Signature}] {
+				news = append(news, cr.ID)
+			}
+		}
+		if len(news) == 0 && hasFailure(g.Cases) {
+			g.Class, g.Note = ClassKnown, "only failures approved on the baseline, with the same signatures"
+			return
+		}
+	} else if exception[CaseFailure{Check: pc.Name, Signature: g.Signature}] {
+		g.Class, g.Note = ClassKnown, "the same failure signature as the approved baseline failure"
+		return
+	}
+	g.Class = ClassRegression
+	if len(news) > 0 {
+		g.Note = "new failures: " + strings.Join(limitList(news, 8), ", ")
+	} else if casesErr != "" {
+		g.Note = "failed, and its cases could not be read: " + casesErr
+	} else {
+		g.Note = "failed"
+	}
+}
+
+func hasFailure(cases []CaseResult) bool {
+	for _, c := range cases {
+		if c.Outcome == CaseFail {
+			return true
+		}
+	}
+	return false
+}
+
+func nonPreflight(runs []RunRef) []RunRef {
+	var out []RunRef
+	for _, r := range runs {
+		if r.Run > 0 {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// namesCandidate reports whether a device check's output names the
+// candidate commit (its first 12 characters at least).
+func namesCandidate(runs []Receipt, candidate string) bool {
+	if len(candidate) < 12 {
+		return false
+	}
+	for _, r := range runs {
+		b, err := os.ReadFile(r.StdoutPath)
+		if err == nil && strings.Contains(string(b), candidate[:12]) {
+			return true
+		}
+	}
+	return false
+}
+
+func limitList(s []string, n int) []string {
+	if len(s) <= n {
+		return s
+	}
+	return append(append([]string{}, s[:n]...), fmt.Sprintf("and %d more", len(s)-n))
+}
+
+// observeRefactorVerify reads the verifier's summary once it is written,
+// checks every receipt against its hash and its snapshot, classifies the
+// gate and records the result with the attempt in one transaction. Leases
+// stay held when processes outlived a check or the verifier ended without
+// a summary: nothing then proves the devices are free.
+func (c *Controller) observeRefactorVerify(ctx context.Context, w *Workflow, t *Task, st *RefactorState, a *Attempt) (bool, error) {
+	if a.SessionID == "" {
+		return false, nil
+	}
+	sumPath := filepath.Join(a.ArtifactsDir, SummaryFile)
+	sum, err := ReadVerificationSummary(sumPath, a)
+	if errors.Is(err, ErrNoReport) {
+		info, ierr := c.Sessions.Info(ctx, a.SessionID)
+		if ierr != nil {
+			return false, ierr
+		}
+		if !sessionEnded(info) {
+			return false, nil
+		}
+		if sum, err = ReadVerificationSummary(sumPath, a); errors.Is(err, ErrNoReport) {
+			return true, c.blockAttempt(w, a, ExecBlocked, "the verifier ended without a summary; its resources stay leased until you check them and release-lease")
+		}
+	}
+	if err == nil {
+		err = verifyReceipts(a.ArtifactsDir, sum)
+	}
+	var receipts map[string][]Receipt
+	if err == nil {
+		receipts, err = readReceipts(a.ArtifactsDir, sum)
+	}
+	if err != nil {
+		return true, c.blockAttempt(w, a, ExecBlocked, "invalid verification evidence: "+err.Error())
+	}
+	_, plan, perr := c.frozenPlan(st)
+	if perr != nil {
+		return true, c.blockAttempt(w, a, ExecBlocked, "the frozen plan cannot be read: "+perr.Error())
+	}
+	gate := verifyGate(a)
+	var base *Baseline
+	if gate != GateBaseline {
+		base = st.Baseline
+	}
+	v := classifyGate(gate, gateChecks(plan, st.UserChecks, gate), base, sum, receipts, a.CandidateCommit)
+	if err := writeJSONFile(filepath.Join(a.ArtifactsDir, "classification.json"), v); err != nil {
+		return false, err
+	}
+	return true, c.Store.Update(func(tx *Tx) error {
+		for _, ch := range sum.Checks {
+			for _, r := range ch.Runs {
+				if err := tx.InsertReceipt(ReceiptRow{AttemptID: a.ID, SnapshotID: a.SnapshotID, CheckName: ch.Name, RunIndex: r.Run,
+					Outcome: r.Outcome, ExitCode: r.ExitCode, ReceiptPath: filepath.Join(a.ArtifactsDir, r.Receipt), ReceiptSHA256: r.ReceiptSHA256}); err != nil {
+					return err
+				}
+			}
+		}
+		a.FinishedAt = c.now()
+		if len(sum.Survivors) > 0 {
+			a.ExecState, a.Verdict, a.Reason = ExecBlocked, AccInconclusive, sum.Reason+"; check the processes, then release-lease"
+		} else {
+			if err := releaseLeases(tx, a.ID); err != nil {
+				return err
+			}
+			switch {
+			case sum.Verdict == VerdictWaitInput || v.Verdict == VerdictWaitInput:
+				a.ExecState, a.Verdict, a.Reason = ExecWaitingInput, AccInconclusive, firstNonEmpty(sum.Reason, v.Reason)+"; make the resources usable, then retry"
+			case v.Verdict == VerdictInconclusive:
+				a.ExecState, a.Verdict, a.Reason = ExecBlocked, AccInconclusive, "no trustworthy result: "+v.Reason+"; retry runs the gate again"
+			case v.Verdict == VerdictFail:
+				a.ExecState, a.Verdict, a.Reason = ExecFinished, AccNeedsChanges, v.Reason
+			default:
+				a.ExecState, a.Verdict, a.Reason = ExecFinished, AccAccepted, v.Reason
+			}
+		}
+		if err := tx.UpdateAttempt(a); err != nil {
+			return err
+		}
+		fresh, err := tx.RefactorState(w.ID)
+		if err != nil {
+			return err
+		}
+		recordGate(fresh, a, gate, v)
+		if err := tx.UpdateRefactorState(fresh); err != nil {
+			return err
+		}
+		return tx.AddEvent(w.ID, a.ID, "gate_"+gate, map[string]any{"verdict": v.Verdict, "reason": v.Reason, "snapshot": a.SnapshotID,
+			"commit": a.CandidateCommit})
+	})
+}
+
+func firstNonEmpty(s ...string) string {
+	for _, x := range s {
+		if x != "" {
+			return x
+		}
+	}
+	return ""
+}
+
+// recordGate keeps a gate's classified checks in the program's record.
+func recordGate(st *RefactorState, a *Attempt, gate string, v gateVerdict) {
+	switch gate {
+	case GateBaseline:
+		v.Unexpected = append([]CaseFailure{}, v.Unexpected...)
+		st.Baseline = &Baseline{PlanVersion: len(st.Plans), AttemptID: a.ID, SnapshotID: a.SnapshotID, Commit: a.CandidateCommit,
+			Checks: v.Checks, Unexpected: v.Unexpected, State: "recorded"}
+	case GateFinal, GateDevice:
+		if in := st.integration(); in != nil && in.Commit == a.CandidateCommit {
+			if gate == GateFinal {
+				in.DockerChecks = v.Checks
+			} else {
+				in.DeviceChecks = v.Checks
+			}
+		}
+	default:
+		if cy := st.current(); cy != nil {
+			cy.Checks = v.Checks
+		}
+	}
+}
