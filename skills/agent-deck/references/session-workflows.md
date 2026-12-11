@@ -280,8 +280,9 @@ architectural, historical or general. Research starts from the question, not fro
 to evaluate, and decides itself what to investigate: current state and history,
 implementations and alternatives, internal and external documents, code and commit history,
 runtime behaviour, other perspectives, contradictions and uncertainty. Shown as "Research" in
-the TUI workflow catalog; its form asks only for the question (depth, context and the
-directory are optional).
+the TUI workflow catalog; its form asks only for the question (depth, context, hosts and the
+directory are optional; hosts, comma-separated as `--hosts` takes them, are inspected read
+only).
 
 ```bash
 agent-deck workflow create --kind research --goal "Why does the DUT drop the backhaul after a channel switch?"
@@ -330,28 +331,32 @@ config dir, provider or billing, as a new session of its tool resolves it then:
   `CODEX_HOME=...`), else the account's `[profiles.<name>.claude|codex]` `config_dir`, else
   the group's (Claude), the profile's or the global one, else the tool's own default;
 - the account a Claude role without an entry gets;
-- the account variables the tool's `env_file`, a group's Claude `env`, `[shell].env_files`
-  and `[shell].init_script` set: `CLAUDE_CONFIG_DIR`, `CLAUDE_CODE_USE_BEDROCK`,
-  `ANTHROPIC_BASE_URL`, `ANTHROPIC_API_KEY` and their kin for Claude, `CODEX_HOME`,
-  `OPENAI_BASE_URL` and `OPENAI_API_KEY` for Codex. An env file counts with its `KEY=value`
-  and `export KEY=value` lines, at an absolute path. A credential counts only by whether it
-  is set: a new key for the same account blocks nothing, and no value is stored;
+- the account variables the command's own assignments, the tool's `env_file`, a group's
+  Claude `env`, `[shell].env_files` and `[shell].init_script` set: `CLAUDE_CONFIG_DIR`,
+  `CLAUDE_CODE_USE_BEDROCK`, `ANTHROPIC_BASE_URL`, `ANTHROPIC_API_KEY` and their kin for
+  Claude, `CODEX_HOME`, `OPENAI_BASE_URL` and `OPENAI_API_KEY` for Codex. An env file counts
+  with its `KEY=value` and `export KEY=value` lines, at an absolute path. A credential (a
+  `secret:` reference by the secret it names) is kept only as a digest of its value, never
+  the value: another key may be another account or payer, so it blocks the step too;
 - what inside the config dir picks the provider and the account: Codex's `model_provider`
   and `profile` in `config.toml` (the profile's own provider included), that provider's
-  `[model_providers.<name>]` definition (its tokens and header values only by whether they
-  are set), the login methods `config.toml` forces and the login in `auth.json` (API key or
+  `[model_providers.<name>]` definition (its tokens and header values as digests), the login methods `config.toml` forces and the login in `auth.json` (API key or
   ChatGPT, and which account), a linked `config.toml` read through its link; Claude's login
   in `.claude.json` (`~/.claude.json` for the default dir: which account and organization,
   an API key, a key helper) and whether a credentials file is there, and the provider variables,
   `apiKeyHelper` and forced login of Claude's managed settings
   (`/etc/claude-code/managed-settings.json`), which a read-only step cannot opt out of. An
-  account id is kept only as a digest; a refreshed token blocks nothing.
+  account id and a key helper are kept only as digests; a refreshed login token blocks
+  nothing.
 
 When any of it differs before a step starts (a new session's, a resumed or forked one's, a
 retried one's, or the lead's next step in its own session), the step blocks with the change
 named instead of starting. Undo the change and `workflow retry`. A launcher of your own (`cdw`, anything but
 `claude` itself with its flags) picks the account itself, so a role with a named account
-blocks under one. Each step starts in the workflow's group, not the group its lead was later
+blocks under one. A role with a named account whose command or env layer sets the tool's
+login dir (`CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `CLAUDE_SECURESTORAGE_CONFIG_DIR`) to another
+dir than the account's could not run on it: `workflow create` refuses it, and a step that
+meets it later blocks, naming the setting and both dirs. Each step starts in the workflow's group, not the group its lead was later
 moved to; a lead moved to a group whose configuration differs blocks before the next step is
 sent to it, and so does a lead whose session got another tool, account, command, wrapper or
 extra arguments (`session set`) since the workflow launched it. The `CLAUDE_CONFIG_DIR` and
@@ -397,8 +402,12 @@ that none was written; the outcome is `inconclusive` either way.
    not the lead's hypotheses. Its `job.json` holds only the job's id, wave, role, question,
    scope, sources, subquestions, targets and whether it is active: a trigger or reason the
    lead wrote on it, and earlier evidence, are for later waves. A plan whose first-wave job
-   names a hypothesis, by its id or its statement, in its question or scope goes back to the
-   lead. A Claude researcher can read only the question's directory
+   names a hypothesis, by its id or its statement, in its question, scope or sources goes
+   back to the lead. A first-wave job's sources say only where to look, each one token
+   without spaces: a URL, a path, a DOI, a host or an identifier (`web`, `repository`,
+   `ABC-123`), or a source the user named, written as given. A search phrase or a statement
+   (words with spaces, in plain text or encoded in a URL) sends the plan back too, naming
+   the entry. Later waves may describe their sources in words. A Claude researcher can read only the question's directory
    and the sources, never the workflow's other files; a source whose directory holds the
    workflow's own files (say, the research started from a directory above them, or a
    `--paths` file next to them; links are followed) is left out of the
@@ -430,9 +439,10 @@ that none was written; the outcome is `inconclusive` either way.
    history, citations and causal claims, and omitted counterevidence. Every claim that cites
    evidence, for it or against it, must be checked, or, in a failing audit, carry a finding.
    A claim counts as verified only when the auditor checked it and reopened evidence that
-   supports it (that evidence, an observation under it, or its source or original; for a
-   contradicted claim, what contradicts it): reopening only its counterevidence verifies
-   nothing. A passing audit verifies every claim that cites evidence. Wording problems go
+   supports it (an observation it cites or one under an interpretation it cites, or its
+   source or original; for a contradicted claim, what contradicts it): an interpretation is
+   a researcher's reading, and reopening it alone, or only the claim's counterevidence,
+   verifies nothing. A passing audit verifies every claim that cites evidence. Wording problems go
    back to a revision; missing evidence goes back to the lead for targeted jobs while the
    budget lasts. Every revision gets a new fresh audit, and the audit must name the exact
    version it checked (its SHA-256).
@@ -472,8 +482,9 @@ other invalid report), and may change a device's state only when `--allow-change
 on this machine too. Such a job holds the lease `device:<host>` until its agent can no longer
 act: its turn is over, or its session is confirmed stopped. A session that could not be
 stopped keeps the lease, the controller stops it again on every pass, and `workflow cancel`
-names the leases it could not release. Once such a session has stopped, cancelling the
-cancelled workflow again (or a pass of `workflow run <id>`) releases its lease.
+names the leases it could not release. The cancelled workflow keeps its driver while it holds
+such a lease, so once the session has stopped the driver's next pass releases it (as does
+cancelling the cancelled workflow again, or a pass of `workflow run <id>`).
 
 **Failures and control:** a researcher, the analyst, the synthesizer or the auditor that gives
 no usable report runs once more. A researcher then fails, and its job is shown failed: while
