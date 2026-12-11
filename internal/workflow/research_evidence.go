@@ -687,11 +687,13 @@ func contains(list []string, s string) bool {
 
 // jobDedupeKey is a job's content in one form: the same role, question,
 // scope, sources and targets, with the same stated change, is the same job.
+// Case counts only where it can name another thing: in a path, and in a
+// URL past its host.
 func jobDedupeKey(r JobRequest) string {
 	norm := func(s string) string { return strings.Join(strings.Fields(strings.ToLower(s)), " ") }
 	var srcs, targets []string
 	for _, s := range r.Sources {
-		srcs = append(srcs, norm(s))
+		srcs = append(srcs, jobSourceKey(s, norm))
 	}
 	for _, s := range r.Targets {
 		targets = append(targets, norm(s))
@@ -701,6 +703,21 @@ func jobDedupeKey(r JobRequest) string {
 	sum := sha256.Sum256([]byte(strings.Join([]string{r.Role, norm(r.Question), norm(r.Scope), strings.Join(srcs, "\x1f"),
 		strings.Join(targets, "\x1f"), fmt.Sprint(r.Active), norm(r.Changed)}, "\x1e")))
 	return hex.EncodeToString(sum[:16])
+}
+
+// jobSourceKey is a job's source in one form: a path cleaned with its case
+// kept, a URL with its scheme and host in lower case and the rest kept,
+// anything else (a word such as "web") by norm.
+func jobSourceKey(s string, norm func(string) string) string {
+	t := strings.TrimSpace(s)
+	if u, err := url.Parse(t); err == nil && u.Scheme != "" && u.Host != "" {
+		u.Scheme, u.Host = strings.ToLower(u.Scheme), strings.ToLower(u.Host)
+		return u.String()
+	}
+	if strings.HasPrefix(t, "/") || strings.HasPrefix(t, "~") || strings.HasPrefix(t, "./") || strings.HasPrefix(t, "../") {
+		return filepath.Clean(t)
+	}
+	return norm(t)
 }
 
 // --- report checks ----------------------------------------------------------
