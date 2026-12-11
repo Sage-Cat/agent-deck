@@ -321,19 +321,29 @@ several jobs of one role may run. `[workflow.accounts.research]` may name an acc
 label (`web = "work"`). A Claude role without an entry runs on the account a new session of
 the workflow's group gets at creation (`[claude].default_account`, or the logged-in account),
 a Codex role on Codex's default. The accounts are fixed when the workflow is created: a
-default changed later moves no step. Every Claude and Codex role is fixed with the config dir
-it starts from then, with its account or without one: Claude's the account's
-`[profiles.<name>.claude]` `config_dir`, else the group's, the profile's or the global one,
-else `~/.claude`; Codex's the account's `[profiles.<name>.codex]` `config_dir`, else the
-profile's or the global `[codex].config_dir`, else Codex's own default. When one points
-elsewhere later, or new Claude sessions get an account where they got none, the step blocks
-with the new account or directory named instead of starting on it. Undo the change and
-`workflow retry`. The Claude command (`[claude].command`, a group's or the profile's) is fixed
-too: a launcher of your own (`cdw`, anything but `claude` itself with its flags) picks the
-account itself, so a role with a named account blocks under one, and a command that becomes
-or stops being a launcher after creation blocks every Claude step. Each step starts in the
-workflow's group, not the group its lead was later moved to; a lead moved to a group whose
-configuration differs blocks before the next step is sent to it. The `CLAUDE_CONFIG_DIR` and
+default changed later moves no step. So is everything else that picks a role's account,
+config dir, provider or billing, as a new session of its tool resolves it then:
+
+- the command (`[claude].command`, a group's or the profile's; `[codex].command`), with
+  secrets left out;
+- the config dir it starts from: one the command sets first (`CLAUDE_CONFIG_DIR=...` or
+  `CODEX_HOME=...`), else the account's `[profiles.<name>.claude|codex]` `config_dir`, else
+  the group's (Claude), the profile's or the global one, else the tool's own default;
+- the account a Claude role without an entry gets;
+- the account variables the tool's `env_file`, a group's Claude `env`, `[shell].env_files`
+  and `[shell].init_script` set: `CLAUDE_CONFIG_DIR`, `CLAUDE_CODE_USE_BEDROCK`,
+  `ANTHROPIC_BASE_URL`, `ANTHROPIC_API_KEY` and their kin for Claude, `CODEX_HOME`,
+  `OPENAI_BASE_URL` and `OPENAI_API_KEY` for Codex. An env file counts with its `KEY=value`
+  and `export KEY=value` lines, at an absolute path. A credential counts only by whether it
+  is set: a new key for the same account blocks nothing, and no value is stored.
+
+When any of it differs before a step starts, the step blocks with the change named instead of
+starting. Undo the change and `workflow retry`. A launcher of your own (`cdw`, anything but
+`claude` itself with its flags) picks the account itself, so a role with a named account
+blocks under one. Each step starts in the workflow's group, not the group its lead was later
+moved to; a lead moved to a group whose configuration differs blocks before the next step is
+sent to it, and so does a lead whose session got another tool, account, command, wrapper or
+extra arguments (`session set`) since the workflow launched it. The `CLAUDE_CONFIG_DIR` and
 `CODEX_HOME` of the shell that creates the workflow play no part, as the steps never see them.
 The workflow never switches account, model, provider, effort or billing on its own, and
 `workflow retry` refuses another assignment.
@@ -353,9 +363,11 @@ synthesis and audit are not jobs but count as steps, and so does every rerun and
 `--max-steps` is never exceeded. Steps for the synthesis and its audits are kept in reserve.
 When the analysis and the lead's decision no longer fit, they give way to one job, and when
 not even that fits the controller goes straight to the synthesis (`budget_exhausted`). At
-most `--max-parallel` researcher sessions work at once, counting a rerun or a retried job's
-old session until it is known to be stopped: the new one waits, naming the steps it waits
-for. A rerun that does not fit is not run (a job then fails, the
+most `--max-parallel` researcher sessions work at once. A researcher counts until it is known
+to be done: a finished one until its turn is over or its session stopped (a report is
+accepted once it has stood unchanged for five minutes, even while its agent still works), a
+failed, cancelled or replaced one until its session is stopped, and one whose session cannot
+be read. The new one waits, naming the steps it waits for. A rerun that does not fit is not run (a job then fails, the
 analysis gives way to the synthesis, any other step blocks), and `workflow retry` refuses a
 step the budget has no room for.
 
@@ -365,9 +377,14 @@ step the budget has no room for.
    each, sources, completion criteria and the first wave of jobs.
 2. The first wave explores in parallel. Each researcher gets the question, the neutral
    context, its own job and its permitted sources; it sees no other job, no conclusion and
-   not the lead's hypotheses. A Claude researcher can read only the question's directory
-   and the sources, never the workflow's other files; a source that holds the workflow's
-   own files (say, the research started from a directory above them) is left out of the
+   not the lead's hypotheses. Its `job.json` holds only the job's id, wave, role, question,
+   scope, sources, subquestions, targets and whether it is active: a trigger or reason the
+   lead wrote on it, and earlier evidence, are for later waves. A plan whose first-wave job
+   names a hypothesis, by its id or its statement, in its question or scope goes back to the
+   lead. A Claude researcher can read only the question's directory
+   and the sources, never the workflow's other files; a source whose directory holds the
+   workflow's own files (say, the research started from a directory above them, or a
+   `--paths` file next to them; links are followed) is left out of the
    first wave, and the researcher is told so. Codex's sandbox reads the whole machine, so a
    Codex researcher is only told not to open the workflow's files. It returns sources, observations (with locations, excerpts,
    revisions, versions), interpretations, searches with their outcome, limitations,
@@ -378,7 +395,7 @@ step the budget has no room for.
 4. The lead decides: another wave of targeted jobs (each states its trigger, why it matters
    and what would resolve it, and may get earlier evidence), or the synthesis with a stop
    reason. A job that repeats one that ran, without a change of method or evidence, is
-   dropped, and so is every job past the budget; each with its reason in the result.
+   dropped (case counts in a source's path, and in a URL past its host), and so is every job past the budget; each with its reason in the result.
 5. The synthesizer writes the answer from the ledger: the strongest supported conclusion,
    history, intended versus actual behaviour, competing explanations, contradictions and
    uncertainty. Agreement between agents is not evidence. `answered` and `partial` need at
@@ -443,8 +460,9 @@ its wave runs, `workflow retry <id> --step <attempt>` (or `r` on the job in the 
 retried, `r` says why and retries nothing) runs it again; later the lead decides whether to ask for it again. Other steps block. A researcher's
 valid report counts even when it is `blocked` (say, the only permitted source is unavailable):
 the analysis and the lead go on, and the run can end `inconclusive` with
-`information_unavailable`. Only a first wave none of whose jobs gave a report blocks
-(`workflow retry` runs its job again, when the budget has room). A later wave that gives
+`information_unavailable`. Only a first wave none of whose jobs gave a report blocks:
+`workflow retry` runs one of its jobs again (the last by default, another with `--step`)
+when the budget has room, and the wave goes on once any of them gives a usable report. A later wave that gives
 nothing is a finding like any other: the analysis and the lead go on, or, when the budget has
 no room for them, the synthesis answers from the earlier waves, `inconclusive` when they
 found nothing (`budget_exhausted`, naming the wave). A plan or a
