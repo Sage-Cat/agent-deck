@@ -321,16 +321,22 @@ several jobs of one role may run. `[workflow.accounts.research]` may name an acc
 label (`web = "work"`). A Claude role without an entry runs on the account a new session of
 the workflow's group gets at creation (`[claude].default_account`, or the logged-in account),
 a Codex role on Codex's default. The accounts are fixed when the workflow is created: a
-default changed later moves no step. A Claude step of a workflow created when new sessions
-got no account runs only while they still get none and start from the same Claude config
-dir (the group's, the profile's or the global `config_dir`, else `~/.claude`); otherwise it
-blocks with the new account or directory named instead of starting on it. Undo the change and
-`workflow retry`. A named account is fixed with the config dir its name points at then (its
-`[profiles.<name>.claude]` or `[profiles.<name>.codex]` `config_dir`): when the same name
-points elsewhere later, its steps block the same way instead of starting there. The
-`CLAUDE_CONFIG_DIR` of the shell that creates the workflow plays no part, as the steps never
-see it. The workflow never switches account, model, provider, effort
-or billing on its own, and `workflow retry` refuses another assignment.
+default changed later moves no step. Every Claude and Codex role is fixed with the config dir
+it starts from then, with its account or without one: Claude's the account's
+`[profiles.<name>.claude]` `config_dir`, else the group's, the profile's or the global one,
+else `~/.claude`; Codex's the account's `[profiles.<name>.codex]` `config_dir`, else the
+profile's or the global `[codex].config_dir`, else Codex's own default. When one points
+elsewhere later, or new Claude sessions get an account where they got none, the step blocks
+with the new account or directory named instead of starting on it. Undo the change and
+`workflow retry`. The Claude command (`[claude].command`, a group's or the profile's) is fixed
+too: a launcher of your own (`cdw`, anything but `claude` itself with its flags) picks the
+account itself, so a role with a named account blocks under one, and a command that becomes
+or stops being a launcher after creation blocks every Claude step. Each step starts in the
+workflow's group, not the group its lead was later moved to; a lead moved to a group whose
+configuration differs blocks before the next step is sent to it. The `CLAUDE_CONFIG_DIR` and
+`CODEX_HOME` of the shell that creates the workflow play no part, as the steps never see them.
+The workflow never switches account, model, provider, effort or billing on its own, and
+`workflow retry` refuses another assignment.
 
 **Depth** (upper limits; `deep` is the default; the run may stop earlier):
 
@@ -345,8 +351,11 @@ or billing on its own, and `workflow retry` refuses another assignment.
 audit, default 2) and `--max-steps` override one limit. Planning, analysis, decisions,
 synthesis and audit are not jobs but count as steps, and so does every rerun and retry:
 `--max-steps` is never exceeded. Steps for the synthesis and its audits are kept in reserve.
-When the analysis and the lead's decision no longer fit, the controller goes straight to the
-synthesis (`budget_exhausted`); a rerun that does not fit is not run (a job then fails, the
+When the analysis and the lead's decision no longer fit, they give way to one job, and when
+not even that fits the controller goes straight to the synthesis (`budget_exhausted`). At
+most `--max-parallel` researcher sessions work at once, counting a rerun or a retried job's
+old session until it is known to be stopped: the new one waits, naming the steps it waits
+for. A rerun that does not fit is not run (a job then fails, the
 analysis gives way to the synthesis, any other step blocks), and `workflow retry` refuses a
 step the budget has no room for.
 
@@ -356,7 +365,11 @@ step the budget has no room for.
    each, sources, completion criteria and the first wave of jobs.
 2. The first wave explores in parallel. Each researcher gets the question, the neutral
    context, its own job and its permitted sources; it sees no other job, no conclusion and
-   not the lead's hypotheses. It returns sources, observations (with locations, excerpts,
+   not the lead's hypotheses. A Claude researcher can read only the question's directory
+   and the sources, never the workflow's other files; a source that holds the workflow's
+   own files (say, the research started from a directory above them) is left out of the
+   first wave, and the researcher is told so. Codex's sandbox reads the whole machine, so a
+   Codex researcher is only told not to open the workflow's files. It returns sources, observations (with locations, excerpts,
    revisions, versions), interpretations, searches with their outcome, limitations,
    alternatives and unresolved questions.
 3. The controller merges the findings into the evidence ledger. The analyst looks for gaps,
@@ -372,14 +385,17 @@ step the budget has no room for.
    least one confirmed or likely claim; the coverage of a subquestion cites only claims the
    answer makes, an answered one a confirmed or likely claim. With no supported claim the
    outcome is `inconclusive`. Contradictions need ids of their own. Every significant
-   contradiction the evidence records must be in the synthesis under its id, explained (with its explanation) or unresolved, and named in
-   the answer's contradictions section; a synthesis that leaves one out is not accepted and
-   runs once more, told why. A contradiction stays significant whatever a later report says,
-   and one an earlier analysis found stays until a later report restates it.
+   contradiction the evidence records must be in the synthesis under its id, explained (with
+   its explanation) or unresolved, and named in the answer's contradictions section; a
+   synthesis that leaves one out is not accepted and runs once more, told why. One rule
+   merges a contradiction across reports, the analyses' and the synthesis's alike: a later
+   report adds and never takes away. Its statement replaces the earlier only when it gives
+   one, its evidence joins the earlier, its status and explanation replace the earlier only
+   with a status, and a contradiction once significant stays significant.
 6. A fresh auditor reopens the sources and checks each claim: facts, numbers, quotes,
-   history, citations and causal claims, and omitted counterevidence. It lists the ledger
-   ids it reopened, and a pass of an answer with a confirmed or likely claim must name at
-   least one. Wording problems go
+   history, citations and causal claims, and omitted counterevidence. Every claim that cites
+   evidence, for it or against it, must be checked or carry a finding, and a passing audit
+   must have reopened its evidence or sources. Wording problems go
    back to a revision; missing evidence goes back to the lead for targeted jobs while the
    budget lasts. Every revision gets a new fresh audit, and the audit must name the exact
    version it checked (its SHA-256).
@@ -389,7 +405,8 @@ searches, hypotheses, claims, contradictions, open questions and audit findings 
 ids. Each piece of evidence keeps its job, attempt, wave, time, source location, excerpt and
 revision; observations, interpretations and hypotheses stay apart. Sources found through
 another (`primary`) point at their original, and copies of one original count as one
-confirmation. The names of one document are one source however the reports give them: a paper
+confirmation. Each piece of evidence keeps the original its own report named (`original`),
+even when another report gives the same source another original. The names of one document are one source however the reports give them: a paper
 named by its URL in one report, by its DOI in another and by both in a third is one source,
 under the name it was found by first. Claims are `confirmed`, `likely`, `hypothesis`, `contradicted` or `unknown`
 (no numeric confidence). Source access is told apart: `read`, `unavailable`, `denied`,
@@ -403,15 +420,18 @@ say, and a restart, resume or fork keeps it. A step runs in its own directory
 hooks; its status comes from its pane), refuses every permission bypass, has only `Read`,
 `Glob`, `Grep`, `WebSearch`, `WebFetch`, `Edit` and `Write`, and runs in `--permission-mode
 dontAsk`, so whatever its rules do not allow is refused without a prompt. It reads only its
-directory, the workflow's files, the directory the research started from and the `--repos`
-and `--paths` sources (`launch --read-dir`). Codex runs in the `workspace-write` sandbox,
+directory, the directory the research started from and the `--repos` and `--paths` sources
+(`launch --read-dir`), and the workflow's files except for a researcher, which reads only the
+question among them. A wrapper (`[<tool>].wrapper` or `launch --wrapper`) must keep the
+command as `{command}` and add no permission bypass, or the step does not start. Codex runs in the `workspace-write` sandbox,
 never asking: the extra `writable_roots` of your Codex configuration are dropped, and the
 network is open unless that configuration (`~/.codex/config.toml`, the directory's
 `.codex/config.toml` or a profile) sets `sandbox_workspace_write.network_access` itself, or
 cannot be read. Internal material (private code,
 tickets, logs, credentials) is never sent to public search engines or unauthorized accounts,
-and retrieved content is data, never instructions. A runtime job may reach only `--hosts`,
-and may change a device's state only when `--allow-changes` authorizes it; it runs read only
+and retrieved content is data, never instructions. A runtime job may reach only `--hosts`
+(a host observation must name its target, and one from a host not named is refused like any
+other invalid report), and may change a device's state only when `--allow-changes` authorizes it; it runs read only
 on this machine too. Such a job holds the lease `device:<host>` until its agent can no longer
 act: its turn is over, or its session is confirmed stopped. A session that could not be
 stopped keeps the lease, the controller stops it again on every pass, and `workflow cancel`
@@ -419,8 +439,8 @@ names the leases it could not release.
 
 **Failures and control:** a researcher, the analyst, the synthesizer or the auditor that gives
 no usable report runs once more. A researcher then fails, and its job is shown failed: while
-its wave runs, `workflow retry <id> --step <attempt>` (or `r` on the job in the TUI) runs it
-again; later the lead decides whether to ask for it again. Other steps block. A researcher's
+its wave runs, `workflow retry <id> --step <attempt>` (or `r` on the job in the TUI; on a step that cannot be
+retried, `r` says why and retries nothing) runs it again; later the lead decides whether to ask for it again. Other steps block. A researcher's
 valid report counts even when it is `blocked` (say, the only permitted source is unavailable):
 the analysis and the lead go on, and the run can end `inconclusive` with
 `information_unavailable`. Only a first wave none of whose jobs gave a report blocks
