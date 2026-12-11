@@ -391,3 +391,34 @@ func TestResearch_EvidenceFromAHostNotNamedIsRefused(t *testing.T) {
 		t.Error("no step says why the web job's report was refused")
 	}
 }
+
+// The auditor is told the rule its report is held to: every claim that
+// cites evidence, for it or against it, is checked or has a finding, and
+// a pass reopens what each of them rests on.
+func TestAudit_ThePromptStatesWhichClaimsMustBeChecked(t *testing.T) {
+	h, crew := newResearchHarness(t)
+	w := h.createResearch(&ResearchOptions{Depth: DepthQuick})
+	if w = h.run(w.ID, 80); w.State != StateReady {
+		t.Fatalf("state %s: %s", w.State, w.Reason)
+	}
+	audits := 0
+	for _, a := range h.attempts(w.ID) {
+		if a.Role != RoleAuditor {
+			continue
+		}
+		audits++
+		p := strings.Join(strings.Fields(crew.prompts[a.ID]), " ")
+		for _, want := range []string{
+			"Check every claim that cites evidence, for it or against it",
+			"every claim that cites evidence must be in it or have a finding",
+			"a pass reopens, for every claim that cites evidence,",
+		} {
+			if !strings.Contains(p, want) {
+				t.Errorf("%s is not told %q", a.ID, want)
+			}
+		}
+	}
+	if audits == 0 {
+		t.Fatal("no audit ran")
+	}
+}
