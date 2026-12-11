@@ -51,6 +51,9 @@ const (
 	LaunchAccount   = "account"
 	LaunchConfigDir = "config_dir"
 	LaunchCommand   = "command"
+	// LaunchConfigFiles marks an identity that holds what the config dir's
+	// files pick (ConfigFileIdentity); one recorded before has none of it.
+	LaunchConfigFiles = "config_files"
 )
 
 // NewSessionLaunchIdentity is what decides the account, the config dir,
@@ -69,8 +72,14 @@ const (
 //     [codex].command), secrets redacted;
 //   - one key per account variable that an env layer of the launch sets
 //     (the tool's env_file, a Claude group's env, [shell].env_files and
-//     [shell].init_script), naming the variable and the layer. A path or a
-//     flag is kept as it is, a URL as a digest, and a credential as "set".
+//     [shell].init_script, and Claude's managed settings), naming the
+//     variable and the layer. A path or a flag is kept as it is, a URL as a
+//     digest, and a credential as "set";
+//   - what in the config dir picks the provider and the account: Codex's
+//     model_provider and profile, the provider's definition, the login
+//     methods config.toml forces and the login in auth.json; Claude's
+//     login in .claude.json and the key helper and login method its
+//     managed settings force. An account id is a digest.
 //
 // Nil for any other tool. Nothing in it is a secret.
 func NewSessionLaunchIdentity(tool, account, group string) map[string]string {
@@ -94,6 +103,8 @@ func NewSessionLaunchIdentity(tool, account, group string) map[string]string {
 		if cfg != nil {
 			addEnvMapIdentity(out, tool, fmt.Sprintf("the env of group %q", group), cfg.GetGroupClaudeEnv(group))
 		}
+		addClaudeLoginIdentity(out, tool, dir)
+		out[LaunchConfigFiles] = "recorded"
 	case IsCodexCompatible(tool):
 		command := GetCodexCommand()
 		out[LaunchCommand] = RedactLaunchText(command)
@@ -102,6 +113,8 @@ func NewSessionLaunchIdentity(tool, account, group string) map[string]string {
 			home = NewSessionCodexHome(account)
 		}
 		out[LaunchConfigDir] = home
+		addCodexHomeIdentity(out, home)
+		out[LaunchConfigFiles] = "recorded"
 	default:
 		return nil
 	}
