@@ -510,7 +510,15 @@ func GetClaudeConfigDir() string {
 // not pass CLAUDE_CONFIG_DIR on (as workflow launches are): the group's
 // config_dir, else the profile's, else [claude].config_dir, else ~/.claude.
 func NewSessionClaudeConfigDir(groupPath string) string {
-	path, _ := resolveClaudeConfigDir(resolveOpts{inst: &Instance{Tool: "claude", GroupPath: groupPath}, ignoreEnv: true})
+	return NewSessionClaudeConfigDirForAccount(groupPath, "")
+}
+
+// NewSessionClaudeConfigDirForAccount is NewSessionClaudeConfigDir for a
+// new session on account slot account: the slot's config_dir, else what a
+// session without one gets.
+func NewSessionClaudeConfigDirForAccount(groupPath, account string) string {
+	inst := &Instance{Tool: "claude", GroupPath: groupPath, Account: strings.TrimSpace(account)}
+	path, _ := resolveClaudeConfigDir(resolveOpts{inst: inst, ignoreEnv: true})
 	return path
 }
 

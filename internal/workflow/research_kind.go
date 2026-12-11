@@ -228,7 +228,8 @@ func (c *Controller) createResearch(ctx context.Context, o CreateOptions, k Kind
 		return nil, err
 	}
 	specJSON, err := json.Marshal(TaskSpec{Goal: question, DoneWhen: o.DoneWhen, Kind: k.ID, Group: strings.TrimSpace(o.Group),
-		Accounts: accounts, ClaudeConfigDir: session.NewSessionClaudeConfigDir(group), Research: spec})
+		Accounts: accounts, ClaudeConfigDir: session.NewSessionClaudeConfigDir(group), AccountDirs: accountDirs(k, accounts, group),
+		Research: spec})
 	if err != nil {
 		return nil, fmt.Errorf("encoding task spec: %w", err)
 	}
@@ -382,6 +383,65 @@ func claudeAccountMoved(group, dir string) string {
 	return ""
 }
 
+// accountKey keys AccountDirs: a slot may name Claude and Codex dirs.
+func accountKey(tool, account string) string {
+	return tool + ":" + account
+}
+
+// accountDir is the config dir a new session of tool on account starts
+// from, as its launch resolves it: Claude's through the same chain as a
+// session (the slot's config_dir, else the group's and below), Codex's
+// the slot's config_dir. "" for any other tool.
+func accountDir(tool, account, group string) string {
+	switch {
+	case session.IsClaudeCompatible(tool):
+		return session.NewSessionClaudeConfigDirForAccount(group, account)
+	case session.IsCodexCompatible(tool):
+		cfg, err := session.LoadUserConfig()
+		if err != nil {
+			return ""
+		}
+		return cfg.GetProfileCodexConfigDir(account)
+	}
+	return ""
+}
+
+// accountDirs records the config dir of every role's named account at
+// creation, so a name pointed at another directory later moves no step.
+func accountDirs(k Kind, accounts map[string]string, group string) map[string]string {
+	out := map[string]string{}
+	for _, s := range append([]Slot{k.Lead, k.Analyst, k.Synthesizer, k.Auditor}, k.Peers...) {
+		if acct := accounts[s.Label]; acct != "" {
+			out[accountKey(s.Assignment.Tool, acct)] = accountDir(s.Assignment.Tool, acct, group)
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// accountMoved says why a step of tool on a named account would now run
+// on another configuration than at creation, "" when it would not or
+// nothing was recorded for it (a workflow stored before AccountDirs).
+func accountMoved(dirs map[string]string, tool, account, group string) string {
+	was, ok := dirs[accountKey(tool, account)]
+	if !ok {
+		return ""
+	}
+	now := accountDir(tool, account, group)
+	if now == was {
+		return ""
+	}
+	name := func(dir string) string {
+		if dir == "" {
+			return "no config dir of its own"
+		}
+		return "config dir " + dir
+	}
+	return fmt.Sprintf("account %q now starts %s from %s, and this workflow was created when it started from %s", account, tool, name(now), name(was))
+}
+
 // --- the run ----------------------------------------------------------------
 
 // researchRun is what a research step needs besides the attempts: the
@@ -485,14 +545,21 @@ func (c *Controller) startResearch(ctx context.Context, k Kind, w *Workflow, t *
 			return true, c.blockAttempt(w, a, ExecBlocked, errLeadDeleted.Error())
 		}
 	}
-	if a.Assignment.Tool == "claude" && a.Assignment.Account == "" && (a.Role != RoleLead || lead == "") {
-		// Created when a new Claude session got no account: a default or
-		// a config dir set since would move this step onto another one.
+	if a.Role != RoleLead || lead == "" {
+		// A new session: a default, a config dir or an account's config
+		// dir set since creation would move this step onto another account.
 		spec, err := t.Spec()
 		if err != nil {
 			return false, err
 		}
-		if why := claudeAccountMoved(leadGroup(w, t), spec.ClaudeConfigDir); why != "" {
+		why := ""
+		switch {
+		case a.Assignment.Account != "":
+			why = accountMoved(spec.AccountDirs, a.Assignment.Tool, a.Assignment.Account, leadGroup(w, t))
+		case a.Assignment.Tool == "claude":
+			why = claudeAccountMoved(leadGroup(w, t), spec.ClaudeConfigDir)
+		}
+		if why != "" {
 			return true, c.blockAttempt(w, a, ExecBlocked, why+"; it does not change accounts: undo that change and retry, or cancel")
 		}
 	}
