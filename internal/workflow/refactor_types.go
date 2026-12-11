@@ -644,9 +644,14 @@ type Cycle struct {
 	// State: open, passed.
 	State string `json:"state"`
 	// Round is the repair round; 0 is the independent reviews.
-	Round         int         `json:"round"`
+	Round int `json:"round"`
+	// Candidate and Tree are the snapshot the cycle's reviews judged;
+	// PassedOn and PassedTree the candidate it passed on, which a repair
+	// round replaced after its closures and checks held there.
 	Candidate     string      `json:"candidate"`
 	Tree          string      `json:"tree"`
+	PassedOn      string      `json:"passed_on,omitempty"`
+	PassedTree    string      `json:"passed_tree,omitempty"`
 	PlanVersion   int         `json:"plan_version"`
 	SnapshotID    string      `json:"snapshot_id,omitempty"`
 	Reviews       []string    `json:"reviews,omitempty"`

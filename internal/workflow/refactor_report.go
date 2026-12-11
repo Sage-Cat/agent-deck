@@ -143,7 +143,7 @@ func (c *Controller) checkFinalEvidence(st *RefactorState, in *Integration, atts
 	if n := st.passedCycles(); n < st.Limits.MinCycles {
 		add("%d of the %d mandatory cycles passed", n, st.Limits.MinCycles)
 	}
-	if cy := st.current(); cy == nil || cy.State != "passed" || cy.Candidate != in.Candidate {
+	if cy := st.current(); cy == nil || cy.State != "passed" || cy.PassedOn != in.Candidate {
 		add("the integrated candidate is not the one the last passed cycle approved")
 	}
 	if st.Baseline == nil || (st.Baseline.State != "passed" && st.Baseline.State != "approved") {
@@ -269,8 +269,12 @@ func refactorResultMarkdown(w *Workflow, r RefactorResult) string {
 	}
 	b.WriteString("\n## Cycles\n\n")
 	for _, cy := range r.Cycles {
-		fmt.Fprintf(&b, "- Cycle %d (%s): %s on %s, %d review(s), %d repair round(s)%s\n", cy.N, firstLine(cy.Focus, 60), cy.State,
-			short(cy.Candidate), len(cy.Reviews), cy.Round, noteSuffix(cy.Cause))
+		on := short(cy.Candidate)
+		if cy.PassedOn != "" && cy.PassedOn != cy.Candidate {
+			on = "reviewed " + short(cy.Candidate) + ", passed on " + short(cy.PassedOn)
+		}
+		fmt.Fprintf(&b, "- Cycle %d (%s): %s, %s, %d review(s), %d repair round(s)%s\n", cy.N, firstLine(cy.Focus, 60), cy.State,
+			on, len(cy.Reviews), cy.Round, noteSuffix(cy.Cause))
 	}
 	b.WriteString("\n## Checks on the integrated commit\n\n")
 	gates := append(append([]GateCheck{}, r.Docker...), r.DeviceChecks...)

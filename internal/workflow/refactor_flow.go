@@ -641,6 +641,9 @@ func hasClosuresFor(atts []*Attempt, round string, close map[string][]*RegFindin
 func (c *Controller) passCycle(ctx context.Context, k Kind, w *Workflow, t *Task, st *RefactorState, atts []*Attempt) (bool, error) {
 	cy := st.current()
 	cy.State, cy.PassedAt = "passed", c.now().UTC()
+	// The cycle approves the candidate its last round verified: the
+	// reviewed snapshot, or the repair whose closures and checks held.
+	cy.PassedOn, cy.PassedTree = st.Candidate, st.CandidateTree
 	if st.passedCycles() < st.Limits.MinCycles {
 		return c.openCycle(ctx, k, w, t, st, atts, "")
 	}

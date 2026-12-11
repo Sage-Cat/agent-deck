@@ -281,6 +281,7 @@ func (c *Controller) writeLeadView(w *Workflow, st *RefactorState, dir string) (
 		State     string `json:"state"`
 		Round     int    `json:"round"`
 		Candidate string `json:"candidate"`
+		PassedOn  string `json:"passed_on,omitempty"`
 	}
 	v := struct {
 		SchemaVersion int            `json:"schema_version"`
@@ -300,7 +301,7 @@ func (c *Controller) writeLeadView(w *Workflow, st *RefactorState, dir string) (
 		Candidate: st.Candidate, Plans: st.Plans, Baseline: st.Baseline, Passed: st.passedCycles(), Limits: st.Limits,
 		Findings: []leadRegister{}, Device: st.Device}
 	for _, cy := range st.Cycles {
-		v.Cycles = append(v.Cycles, cycleView{N: cy.N, Focus: cy.Focus, State: cy.State, Round: cy.Round, Candidate: cy.Candidate})
+		v.Cycles = append(v.Cycles, cycleView{N: cy.N, Focus: cy.Focus, State: cy.State, Round: cy.Round, Candidate: cy.Candidate, PassedOn: cy.PassedOn})
 	}
 	for _, f := range st.Findings {
 		v.Findings = append(v.Findings, neutral(f))
