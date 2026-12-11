@@ -325,8 +325,11 @@ default changed later moves no step. A Claude step of a workflow created when ne
 got no account runs only while they still get none and start from the same Claude config
 dir (the group's, the profile's or the global `config_dir`, else `~/.claude`); otherwise it
 blocks with the new account or directory named instead of starting on it. Undo the change and
-`workflow retry`. The `CLAUDE_CONFIG_DIR` of the shell that creates the workflow plays no
-part, as the steps never see it. The workflow never switches account, model, provider, effort
+`workflow retry`. A named account is fixed with the config dir its name points at then (its
+`[profiles.<name>.claude]` or `[profiles.<name>.codex]` `config_dir`): when the same name
+points elsewhere later, its steps block the same way instead of starting there. The
+`CLAUDE_CONFIG_DIR` of the shell that creates the workflow plays no part, as the steps never
+see it. The workflow never switches account, model, provider, effort
 or billing on its own, and `workflow retry` refuses another assignment.
 
 **Depth** (upper limits; `deep` is the default; the run may stop earlier):
@@ -368,7 +371,11 @@ step the budget has no room for.
    uncertainty. Agreement between agents is not evidence. `answered` and `partial` need at
    least one confirmed or likely claim; the coverage of a subquestion cites only claims the
    answer makes, an answered one a confirmed or likely claim. With no supported claim the
-   outcome is `inconclusive`.
+   outcome is `inconclusive`. Every significant contradiction the evidence records must be in
+   the synthesis under its id, explained (with its explanation) or unresolved, and named in
+   the answer's contradictions section; a synthesis that leaves one out is not accepted and
+   runs once more, told why. A contradiction stays significant whatever a later report says,
+   and one an earlier analysis found stays until a later report restates it.
 6. A fresh auditor reopens the sources and checks each claim: facts, numbers, quotes,
    history, citations and causal claims, and omitted counterevidence. It lists the ledger
    ids it reopened, and a pass of an answer with a confirmed or likely claim must name at
@@ -382,7 +389,9 @@ searches, hypotheses, claims, contradictions, open questions and audit findings 
 ids. Each piece of evidence keeps its job, attempt, wave, time, source location, excerpt and
 revision; observations, interpretations and hypotheses stay apart. Sources found through
 another (`primary`) point at their original, and copies of one original count as one
-confirmation. Claims are `confirmed`, `likely`, `hypothesis`, `contradicted` or `unknown`
+confirmation. The names of one document are one source however the reports give them: a paper
+named by its URL in one report, by its DOI in another and by both in a third is one source,
+under the name it was found by first. Claims are `confirmed`, `likely`, `hypothesis`, `contradicted` or `unknown`
 (no numeric confidence). Source access is told apart: `read`, `unavailable`, `denied`,
 `not_configured`, and searches with `no_results`.
 
@@ -414,7 +423,11 @@ its wave runs, `workflow retry <id> --step <attempt>` (or `r` on the job in the 
 again; later the lead decides whether to ask for it again. Other steps block. A researcher's
 valid report counts even when it is `blocked` (say, the only permitted source is unavailable):
 the analysis and the lead go on, and the run can end `inconclusive` with
-`information_unavailable`. A wave blocks only when none of its jobs gave a report. A plan or a
+`information_unavailable`. A wave none of whose jobs gave a report blocks only when nothing
+was found before it (`workflow retry` runs its job again, when the budget has room); after
+evidence was found it is a finding like any other: the analysis and the lead go on, or, when
+the budget has no room for them, the synthesis answers from the earlier waves
+(`budget_exhausted`, naming the wave). A plan or a
 decision of the lead that does not hold goes back to the lead once, then waits for the user.
 Pause, resume, cancel and restarts of the driver keep the jobs: a decision handled twice
 creates no second job, and a late report of a superseded attempt changes nothing.
@@ -424,7 +437,9 @@ for byte, followed by the controller's record: outcome, audit and stop reason. T
 covers the executive summary, the direct answer, the current state, the history,
 implementations and alternatives, competing explanations, claims with their class and
 sources, contradictions, uncertainty and open questions, and the sources. `result.json` adds
-the budget used, the dropped jobs and source availability; `research/versions/` keeps every
+the budget used, the dropped jobs, source availability and the significant contradictions
+left unresolved (counted on the evidence, as the progress counts them, and listed in the
+controller's record of `result.md` too); `research/versions/` keeps every
 version, `research/accepted/` every accepted report. `workflow status --json` adds `kind`,
 `result` and `research` (the progress); the files stay after the workflow ends.
 
