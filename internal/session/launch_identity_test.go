@@ -109,8 +109,9 @@ func TestLaunchIdentity_ClaudeConfigDirIsTheOneEveryPathRunsIn(t *testing.T) {
 }
 
 // Every setting that can move a new session to another account, config
-// dir, provider or billing changes NewSessionLaunchIdentity; a rotated
-// credential does not, and no value of a secret is in it.
+// dir, provider or billing changes NewSessionLaunchIdentity, another value
+// of a credential too (another key may be another account or payer), and
+// no value of a secret is in it.
 func TestLaunchIdentity_EverySettingThatMovesTheAccount(t *testing.T) {
 	type change struct {
 		name, tool, account string
@@ -144,11 +145,22 @@ func TestLaunchIdentity_EverySettingThatMovesTheAccount(t *testing.T) {
 		{name: "codex config dir", tool: "codex", before: "", after: "[codex]\nconfig_dir = \"%[1]s/h\"\n", key: LaunchConfigDir},
 		{name: "codex env file", tool: "codex", before: "[codex]\nenv_file = \"%[1]s/codex.env\"\n", after: "[codex]\nenv_file = \"%[1]s/codex.env\"\n",
 			files: map[string][2]string{"codex.env": {"", "OPENAI_API_KEY=sk-secret-2\n"}}, key: "OPENAI_API_KEY in"},
-		// A new value of the same credential is the same account.
-		{name: "rotated key in an env file", tool: "claude", before: "[claude]\nenv_file = \"%[1]s/claude.env\"\n", after: "[claude]\nenv_file = \"%[1]s/claude.env\"\n",
-			files: map[string][2]string{"claude.env": {"ANTHROPIC_API_KEY=sk-secret-3\n", "ANTHROPIC_API_KEY=sk-secret-4\n"}}},
-		{name: "rotated key in the command", tool: "claude", before: "[claude]\ncommand = \"ANTHROPIC_API_KEY=sk-secret-5 claude\"\n",
-			after: "[claude]\ncommand = \"ANTHROPIC_API_KEY=sk-secret-6 claude\"\n"},
+		// Another value of the same credential may be another account.
+		{name: "another key in an env file", tool: "claude", before: "[claude]\nenv_file = \"%[1]s/claude.env\"\n", after: "[claude]\nenv_file = \"%[1]s/claude.env\"\n",
+			files: map[string][2]string{"claude.env": {"ANTHROPIC_API_KEY=sk-secret-3\n", "ANTHROPIC_API_KEY=sk-secret-4\n"}}, key: "ANTHROPIC_API_KEY in"},
+		{name: "another key in the command", tool: "claude", before: "[claude]\ncommand = \"ANTHROPIC_API_KEY=sk-secret-5 claude\"\n",
+			after: "[claude]\ncommand = \"ANTHROPIC_API_KEY=sk-secret-6 claude\"\n", key: "ANTHROPIC_API_KEY in"},
+		{name: "another key in a shell env file", tool: "codex", before: "[shell]\nenv_files = [\"%[1]s/shell.env\"]\n", after: "[shell]\nenv_files = [\"%[1]s/shell.env\"]\n",
+			files: map[string][2]string{"shell.env": {"export OPENAI_API_KEY='sk-secret-7'\n", "export OPENAI_API_KEY='sk-secret-8'\n"}}, key: "OPENAI_API_KEY in"},
+		{name: "another key in an inline init script", tool: "claude", before: "[shell]\ninit_script = 'export ANTHROPIC_AUTH_TOKEN=sk-secret-9'\n",
+			after: "[shell]\ninit_script = 'export ANTHROPIC_AUTH_TOKEN=sk-secret-10'\n", key: "ANTHROPIC_AUTH_TOKEN in"},
+		{name: "another secret ref in a group env", tool: "claude", before: "[groups.\"research\".claude.env]\nANTHROPIC_API_KEY = \"secret:work\"\n",
+			after: "[groups.\"research\".claude.env]\nANTHROPIC_API_KEY = \"secret:personal\"\n", key: "ANTHROPIC_API_KEY in"},
+		{name: "another key in a group env", tool: "claude", before: "[groups.\"research\".claude.env]\nANTHROPIC_API_KEY = \"sk-secret-11\"\n",
+			after: "[groups.\"research\".claude.env]\nANTHROPIC_API_KEY = \"sk-secret-12\"\n", key: "ANTHROPIC_API_KEY in"},
+		// A variable that picks nothing changes nothing.
+		{name: "an unrelated variable", tool: "claude", before: "[claude]\nenv_file = \"%[1]s/claude.env\"\n", after: "[claude]\nenv_file = \"%[1]s/claude.env\"\n",
+			files: map[string][2]string{"claude.env": {"ANTHROPIC_API_KEY=sk-secret-13\nFOO=1\n", "ANTHROPIC_API_KEY=sk-secret-13\nFOO=2\n"}}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			tmp := t.TempDir()
@@ -186,7 +198,7 @@ func TestLaunchIdentity_EverySettingThatMovesTheAccount(t *testing.T) {
 			}
 			switch {
 			case c.key == "" && len(changed) > 0:
-				t.Errorf("a rotated credential changed %v: %v -> %v", changed, before, after)
+				t.Errorf("a setting that picks nothing changed %v: %v -> %v", changed, before, after)
 			case c.key != "" && !found:
 				t.Errorf("no change of %q: %v -> %v", c.key, before, after)
 			}
@@ -318,9 +330,10 @@ func TestLaunchIdentity_ProviderAndAccountInsideTheConfigDir(t *testing.T) {
 		{"codex provider's definition", "codex", map[string][2]string{"codex/config.toml": {
 			"model_provider = \"a\"\n" + providers,
 			"model_provider = \"a\"\n" + strings.Replace(providers, "a.example.invalid", "c.example.invalid", 1)}}, "model_providers.a in"},
-		{"codex provider's rotated credentials", "codex", map[string][2]string{"codex/config.toml": {
+		// Another token in the provider's definition may be another account.
+		{"codex provider's other credentials", "codex", map[string][2]string{"codex/config.toml": {
 			"model_provider = \"a\"\n" + strings.Replace(providers, "base_url = \"https://a.example.invalid/v1\"\n", "base_url = \"https://a.example.invalid/v1\"\nexperimental_bearer_token = \"tok-secret-3\"\nhttp_headers = { \"X-Api-Key\" = \"sk-secret-9\" }\n", 1),
-			"model_provider = \"a\"\n" + strings.Replace(providers, "base_url = \"https://a.example.invalid/v1\"\n", "base_url = \"https://a.example.invalid/v1\"\nexperimental_bearer_token = \"tok-secret-4\"\nhttp_headers = { \"X-Api-Key\" = \"sk-secret-10\" }\n", 1)}}, ""},
+			"model_provider = \"a\"\n" + strings.Replace(providers, "base_url = \"https://a.example.invalid/v1\"\n", "base_url = \"https://a.example.invalid/v1\"\nexperimental_bearer_token = \"tok-secret-4\"\nhttp_headers = { \"X-Api-Key\" = \"sk-secret-10\" }\n", 1)}}, "model_providers.a in"},
 		{"codex forced login", "codex", map[string][2]string{"codex/config.toml": {"", "forced_login_method = \"api\"\n"}}, "forced_login_method in"},
 		{"codex login account", "codex", map[string][2]string{"codex/auth.json": {chatgpt("acct-1", "tok-secret-1"), chatgpt("acct-2", "tok-secret-1")}}, "account in"},
 		{"codex API key login", "codex", map[string][2]string{"codex/auth.json": {chatgpt("acct-1", "tok-secret-1"), `{"OPENAI_API_KEY": "sk-secret-7"}`}}, "login in"},
@@ -332,6 +345,8 @@ func TestLaunchIdentity_ProviderAndAccountInsideTheConfigDir(t *testing.T) {
 		{"claude other state", "claude", map[string][2]string{"claude/.claude.json": {claudeLogin("u-1", "o-1"), strings.Replace(claudeLogin("u-1", "o-1"), "3", "4", 1)}}, ""},
 		{"claude managed provider", "claude", map[string][2]string{"managed-settings.json": {`{}`, `{"env": {"CLAUDE_CODE_USE_BEDROCK": "1"}}`}}, "CLAUDE_CODE_USE_BEDROCK in"},
 		{"claude managed key helper", "claude", map[string][2]string{"managed-settings.json": {`{}`, `{"apiKeyHelper": "/usr/local/bin/key"}`}}, "apiKeyHelper in"},
+		{"claude managed key helper replaced", "claude", map[string][2]string{"managed-settings.json": {`{"apiKeyHelper": "/usr/local/bin/key"}`, `{"apiKeyHelper": "/usr/local/bin/other-key"}`}}, "apiKeyHelper in"},
+		{"claude managed env key replaced", "claude", map[string][2]string{"managed-settings.json": {`{"env": {"ANTHROPIC_API_KEY": "sk-secret-11"}}`, `{"env": {"ANTHROPIC_API_KEY": "sk-secret-12"}}`}}, "ANTHROPIC_API_KEY in"},
 		{"claude managed login", "claude", map[string][2]string{"managed-settings.json": {`{}`, `{"forceLoginMethod": "console"}`}}, "forceLoginMethod in"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -474,6 +489,61 @@ func TestLaunchIdentity_ConfigFilesThroughLinksAndInDefaultDirs(t *testing.T) {
 					if strings.Contains(k+v, "secret") || strings.Contains(k+v, "u-1") {
 						t.Errorf("a credential or account id in the identity: %s = %s", k, v)
 					}
+				}
+			}
+		})
+	}
+}
+
+// A named account keeps its login in its own config dir or Codex home. A
+// command or an env layer of the launch that sets the tool's login dir to
+// another dir would start the session on another login, so it is a
+// conflict, named with both dirs; the account's own dir, a variable that
+// picks nothing, or no account at all is none.
+func TestCredentialDirConflict(t *testing.T) {
+	for _, c := range []struct {
+		name, tool, account string
+		config              string // %[1]s is a temp dir; the account's dir is %[1]s/work
+		files               map[string]string
+		want                string // in the conflict; "" for none
+	}{
+		{"codex command", "codex", "work", "[codex]\ncommand = \"CODEX_HOME=%[1]s/personal codex\"\n", nil, "CODEX_HOME"},
+		{"codex command on the account's home", "codex", "work", "[codex]\ncommand = \"CODEX_HOME=%[1]s/work codex\"\n", nil, ""},
+		{"codex env file", "codex", "work", "[codex]\nenv_file = \"%[1]s/codex.env\"\n", map[string]string{"codex.env": "CODEX_HOME=%[1]s/personal\n"}, "CODEX_HOME in"},
+		{"codex env file on the account's home", "codex", "work", "[codex]\nenv_file = \"%[1]s/codex.env\"\n", map[string]string{"codex.env": "CODEX_HOME=%[1]s/work\n"}, ""},
+		{"shell env file", "codex", "work", "[shell]\nenv_files = [\"%[1]s/shell.env\"]\n", map[string]string{"shell.env": "export CODEX_HOME=%[1]s/personal\n"}, "CODEX_HOME in"},
+		{"init script file", "codex", "work", "[shell]\ninit_script = \"%[1]s/init.sh\"\n", map[string]string{"init.sh": "export CODEX_HOME=%[1]s/personal\n"}, "CODEX_HOME in"},
+		{"inline init script", "codex", "work", "[shell]\ninit_script = 'export CODEX_HOME=%[1]s/personal'\n", nil, "CODEX_HOME in"},
+		{"codex command without an account", "codex", "", "[codex]\ncommand = \"CODEX_HOME=%[1]s/personal codex\"\n", nil, ""},
+		{"claude env file", "claude", "work", "[claude]\nenv_file = \"%[1]s/claude.env\"\n", map[string]string{"claude.env": "CLAUDE_CONFIG_DIR=%[1]s/personal\n"}, "CLAUDE_CONFIG_DIR in"},
+		{"claude secure storage dir", "claude", "work", "[claude]\nenv_file = \"%[1]s/claude.env\"\n", map[string]string{"claude.env": "CLAUDE_SECURESTORAGE_CONFIG_DIR=%[1]s/personal\n"}, "CLAUDE_SECURESTORAGE_CONFIG_DIR in"},
+		{"claude group env", "claude", "work", "[groups.\"research\".claude.env]\nCLAUDE_CONFIG_DIR = \"%[1]s/personal\"\n", nil, "CLAUDE_CONFIG_DIR in"},
+		{"claude command", "claude", "work", "[claude]\ncommand = \"CLAUDE_CONFIG_DIR=%[1]s/personal claude\"\n", nil, "CLAUDE_CONFIG_DIR"},
+		{"claude env file on the account's dir", "claude", "work", "[claude]\nenv_file = \"%[1]s/claude.env\"\n", map[string]string{"claude.env": "CLAUDE_CONFIG_DIR=%[1]s/work\n"}, ""},
+		{"an unrelated variable", "claude", "work", "[claude]\nenv_file = \"%[1]s/claude.env\"\n", map[string]string{"claude.env": "FOO=%[1]s/personal\n"}, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			tmp := t.TempDir()
+			fill := func(s string) string { return strings.ReplaceAll(s, "%[1]s", tmp) }
+			accounts := fill("[profiles.work.codex]\nconfig_dir = \"%[1]s/work\"\n[profiles.work.claude]\nconfig_dir = \"%[1]s/work\"\n")
+			withIsolatedHomeAndConfig(t, fill(c.config)+accounts)
+			t.Setenv("AGENTDECK_PROFILE", "_test")
+			t.Setenv("CODEX_HOME", "")
+			for name, body := range c.files {
+				if err := os.WriteFile(filepath.Join(tmp, name), []byte(fill(body)), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got := CredentialDirConflict(c.tool, c.account, "research")
+			if c.want == "" {
+				if got != "" {
+					t.Fatalf("a conflict where there is none: %s", got)
+				}
+				return
+			}
+			for _, part := range []string{c.want, filepath.Join(tmp, "personal"), filepath.Join(tmp, "work"), `"work"`} {
+				if !strings.Contains(got, part) {
+					t.Errorf("the conflict %q does not name %q", got, part)
 				}
 			}
 		})
