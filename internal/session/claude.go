@@ -3,7 +3,9 @@ package session
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -531,6 +533,50 @@ func NewSessionClaudeConfigDirForAccount(groupPath, account string) string {
 func PlainClaudeCommand(cmd string) bool {
 	words, ok := shellwords.Split(cmd)
 	return ok && len(words) > 0 && words[0] == "claude"
+}
+
+// ResolvedConfigDirVar names the variable in which a Claude session gets
+// the config dir of the account agent-deck chose for it.
+const ResolvedConfigDirVar = "AGENTDECK_RESOLVED_CONFIG_DIR"
+
+// maxLauncherScript bounds how much of a launcher is read: a script that
+// picks a config dir is short.
+const maxLauncherScript = 64 << 10
+
+// ClaudeCommandTakesAccount reports whether a configured Claude command
+// runs on the account agent-deck chooses: the claude binary itself, or a
+// launcher that reads ResolvedConfigDirVar, in the command line or in the
+// script it starts. Any other launcher picks the account itself.
+func ClaudeCommandTakesAccount(cmd string) bool {
+	if PlainClaudeCommand(cmd) {
+		return true
+	}
+	words, ok := shellwords.Split(cmd)
+	if !ok || len(words) == 0 {
+		return false
+	}
+	if strings.Contains(cmd, "$"+ResolvedConfigDirVar) || strings.Contains(cmd, "${"+ResolvedConfigDirVar) {
+		return true
+	}
+	path, err := exec.LookPath(ExpandPath(words[0]))
+	if err != nil {
+		return false
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	body, err := io.ReadAll(io.LimitReader(f, maxLauncherScript))
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Split(string(body), "\n") {
+		if line = strings.TrimSpace(line); !strings.HasPrefix(line, "#") && strings.Contains(line, ResolvedConfigDirVar) {
+			return true
+		}
+	}
+	return false
 }
 
 // IsClaudeConfigDirExplicit returns true when any priority level (env,

@@ -558,20 +558,29 @@ func newClaudeCommand(group string) string {
 }
 
 // claudeCommandMoved says why a Claude step on account ("" for none)
-// cannot run as the workflow was created, "" when it can: a launcher
-// command of its own picks the account itself, so a named account cannot
-// hold under one, and a command that became or stopped being a launcher
-// since creation would move the step to another account.
+// cannot run as the workflow was created, "" when it can: a launcher that
+// picks the account itself cannot hold a named one, and a command that
+// became or stopped being a launcher since creation would move the step to
+// another account.
 func claudeCommandMoved(was, account, group string) string {
 	now := newClaudeCommand(group)
 	if was != "" && now != was && (!session.PlainClaudeCommand(now) || !session.PlainClaudeCommand(was)) {
 		return fmt.Sprintf("new Claude sessions now run the command %q, and this workflow was created when they ran %q",
 			session.RedactLaunchText(now), session.RedactLaunchText(was))
 	}
-	if account != "" && !session.PlainClaudeCommand(now) {
-		return fmt.Sprintf("the Claude command %q is a launcher that picks the account itself, so account %q cannot hold", session.RedactLaunchText(now), account)
+	return launcherConflict(now, account)
+}
+
+// launcherConflict says why a Claude step on account ("" for none) would
+// not run on it under the configured command cmd, "" when it would: a
+// launcher that does not read the config dir agent-deck chose picks the
+// account itself.
+func launcherConflict(cmd, account string) string {
+	if account == "" || session.ClaudeCommandTakesAccount(cmd) {
+		return ""
 	}
-	return ""
+	return fmt.Sprintf("the Claude command %q is a launcher that does not read %s, so it picks the account itself and account %q cannot hold",
+		session.RedactLaunchText(cmd), session.ResolvedConfigDirVar, account)
 }
 
 // roleMoved says why a step of tool on account would start on another
@@ -598,8 +607,8 @@ func roleMoved(spec TaskSpec, tool, account, group string) (why, fix string) {
 func roleSettingsMoved(spec TaskSpec, tool, account, group string) string {
 	if spec.Launch != nil {
 		why := launchMoved(spec.Launch, tool, account, group)
-		if now := newClaudeCommand(group); why == "" && account != "" && session.IsClaudeCompatible(tool) && !session.PlainClaudeCommand(now) {
-			why = fmt.Sprintf("the Claude command %q is a launcher that picks the account itself, so account %q cannot hold", session.RedactLaunchText(now), account)
+		if why == "" && session.IsClaudeCompatible(tool) {
+			why = launcherConflict(newClaudeCommand(group), account)
 		}
 		return why
 	}
