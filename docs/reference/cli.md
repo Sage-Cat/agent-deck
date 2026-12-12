@@ -6400,9 +6400,8 @@ Commands:
                artifacts, a pipeline; empty: the whole project) as it is;
                --kind code --goal <text> --check NAME=CMD implements it
   run [<id>]   Run a workflow's driver in the foreground until the workflow
-               finishes and its agent sessions are closed (--once: one
-               pass); without an id, start in the background the driver of
-               every workflow that needs one
+               finishes (--once: one pass); without an id, start in the
+               background the driver of every workflow that needs one
   list         List workflows
   status <id>  Show one workflow: phase, attempts, evidence, reason
   pause <id>   Stop new steps (running ones continue)
@@ -6632,9 +6631,8 @@ Commands:
                artifacts, a pipeline; empty: the whole project) as it is;
                --kind code --goal <text> --check NAME=CMD implements it
   run [<id>]   Run a workflow's driver in the foreground until the workflow
-               finishes and its agent sessions are closed (--once: one
-               pass); without an id, start in the background the driver of
-               every workflow that needs one
+               finishes (--once: one pass); without an id, start in the
+               background the driver of every workflow that needs one
   list         List workflows
   status <id>  Show one workflow: phase, attempts, evidence, reason
   pause <id>   Stop new steps (running ones continue)
