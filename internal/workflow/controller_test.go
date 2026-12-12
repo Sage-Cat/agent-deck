@@ -89,8 +89,6 @@ type fakeSessions struct {
 	// launchErr, when set, fails a launch after the session was created:
 	// agent-deck killed before it could report the session.
 	launchErr func(spec LaunchSpec) error
-	// stopErr, when set, fails a stop of the session it returns an error for.
-	stopErr func(id string) error
 }
 
 type fakeSend struct{ id, file string }
@@ -199,11 +197,6 @@ func (f *fakeSessions) Info(ctx context.Context, id string) (SessionInfo, error)
 func (f *fakeSessions) Stop(ctx context.Context, id string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.stopErr != nil {
-		if err := f.stopErr(id); err != nil {
-			return err
-		}
-	}
 	if s, ok := f.sessions[id]; ok {
 		s.info.Status = "stopped"
 	}
