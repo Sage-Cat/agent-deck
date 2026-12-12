@@ -256,27 +256,31 @@ type series struct {
 // judgeSeries applies a check's pass rule to its runs. A run passes when it
 // exited 0 and its own cases show it: no failing case, whatever swallowed
 // the suite's status (a pipe, "|| true"), enough cases, and every case that
-// passed on the baseline. What another run of the series shows does not
-// count for it.
-func judgeSeries(pc PlanCheck, o CheckOutcome, runs []Receipt, baseline []CaseResult) series {
+// passed on the baseline in each of its runs. What another run of the
+// series shows does not count for it. A case only some baseline runs showed
+// is asked of the series as a whole.
+func judgeSeries(pc PlanCheck, o CheckOutcome, runs []Receipt, baseline GateCheck) series {
 	s := series{CheckOutcome: o}
 	if len(runs) == 0 {
 		return s
 	}
 	s.Passed = 0
 	bad, lost := 0, map[string]bool{}
-	for _, r := range runs {
-		if r.Outcome != OutcomePass && r.Outcome != OutcomeFail {
-			s.noVerdict = firstNonEmpty(s.noVerdict, fmt.Sprintf("run %d gave no product verdict (%s)", r.Run, r.Outcome))
-			continue
-		}
-		missing := lostCases(pc, baseline, r.Cases)
-		for _, id := range missing {
+	lose := func(ids []string) {
+		for _, id := range ids {
 			if !lost[id] {
 				lost[id] = true
 				s.lost = append(s.lost, id)
 			}
 		}
+	}
+	for _, r := range runs {
+		if r.Outcome != OutcomePass && r.Outcome != OutcomeFail {
+			s.noVerdict = firstNonEmpty(s.noVerdict, fmt.Sprintf("run %d gave no product verdict (%s)", r.Run, r.Outcome))
+			continue
+		}
+		missing := lostCases(pc, baseline, r.Cases, false)
+		lose(missing)
 		switch {
 		case r.Outcome == OutcomeFail || hasFailure(r.Cases):
 			bad++
@@ -301,11 +305,45 @@ func judgeSeries(pc PlanCheck, o CheckOutcome, runs []Receipt, baseline []CaseRe
 	default:
 		s.Outcome = OutcomeFail
 	}
+	if s.Outcome == OutcomePass || (s.Outcome == OutcomeFail && s.noVerdict == "") {
+		all, _, _ := mergeCases(runs)
+		if gone := lostCases(pc, baseline, all, true); len(gone) > 0 {
+			lose(gone)
+			s.Outcome = OutcomeFail
+		}
+	}
 	return s
 }
 
-// lostCases are the cases that passed on the baseline and did not run.
-func lostCases(pc PlanCheck, baseline, cases []CaseResult) []string {
+// unsteadyCases are the cases that ran in some of the judged runs only.
+func unsteadyCases(runs []Receipt) []string {
+	judged, ran := 0, map[string]int{}
+	for _, r := range runs {
+		if r.Outcome != OutcomePass && r.Outcome != OutcomeFail {
+			continue
+		}
+		judged++
+		here := map[string]bool{}
+		for _, cr := range r.Cases {
+			if cr.Outcome != CaseSkip && !here[cr.ID] {
+				here[cr.ID] = true
+				ran[cr.ID]++
+			}
+		}
+	}
+	var out []string
+	for id, n := range ran {
+		if n < judged {
+			out = append(out, id)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// lostCases are the cases that passed on the baseline and did not run;
+// unsteady counts those only some of its runs showed too.
+func lostCases(pc PlanCheck, baseline GateCheck, cases []CaseResult, unsteady bool) []string {
 	if pc.Cases == "" {
 		return nil
 	}
@@ -314,8 +352,8 @@ func lostCases(pc PlanCheck, baseline, cases []CaseResult) []string {
 		ran[cr.ID] = ran[cr.ID] || cr.Outcome != CaseSkip
 	}
 	var lost []string
-	for _, cr := range baseline {
-		if cr.Outcome == CasePass && !ran[cr.ID] {
+	for _, cr := range baseline.Cases {
+		if cr.Outcome == CasePass && !ran[cr.ID] && (unsteady || !contains(baseline.Unsteady, cr.ID)) {
 			lost = append(lost, cr.ID)
 		}
 	}
@@ -358,12 +396,12 @@ func classifyGate(gate string, checks []PlanCheck, base *Baseline, sum Verificat
 		}
 	}
 	var notes []string
-	otherBuild := false
+	unshown := false // a device did not show that it runs the candidate
 	for _, pc := range checks {
 		g := GateCheck{Name: pc.Name, Environment: checkEnvironment(pc)}
 		o, ran := outcomes[pc.Name]
 		runs := receipts[pc.Name]
-		s := judgeSeries(pc, o, runs, baseChecks[pc.Name].Cases)
+		s := judgeSeries(pc, o, runs, baseChecks[pc.Name])
 		var casesErr string
 		g.Cases, g.Signature, casesErr = mergeCases(runs)
 		g.Executed = executed(g.Cases)
@@ -378,12 +416,19 @@ func classifyGate(gate string, checks []PlanCheck, base *Baseline, sum Verificat
 		case gate == GateBaseline:
 			classifyBaseline(&g, pc, s, runs, &v)
 		case pc.Identity:
-			otherBuild = classifyIdentity(&g, s, runs, candidate) || otherBuild
+			classifyIdentity(&g, s, runs, candidate)
+		case gate == GateDevice && s.Outcome != OutcomePass && s.noVerdict != "":
+			// Whatever the other runs found, this one left the device in a
+			// state nobody knows.
+			g.Class, g.Note = ClassInfra, s.noVerdict
 		default:
 			classifyCandidate(&g, pc, s, casesErr, baseChecks, exception, runs)
 		}
 		if g.Class == ClassKnown {
 			v.Known = true
+		}
+		if pc.Identity && ran && g.Class != ClassPassed && g.Class != ClassBlocked {
+			unshown = true
 		}
 		v.Checks = append(v.Checks, g)
 	}
@@ -408,8 +453,9 @@ func classifyGate(gate string, checks []PlanCheck, base *Baseline, sum Verificat
 	if gate == GateBaseline && worst < 2 && len(v.Unexpected) > 0 {
 		notes = append(notes, fmt.Sprintf("%d failure(s) on the original code the plan did not expect", len(v.Unexpected)))
 	}
-	if otherBuild {
-		// What the suite found, a failure too, it found on another build.
+	if unshown {
+		// What the suite found, a failure too, says nothing about the
+		// candidate: the device may run another build.
 		v.Verdict = VerdictInconclusive
 	}
 	if sum.Verdict == VerdictInconclusive {
@@ -456,6 +502,13 @@ func classifyBaseline(g *GateCheck, pc PlanCheck, s series, runs []Receipt, v *g
 		v.Unexpected = append(v.Unexpected, seriesFailures(*g, runs)...)
 		g.Note = "fails on the original code"
 	}
+	if g.Unsteady = unsteadyCases(runs); len(g.Unsteady) > 0 {
+		note := "not every run showed " + strings.Join(limitList(g.Unsteady, 8), ", ")
+		if g.Note != "" {
+			note = g.Note + "; " + note
+		}
+		g.Note = note
+	}
 }
 
 // seriesFailures are a failed series' failures, at least one.
@@ -468,19 +521,17 @@ func seriesFailures(g GateCheck, runs []Receipt) []CaseFailure {
 
 // classifyIdentity judges a target's identity command: only the candidate
 // named on its output passes. Anything else is no product failure but a
-// suite that ran on an unknown build. It reports whether the device
-// answered with something else than the candidate.
-func classifyIdentity(g *GateCheck, s series, runs []Receipt, candidate string) bool {
+// suite that ran on an unknown build.
+func classifyIdentity(g *GateCheck, s series, runs []Receipt, candidate string) {
 	if s.Outcome != OutcomePass {
 		g.Class, g.Note = ClassInconclusive, "the identity command failed: the device may not run the candidate"
-		return false
+		return
 	}
 	if why := reportedBuild(runs, candidate); why != "" {
 		g.Class, g.Note = ClassInconclusive, why+": the device may not run the candidate"
-		return true
+		return
 	}
 	g.Class = ClassPassed
-	return false
 }
 
 // classifyCandidate judges a check on a candidate against the baseline.

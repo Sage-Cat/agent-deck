@@ -654,7 +654,9 @@ type GateCheck struct {
 	// case list.
 	Signature string `json:"signature,omitempty"`
 	Executed  int    `json:"executed"`
-	Note      string `json:"note,omitempty"`
+	// Unsteady are the cases that ran in some of the check's runs only.
+	Unsteady []string `json:"unsteady,omitempty"`
+	Note     string   `json:"note,omitempty"`
 	// Environment is where the check ran: "docker <image>", "device" or
 	// "host"; a known baseline failure must fail in the same one.
 	Environment string `json:"environment,omitempty"`
