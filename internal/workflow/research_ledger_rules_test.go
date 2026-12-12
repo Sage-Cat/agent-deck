@@ -155,7 +155,7 @@ func TestJobDedupeKey_TheScopeCounts(t *testing.T) {
 
 func TestResearch_JobsWithDifferentScopesBothRun(t *testing.T) {
 	h, crew := newResearchHarness(t)
-	base := JobRequest{Role: ResearchCode, Question: "What versions support this feature?", Sources: []string{"local repository"}}
+	base := JobRequest{Role: ResearchCode, Question: "What versions support this feature?", Sources: []string{"repository"}}
 	current, history := base, base
 	current.Scope, history.Scope = "inspect the current implementation", "inspect the release tags"
 	crew.jobs = []JobRequest{current, history}
@@ -167,5 +167,97 @@ func TestResearch_JobsWithDifferentScopesBothRun(t *testing.T) {
 	}
 	if len(jobs) != 2 {
 		t.Fatalf("%d jobs, want 2", len(jobs))
+	}
+}
+
+// --- a significant contradiction stays significant -------------------------------------
+
+// A synthesis may explain the analyst's contradiction, not make it
+// insignificant; and a contradiction an earlier analysis found stays when
+// a later one does not restate it.
+func TestLedger_AContradictionKeepsItsWeightAndItsHistory(t *testing.T) {
+	first := &GapsReport{Contradictions: []Contradiction{{ID: "X1", Significant: true, Status: "unresolved"}}}
+	latest := &GapsReport{Contradictions: []Contradiction{{ID: "X2", Status: "unresolved"}}}
+	synth := &SynthesisReport{Contradictions: []Contradiction{{ID: "X1", Significant: false, Status: "explained", Explanation: "two firmware versions"}}}
+	l := buildLedger(ledgerInput{earlierGaps: []*GapsReport{first}, gaps: latest})
+	if len(l.Contradictions) != 2 || l.Contradictions[0].ID != "X1" || !l.Contradictions[0].Significant {
+		t.Fatalf("an earlier analysis's contradiction was lost: %+v", l.Contradictions)
+	}
+	l = buildLedger(ledgerInput{earlierGaps: []*GapsReport{first}, gaps: latest, synthesis: synth})
+	x := l.Contradictions[0]
+	if x.ID != "X1" || x.Status != "explained" || !x.Significant {
+		t.Errorf("the synthesis made X1 %+v", x)
+	}
+	// A later analysis that restates it updates it.
+	restated := &GapsReport{Contradictions: []Contradiction{{ID: "X1", Significant: true, Status: "explained", Explanation: "the logs differ"}}}
+	l = buildLedger(ledgerInput{earlierGaps: []*GapsReport{first}, gaps: restated})
+	if len(l.Contradictions) != 1 || l.Contradictions[0].Status != "explained" {
+		t.Errorf("restated: %+v", l.Contradictions)
+	}
+}
+
+// --- one document is one source, however its names come in ----------------------------
+
+// A paper named by its URL in one report, by its DOI in another and by both
+// in a third is one source in any order, and so is a chain of names that
+// meet only through other reports. The source keeps the key it was first
+// found by.
+func TestLedger_NamesOfOneDocumentMeetInAnyOrder(t *testing.T) {
+	const doi = "10.1234/article"
+	report := func(locator, identifier string) *FindingsReport {
+		return &FindingsReport{
+			Sources:      []FoundSource{{Ref: "s", Kind: "paper", Locator: locator, DOI: identifier, Access: "read"}},
+			Observations: []Observation{{Ref: "o", Source: "s", Statement: "the same paper"}},
+		}
+	}
+	byURL := report("https://example.org/article", "")
+	byDOI := report("https://doi.org/"+doi, doi)
+	both := report("https://example.org/article", doi)
+	orders := [][]*FindingsReport{
+		{byURL, byDOI, both}, {byURL, both, byDOI}, {byDOI, byURL, both},
+		{byDOI, both, byURL}, {both, byURL, byDOI}, {both, byDOI, byURL},
+	}
+	for i, order := range orders {
+		var jobs []jobFindings
+		for n, f := range order {
+			jobs = append(jobs, findingsFrom(n+1, ResearchWeb, f))
+		}
+		l := buildLedger(ledgerInput{jobs: jobs})
+		if len(l.Sources) != 1 || independentOriginals(l, []string{"E1.1", "E2.1", "E3.1"}) != 1 {
+			t.Errorf("order %d: %d sources, %+v", i, len(l.Sources), l.Sources)
+			continue
+		}
+		if want := sourceID(sourceKeys(order[0].Sources[0])[0]); l.Sources[0].ID != want || len(l.Sources[0].FoundBy) != 3 {
+			t.Errorf("order %d: source %+v, want id %s", i, l.Sources[0], want)
+		}
+		for _, e := range l.Evidence {
+			if e.Source != l.Sources[0].ID {
+				t.Errorf("order %d: %s rests on %s", i, e.ID, e.Source)
+			}
+		}
+	}
+	// Two mirrors, each later tied to the DOI by another report.
+	chain := []*FindingsReport{
+		report("https://mirror-a.example.org/article", ""),
+		report("https://mirror-b.example.org/article", ""),
+		report("https://mirror-a.example.org/article", doi),
+		report("https://mirror-b.example.org/article", doi),
+	}
+	var jobs []jobFindings
+	for n, f := range chain {
+		jobs = append(jobs, findingsFrom(n+1, ResearchWeb, f))
+	}
+	l := buildLedger(ledgerInput{jobs: jobs})
+	if len(l.Sources) != 1 || independentOriginals(l, []string{"E1.1", "E2.1", "E3.1", "E4.1"}) != 1 {
+		t.Errorf("a chain of names: %d sources, %+v", len(l.Sources), l.Sources)
+	}
+	// A source that repeats one of the names rests on the merged original.
+	repeat := &FindingsReport{
+		Sources:      []FoundSource{{Ref: "s", Kind: "web", Locator: "https://news.example.com/item", Primary: "https://mirror-b.example.org/article", Access: "read"}},
+		Observations: []Observation{{Ref: "o", Source: "s", Statement: "a summary"}},
+	}
+	l = buildLedger(ledgerInput{jobs: append(jobs, findingsFrom(5, ResearchWeb, repeat))})
+	if len(l.Sources) != 2 || independentOriginals(l, []string{"E1.1", "E5.1"}) != 1 {
+		t.Errorf("a repeat of a merged name: sources %+v", l.Sources)
 	}
 }

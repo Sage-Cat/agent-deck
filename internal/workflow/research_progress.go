@@ -159,9 +159,12 @@ func (c *Controller) ResearchProgress(id string) (ResearchProgress, error) {
 		if readJSONLoose(c.researchResultJSON(w), &res) == nil {
 			p.Outcome, p.Stop = res.Outcome, res.Stop.Code
 			p.Audit = res.Audit.Verdict
-			if res.Audit.Passed {
+			switch {
+			case res.Audit.Passed:
 				p.Audit = "passed"
-			} else {
+			case res.Audit.nothingVerified():
+				p.Audit = auditNothingVerified
+			default:
 				p.Audit = "not passed"
 			}
 		}

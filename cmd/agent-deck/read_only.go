@@ -11,16 +11,6 @@ import (
 	"github.com/asheshgoplani/agent-deck/internal/session"
 )
 
-// Flags that would undo --read-only when a custom command or an extra
-// argument passes them to the tool: for Claude also those that bring back
-// settings files (and their allow rules), more tools or more allow rules.
-var (
-	claudeBypassFlags = []string{"--dangerously-skip-permissions", "--allow-dangerously-skip-permissions", "--permission-mode",
-		"--settings", "--setting-sources", "--tools", "--allowedTools", "--allowed-tools"}
-	codexBypassFlags = []string{"--dangerously-bypass-approvals-and-sandbox", "--yolo", "--full-auto", "--approve-for-me",
-		"--sandbox", "-s", "--ask-for-approval", "-a"}
-)
-
 // readOnlyConflict refuses --read-only together with a flag that turns a
 // bypass of the tool's checks on.
 func readOnlyConflict(fs *flag.FlagSet, readOnly bool) error {
@@ -49,13 +39,21 @@ func readOnlyConflict(fs *flag.FlagSet, readOnly bool) error {
 // dontAsk: it reads its directory and readDirs, writes only in its
 // directory and refuses everything else without asking. Codex runs in the
 // workspace-write sandbox and never asks for more. Other tools have no
-// such mode.
+// such mode. A wrapper, the session's or its tool's, must keep the
+// command as {command} and pass no bypass, or the session does not start.
 func applyCLIReadOnly(inst *session.Instance, readOnly bool, readDirs []string) error {
 	if inst == nil || !readOnly {
 		return nil
 	}
 	if f := readOnlyBypass(inst); f != "" {
 		return fmt.Errorf("--read-only cannot hold: the session's command or extra arguments pass %s", f)
+	}
+	wrapper := inst.Wrapper
+	if def := session.GetToolDef(inst.Tool); wrapper == "" && def != nil {
+		wrapper = def.Wrapper
+	}
+	if err := session.ReadOnlyWrapperProblem(inst.Tool, wrapper); err != nil {
+		return fmt.Errorf("--read-only cannot hold: %w", err)
 	}
 	switch {
 	case session.IsClaudeCompatible(inst.Tool):
@@ -110,22 +108,12 @@ func readOnlyDirs(dirs []string) ([]string, error) {
 // configured command or its extra arguments pass, or "".
 func readOnlyBypass(inst *session.Instance) string {
 	words := strings.Fields(inst.Command)
-	var flags []string
 	switch {
 	case session.IsClaudeCompatible(inst.Tool):
 		words = append(words, strings.Fields(session.GetClaudeCommandForInstance(inst))...)
 		words = append(words, inst.ExtraArgs...)
-		flags = claudeBypassFlags
 	case session.IsCodexCompatible(inst.Tool):
 		words = append(words, strings.Fields(session.GetCodexCommand())...)
-		flags = codexBypassFlags
 	}
-	for _, w := range words {
-		for _, f := range flags {
-			if w == f || strings.HasPrefix(w, f+"=") {
-				return f
-			}
-		}
-	}
-	return ""
+	return session.ReadOnlyBypassFlag(inst.Tool, words)
 }

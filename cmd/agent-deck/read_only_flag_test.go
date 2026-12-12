@@ -168,3 +168,65 @@ func TestWorkflowReadOnlyLaunchParses(t *testing.T) {
 		}
 	}
 }
+
+// A read-only session runs its command under a wrapper only when the
+// wrapper keeps that command ({command}) and passes no bypass of its own.
+func TestApplyCLIReadOnly_AWrapperKeepsTheCommand(t *testing.T) {
+	for _, c := range []struct {
+		tool, wrapper, refusal string
+	}{
+		{"claude", "nice -n 5 {command}", ""},
+		{"codex", "nice {command}", ""},
+		{"claude", "my-sandbox --run", "{command}"},
+		{"codex", "codex --yolo", "{command}"},
+		{"claude", "{command} --dangerously-skip-permissions", "--dangerously-skip-permissions"},
+		{"claude", "{command} --permission-mode=bypassPermissions", "--permission-mode"},
+		{"codex", "{command} --yolo", "--yolo"},
+	} {
+		inst := &session.Instance{Tool: c.tool, ProjectPath: t.TempDir(), Wrapper: c.wrapper}
+		err := applyCLIReadOnly(inst, true, nil)
+		switch {
+		case c.refusal == "" && err != nil:
+			t.Errorf("%s under %q: %v", c.tool, c.wrapper, err)
+		case c.refusal != "" && (err == nil || !strings.Contains(err.Error(), c.refusal)):
+			t.Errorf("%s under %q: %v, want a refusal naming %s", c.tool, c.wrapper, err, c.refusal)
+		}
+	}
+}
+
+// A step under a lead starts in the group the workflow was created in,
+// wherever the lead is now; without a group it inherits the lead's.
+func TestWorkflowLaunchArgs_AStepStartsInTheWorkflowsGroup(t *testing.T) {
+	var fs *flag.FlagSet
+	handleLaunchCommand("_test", nil, func(f *flag.FlagSet) { fs = f })
+	args := workflow.LaunchArgs(workflow.LaunchSpec{Title: "step", Path: t.TempDir(), Tool: "claude", Parent: "lead-id", Group: "research/team",
+		ReadOnly: true})
+	if err := fs.Parse(normalizeCreationArgs(fs, args[1:])); err != nil {
+		t.Fatal(err)
+	}
+	if f := fs.Lookup("g"); f == nil || f.Value.String() != "research/team" || slices.Contains(args, "--inherit-group") {
+		t.Errorf("args %v", args)
+	}
+	if !slices.Contains(args, "--parent") || !slices.Contains(args, "--no-parent-dir") {
+		t.Errorf("the step is no longer the lead's child: %v", args)
+	}
+	// launch places the step in the -g group, not the lead's: an explicit
+	// group outranks the parent's.
+	if inherit := shouldInheritParentGroup(true, false, func() bool { return true }); inherit {
+		t.Error("an explicit group still inherits the parent's")
+	}
+	if got := resolveGroupSelection("research/team", "cwd-group", "lead-moved-here", true, false); got != "research/team" {
+		t.Errorf("launch places the step in %q", got)
+	}
+	// A research step starts on this machine, without a sandbox, a remote
+	// host or a wrapper of the launch's own.
+	for _, f := range []string{"sandbox", "sandbox-image", "ssh", "wrapper"} {
+		if fl := fs.Lookup(f); fl != nil && fl.Value.String() != fl.DefValue {
+			t.Errorf("--%s=%s", f, fl.Value.String())
+		}
+	}
+	inherit := workflow.LaunchArgs(workflow.LaunchSpec{Title: "step", Path: t.TempDir(), Tool: "claude", Parent: "lead-id"})
+	if !slices.Contains(inherit, "--inherit-group") || slices.Contains(inherit, "-g") {
+		t.Errorf("without a group: %v", inherit)
+	}
+}

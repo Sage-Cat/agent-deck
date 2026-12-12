@@ -43,8 +43,8 @@ type ResearchBudget struct {
 	// MaxWaves is how many waves of research jobs may run, the first,
 	// independent exploration included.
 	MaxWaves int `json:"max_waves"`
-	// MaxParallel is how many researchers run at once: the most jobs one
-	// wave may have.
+	// MaxParallel is how many researchers run at once. A wave may have
+	// more jobs: those past it wait their turn and run as others end.
 	MaxParallel int `json:"max_parallel"`
 	// MaxJobs is how many research jobs the workflow may run in all.
 	// Planning, analysis, synthesis and the audit are not jobs.
@@ -121,8 +121,8 @@ type ResearchOptions struct {
 	Format                             string // desired output format
 	Language                           string // output language; "" is the question's
 	// AllowChanges authorizes state-changing operations (experiments,
-	// configuration changes, restarts, flashing) and says on what; "" is
-	// read only.
+	// configuration changes, restarts, flashing) and says on what: when it
+	// names some of Hosts, it covers only those; "" is read only.
 	AllowChanges string
 	// Limits override the depth's; zero keeps it.
 	MaxWaves, MaxParallel, MaxJobs, MaxRevisions, MaxSteps int

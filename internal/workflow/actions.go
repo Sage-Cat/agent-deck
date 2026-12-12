@@ -74,6 +74,9 @@ func (c *Controller) Cancel(ctx context.Context, id string) (CancelResult, error
 		return res, err
 	}
 	if w.State == StateCancelled {
+		if IsResearchKind(t.Kind) {
+			return c.releaseKeptLeases(ctx, w, atts)
+		}
 		return res, nil
 	}
 	safe := map[string]bool{}
@@ -126,7 +129,8 @@ func (c *Controller) Cancel(ctx context.Context, id string) (CancelResult, error
 		}
 	}
 	// A research step that ended while its session could not be confirmed
-	// stopped kept its device lease: it goes once that session is gone.
+	// stopped kept its device lease: that session is stopped again, and the
+	// lease goes once it is gone.
 	ended := map[string]bool{}
 	if IsResearchKind(t.Kind) {
 		held, err := c.Store.View().Leases()
@@ -138,7 +142,7 @@ func (c *Controller) Cancel(ctx context.Context, id string) (CancelResult, error
 			if l.WorkflowID != w.ID || a == nil || !a.ExecState.Terminal() {
 				continue // a step still running or blocked was stopped above
 			}
-			ended[a.ID] = c.stepGone(ctx, a)
+			ended[a.ID] = c.stopStep(ctx, a)
 		}
 	}
 	err = c.Store.Update(func(tx *Tx) error {
@@ -200,6 +204,60 @@ func (c *Controller) Cancel(ctx context.Context, id string) (CancelResult, error
 	if err == nil && !c.DriverOf(w, t).Running {
 		err = c.deliverReport(ctx, w)
 	}
+	return res, err
+}
+
+// releaseKeptLeases stops again the sessions whose device leases a cancel
+// of research workflow w kept because they could not be confirmed stopped,
+// and releases the leases of each one that has stopped now; the others
+// stay kept. The caller holds the controller's lock.
+func (c *Controller) releaseKeptLeases(ctx context.Context, w *Workflow, atts []*Attempt) (CancelResult, error) {
+	var res CancelResult
+	held, err := c.Store.View().Leases()
+	if err != nil {
+		return res, err
+	}
+	gone := map[string]bool{}
+	for _, l := range held {
+		if a := byID(atts, l.AttemptID); l.WorkflowID == w.ID && a != nil {
+			if _, ok := gone[a.ID]; !ok {
+				gone[a.ID] = c.stopStep(ctx, a)
+			}
+		}
+	}
+	if len(gone) == 0 {
+		return res, nil
+	}
+	err = c.Store.Update(func(tx *Tx) error {
+		leases, err := tx.Leases()
+		if err != nil {
+			return err
+		}
+		for _, l := range leases {
+			g, ok := gone[l.AttemptID]
+			switch {
+			case !ok || l.WorkflowID != w.ID:
+			case g:
+				if err := tx.ReleaseLease(l.Resource, l.AttemptID); err != nil {
+					return err
+				}
+				res.Released = append(res.Released, l.Resource)
+				if err := tx.AddEvent(w.ID, l.AttemptID, "lease_released", map[string]any{"why": "the session of the cancelled step has stopped"}); err != nil {
+					return err
+				}
+			default:
+				res.Kept = append(res.Kept, l.Resource)
+			}
+		}
+		if len(res.Released) == 0 {
+			return nil
+		}
+		w.Reason = "cancelled by the user"
+		if len(res.Kept) > 0 {
+			w.Reason += "; leases kept until released by hand: " + strings.Join(res.Kept, ", ")
+		}
+		return tx.UpdateWorkflow(w)
+	})
 	return res, err
 }
 

@@ -54,7 +54,7 @@ func newResearchHarness(t *testing.T) (*harness, *researchCrew) {
 	crew := &researchCrew{t: t, c: h.c, silent: map[string]int{}, inTurn: map[string]bool{}, prompts: map[string]string{}, runs: map[string]int{},
 		jobs: []JobRequest{
 			{Role: ResearchWeb, Question: "What do the standard and the vendors say about link loss on a channel switch?", Sources: []string{"web"}, Subquestions: []string{"Q1"}},
-			{Role: ResearchCode, Question: "How does the code handle a channel switch, and how did it change?", Sources: []string{"repository history"}, Subquestions: []string{"Q2"}},
+			{Role: ResearchCode, Question: "How does the code handle a channel switch, and how did it change?", Sources: []string{"repository"}, Subquestions: []string{"Q2"}},
 		}}
 	f.agent = crew.act
 	return h, crew
@@ -640,8 +640,10 @@ func TestResearch_Admission(t *testing.T) {
 	b, _ := DepthBudget(DepthDeep)
 	run := &researchRun{spec: &ResearchSpec{Budget: b}}
 	atts := []*Attempt{{}} // the plan
-	if n, _ := admission(b, run, atts, 1); n != b.MaxParallel {
-		t.Errorf("first wave %d, want %d", n, b.MaxParallel)
+	// max_parallel bounds the researchers at work, not the wave: the jobs
+	// of the budget make the first wave.
+	if n, _ := admission(b, run, atts, 1); n != b.MaxJobs {
+		t.Errorf("first wave %d, want %d", n, b.MaxJobs)
 	}
 	if n, why := admission(b, run, atts, b.MaxWaves+1); n != 0 || !strings.Contains(why, "waves") {
 		t.Errorf("past the last wave: %d %q", n, why)
@@ -659,6 +661,16 @@ func TestResearch_Admission(t *testing.T) {
 	}
 	if n, why := admission(b, run, many, 2); n != 1 || !strings.Contains(why, "steps") {
 		t.Errorf("one step left before the reserve: %d %q", n, why)
+	}
+	// The analysis and the decision give way to one job, not to none.
+	for _, c := range []struct{ room, want int }{{2, 1}, {1, 1}, {0, 0}} {
+		atts := make([]*Attempt, b.MaxSteps-b.reserve()-c.room)
+		for i := range atts {
+			atts[i] = &Attempt{}
+		}
+		if n, _ := admission(b, run, atts, 2); n != c.want {
+			t.Errorf("%d steps before the reserve: %d jobs, want %d", c.room, n, c.want)
+		}
 	}
 }
 
@@ -753,7 +765,7 @@ func TestResearch_InconclusiveIsAnOutcome(t *testing.T) {
 		r.Outcome = OutcomeInconclusive
 		r.Claims[0].Class, r.Coverage[0].Status = ClassHypothesis, "unanswered"
 	}
-	crew.audit = func(r *AuditReport, n int) { r.Checked = []string{} }
+	// The hypothesis cites evidence, so the audit still checks it.
 	w := h.createResearch(&ResearchOptions{Depth: DepthQuick})
 	w = h.run(w.ID, 80)
 	_, task, _, _ := h.c.load(w.ID)

@@ -231,6 +231,9 @@ func workflowCreate(profile string, args []string) error {
 		prof.Checks = append(prof.Checks, workflow.Check{Name: name, Argv: []string{"sh", "-c", cmd}})
 	}
 	k, builtIn := workflow.LookupKind(*kind)
+	if builtIn && (*preset != "" || *think != "" || *code != "" || *review != "") {
+		return fmt.Errorf("workflow %s has fixed agents: drop --preset, --think, --code and --review, or use --kind feature", k.ID)
+	}
 	if builtIn && k.Family != workflow.FamilyCode && k.Family != workflow.FamilyRefactoring {
 		if k.Family == workflow.FamilyResearch && (len(checks) > 0 || path != "") {
 			return fmt.Errorf("--kind %s runs no checks: drop --check, --profile and --profile-file", k.ID)
@@ -243,12 +246,10 @@ func workflowCreate(profile string, args []string) error {
 	}
 	var roles workflow.Roles
 	presetUsed := ""
-	if builtIn {
-		if *preset != "" || *think != "" || *code != "" || *review != "" {
-			return fmt.Errorf("workflow %s has fixed agents: drop --preset, --think, --code and --review, or use --kind feature", k.ID)
+	if !builtIn {
+		if roles, presetUsed, err = workflow.ResolveRoles(cfg.Workflow, workflow.RoleChoice{Preset: *preset, Think: *think, Code: *code, Review: *review}); err != nil {
+			return err
 		}
-	} else if roles, presetUsed, err = workflow.ResolveRoles(cfg.Workflow, workflow.RoleChoice{Preset: *preset, Think: *think, Code: *code, Review: *review}); err != nil {
-		return err
 	}
 	if *fixLimit < 0 {
 		*fixLimit = workflow.DefaultFixLimit(cfg.Workflow)

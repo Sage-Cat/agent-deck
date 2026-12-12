@@ -151,7 +151,7 @@ func handleLaunchCommand(profile string, args []string, inspectFlags func(*flag.
 	sandboxImage := fs.String("sandbox-image", "", "Docker image for sandbox (overrides config default)")
 	yoloMode := fs.Bool("yolo", false, "Full auto-approve for Gemini, Codex or Hermes; Kimi: Ask When Needed (middle tier)")
 	autoMode := fs.Bool("auto", false, "Kimi only: Never Ask (full auto-approve)")
-	readOnly := fs.Bool("read-only", false, "Claude or Codex: no permission bypass; the tool may write only in the session's directory (Claude: --restricted without settings files, only the reading, web and file tools, --permission-mode dontAsk; Codex: workspace-write sandbox, network as its config sets it, open when unset). Persisted")
+	readOnly := fs.Bool("read-only", false, "Claude or Codex: no permission bypass; the tool may write only in the session's directory (Claude: --restricted without settings files, only the reading, web and file tools, --permission-mode dontAsk; Codex: workspace-write sandbox, network as its config sets it, open when unset); API keys and provider switches the tmux server would pass on are dropped, ones the configuration sets still apply. Persisted")
 	var readDirs []string
 	fs.Func("read-dir", "With --read-only: one more directory a Claude session may read but not write (repeatable; Codex reads everywhere already)", func(v string) error { readDirs = append(readDirs, v); return nil })
 	claudeFlags := registerClaudeOptionFlags(fs)

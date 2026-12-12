@@ -11,13 +11,16 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
 
+	"github.com/asheshgoplani/agent-deck/internal/childenv"
 	"github.com/asheshgoplani/agent-deck/internal/optiming"
 	"github.com/asheshgoplani/agent-deck/internal/termreply"
+	"github.com/asheshgoplani/agent-deck/internal/tmuxutf8"
 	"github.com/creack/pty"
 	"golang.org/x/sys/unix"
 	"golang.org/x/term"
@@ -1043,11 +1046,55 @@ func (s *Session) StreamOutput(ctx context.Context, w io.Writer) error {
 // attachReadOnlyCmd uses the caller's terminal directly.
 
 func (s *Session) attachCmd(ctx context.Context) *exec.Cmd {
-	return s.tmuxCmdContext(ctx, "-u", "attach-session", "-t", s.Name)
+	return withoutOuterTmux(s.tmuxCmdContext(ctx, "-u", "attach-session", "-t", s.Name))
 }
 
 func (s *Session) attachReadOnlyCmd(ctx context.Context) *exec.Cmd {
-	return s.tmuxCmdContext(ctx, "-u", "attach-session", "-r", "-t", s.Name)
+	return withoutOuterTmux(s.tmuxCmdContext(ctx, "-u", "attach-session", "-r", "-t", s.Name))
+}
+
+// withoutOuterTmux drops $TMUX and $TMUX_PANE from an attach client. With
+// $TMUX set, tmux refuses an attach ("sessions should be nested with care")
+// when the client's terminal has the name of any pane on the target server,
+// a dead pane's included. A dead pane's terminal is free, the next PTY gets
+// its name, and every attach from an agent-deck started inside tmux fails.
+// For a session without a socket name $TMUX chose the server, so the client
+// names that server with -S.
+func withoutOuterTmux(cmd *exec.Cmd) *exec.Cmd {
+	path := socketPathFromTmuxEnv(os.Getenv("TMUX"))
+	if path == "" {
+		return cmd
+	}
+	if len(cmd.Args) > 1 && !namesServer(cmd.Args[1:]) {
+		rest := cmd.Args[1:]
+		args := make([]string, 0, len(cmd.Args)+2)
+		args = append(args, cmd.Args[0])
+		if len(rest) > 0 && rest[0] == tmuxutf8.Flag {
+			args = append(args, rest[0])
+			rest = rest[1:]
+		}
+		args = append(args, "-S", path)
+		cmd.Args = append(args, rest...)
+	}
+	env := cmd.Env
+	if env == nil {
+		env = childenv.ForSelfReexec()
+	}
+	cmd.Env = childenv.SelfReexecFilter(env, "TMUX", "TMUX_PANE")
+	return cmd
+}
+
+// namesServer reports whether tmux's global flags in args pick the server.
+func namesServer(args []string) bool {
+	for _, a := range args {
+		if !strings.HasPrefix(a, "-") {
+			return false
+		}
+		if a == "-L" || a == "-S" {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Session) resizeCmd(cols, rows int) *exec.Cmd {

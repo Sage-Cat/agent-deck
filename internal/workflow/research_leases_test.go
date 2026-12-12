@@ -171,6 +171,8 @@ func TestDriver_ArestartForALeaseDoesNotDeliverAgain(t *testing.T) {
 	h, crew := newResearchHarness(t)
 	activeFixtureJob(crew)
 	crew.inTurn["researcher/runtime"] = true
+	out := filepath.Join(t.TempDir(), "deliveries")
+	h.c.ReportCommand = []string{"/bin/sh", "-c", `echo delivered >> "$1"`, "report", out}
 	w := h.createResearch(fixtureOptions())
 	h.run(w.ID, 3)
 	job := h.attempts(w.ID)[1]
@@ -181,12 +183,17 @@ func TestDriver_ArestartForALeaseDoesNotDeliverAgain(t *testing.T) {
 	if w = h.run(w.ID, 80); w.State != StateReady || len(mustLeases(t, h.c)) != 1 {
 		t.Fatalf("state %s, leases %+v", w.State, mustLeases(t, h.c))
 	}
+	// The first driver delivers the report, then stops while the lease is held.
+	if err := h.c.RunWorkflow(context.Background(), w.ID, time.Millisecond, true); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(out); string(b) != "delivered\n" {
+		t.Fatalf("first delivery: %q", b)
+	}
 	started := false
 	if _, err := h.c.EnsureDriver(w.ID, func(string) error { started = true; return nil }); err != nil || !started {
 		t.Fatalf("no driver started for the lease: %v", err)
 	}
-	out := filepath.Join(t.TempDir(), "deliveries")
-	h.c.ReportCommand = []string{"/bin/sh", "-c", `echo delivered >> "$1"`, "report", out}
 	setSessionStatus(h, job.SessionTitle, "waiting")
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
@@ -196,7 +203,44 @@ func TestDriver_ArestartForALeaseDoesNotDeliverAgain(t *testing.T) {
 	if leases := mustLeases(t, h.c); len(leases) != 0 {
 		t.Errorf("leases %+v", leases)
 	}
+	if b, _ := os.ReadFile(out); string(b) != "delivered\n" {
+		t.Errorf("the report was delivered again: %q", b)
+	}
+}
+
+// A driver that stopped after the research became ready and before it
+// delivered the report: the driver started again for the lease delivers it,
+// once, and only then exits.
+func TestDriver_ARestartForALeaseDeliversAReportNotYetDelivered(t *testing.T) {
+	h, crew := newResearchHarness(t)
+	activeFixtureJob(crew)
+	crew.inTurn["researcher/runtime"] = true
+	out := filepath.Join(t.TempDir(), "deliveries")
+	h.c.ReportCommand = []string{"/bin/sh", "-c", `echo delivered >> "$1"`, "report", out}
+	w := h.createResearch(fixtureOptions())
+	h.run(w.ID, 3)
+	job := h.attempts(w.ID)[1]
+	stale := time.Now().Add(-reportSettle - time.Minute)
+	if err := os.Chtimes(filepath.Join(job.ArtifactsDir, ReportFile), stale, stale); err != nil {
+		t.Fatal(err)
+	}
+	// The passes reach ready, as the driver's do, without its delivery.
+	if w = h.run(w.ID, 80); w.State != StateReady || len(mustLeases(t, h.c)) != 1 {
+		t.Fatalf("state %s, leases %+v", w.State, mustLeases(t, h.c))
+	}
 	if _, err := os.Stat(out); !os.IsNotExist(err) {
-		t.Error("the report was delivered again")
+		t.Fatalf("delivered before any driver ran: %v", err)
+	}
+	setSessionStatus(h, job.SessionTitle, "waiting")
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := h.c.RunWorkflow(ctx, w.ID, time.Millisecond, false); err != nil || ctx.Err() != nil {
+		t.Fatalf("driver: %v, %v", err, ctx.Err())
+	}
+	if leases := mustLeases(t, h.c); len(leases) != 0 {
+		t.Errorf("leases %+v", leases)
+	}
+	if b, _ := os.ReadFile(out); string(b) != "delivered\n" {
+		t.Errorf("deliveries: %q", b)
 	}
 }

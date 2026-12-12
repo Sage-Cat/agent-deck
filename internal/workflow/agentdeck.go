@@ -33,12 +33,12 @@ type AgentDeckSessions struct {
 //
 // API credentials and provider switches are dropped too: should a launch
 // start the tmux server, they would otherwise reach every role and move it
-// to API billing or another provider without anyone choosing that.
+// to API billing or another provider without anyone choosing that. A
+// server that already holds them hands them to new panes; a read-only
+// session's spawn command drops those (session.ProviderCredentialEnv).
 func ChildEnv() []string {
-	return childenv.ForSelfReexec("AGENTDECK_ACCOUNT", "CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR",
-		"CODEX_HOME", "AGENTDECK_INSTANCE_ID",
-		"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN",
-		"CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY", "OPENAI_API_KEY")
+	return childenv.ForSelfReexec(append([]string{"AGENTDECK_ACCOUNT", "CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR",
+		"CODEX_HOME", "AGENTDECK_INSTANCE_ID"}, session.ProviderCredentialEnv...)...)
 }
 
 func (s *AgentDeckSessions) run(ctx context.Context, args ...string) ([]byte, []byte, error) {
@@ -60,7 +60,15 @@ func LaunchArgs(spec LaunchSpec) []string {
 	args := []string{"launch", spec.Path, "-t", spec.Title, "--json"}
 	if spec.Parent != "" {
 		// --no-parent-dir: a step sees only its own checkout, never the lead's.
-		args = append(args, "--parent", spec.Parent, "--no-parent-dir", "--inherit-group", "--no-transition-notify", "--no-tag")
+		args = append(args, "--parent", spec.Parent, "--no-parent-dir", "--no-transition-notify", "--no-tag")
+		if spec.Group != "" {
+			// The group the workflow was created in, wherever the lead is
+			// now: the account and config dir the workflow checked are that
+			// group's.
+			args = append(args, "-g", spec.Group)
+		} else {
+			args = append(args, "--inherit-group")
+		}
 	} else {
 		args = append(args, "-g", spec.Group, "--no-parent")
 	}
@@ -166,10 +174,16 @@ func (s *AgentDeckSessions) Info(ctx context.Context, id string) (SessionInfo, e
 	stdout, stderr, err := s.run(ctx, "session", "show", id, "--json")
 	info := SessionInfo{ID: id}
 	var res struct {
-		ID       string `json:"id"`
-		Status   string `json:"status"`
-		Substate string `json:"substate"`
-		Code     string `json:"code"`
+		ID        string   `json:"id"`
+		Status    string   `json:"status"`
+		Substate  string   `json:"substate"`
+		Group     string   `json:"group"`
+		Code      string   `json:"code"`
+		Tool      string   `json:"tool"`
+		Account   string   `json:"account"`
+		Command   string   `json:"command"`
+		Wrapper   string   `json:"wrapper"`
+		ExtraArgs []string `json:"extra_args"`
 	}
 	if jerr := json.Unmarshal(LastJSONObject(stdout), &res); jerr != nil {
 		if err != nil {
@@ -187,7 +201,8 @@ func (s *AgentDeckSessions) Info(ctx context.Context, id string) (SessionInfo, e
 	if err != nil || res.ID == "" {
 		return info, fmt.Errorf("session show %s: %v: %s", id, err, strings.TrimSpace(string(stderr)))
 	}
-	info.Exists, info.Status, info.Substate = true, res.Status, res.Substate
+	info.Exists, info.Status, info.Substate, info.Group = true, res.Status, res.Substate, res.Group
+	info.Tool, info.Account, info.Command, info.Wrapper, info.ExtraArgs = res.Tool, res.Account, res.Command, res.Wrapper, res.ExtraArgs
 	return info, nil
 }
 

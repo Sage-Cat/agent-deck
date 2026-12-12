@@ -2176,7 +2176,7 @@ Options:
   -read-dir value
     	With --read-only: one more directory a Claude session may read but not write (repeatable; Codex reads everywhere already)
   -read-only
-    	Claude or Codex: no permission bypass; the tool may write only in the session's directory (Claude: --restricted without settings files, only the reading, web and file tools, --permission-mode dontAsk; Codex: workspace-write sandbox, network as its config sets it, open when unset). Persisted
+    	Claude or Codex: no permission bypass; the tool may write only in the session's directory (Claude: --restricted without settings files, only the reading, web and file tools, --permission-mode dontAsk; Codex: workspace-write sandbox, network as its config sets it, open when unset); API keys and provider switches the tmux server would pass on are dropped, ones the configuration sets still apply. Persisted
   -resume-session string
     	Claude session ID to resume
   -sandbox
@@ -6497,7 +6497,7 @@ Error: flag: help requested
 ```text
 Usage of workflow create:
   -allow-changes string
-    	Research only: the state-changing operations authorized on --hosts (default: read only)
+    	Research only: the state-changing operations authorized on --hosts, or only on the hosts of them it names (default: read only)
   -check value
     	Extra check NAME=SHELL-COMMAND, run by the verifier (repeatable)
   -code string
@@ -6533,7 +6533,7 @@ Usage of workflow create:
   -max-jobs int
     	Research only: at most this many research jobs (default: the depth's)
   -max-parallel int
-    	Research only: at most this many researchers at once (default: the depth's)
+    	Research only: at most this many researchers at once; a wave's other jobs wait their turn (default: the depth's)
   -max-revisions int
     	Research only: at most this many revisions after a failed audit, 0 for none (default 2)
   -max-steps int
@@ -6792,7 +6792,7 @@ Error: flag: help requested
 ```text
 Usage of workflow create:
   -allow-changes string
-    	Research only: the state-changing operations authorized on --hosts (default: read only)
+    	Research only: the state-changing operations authorized on --hosts, or only on the hosts of them it names (default: read only)
   -check value
     	Extra check NAME=SHELL-COMMAND, run by the verifier (repeatable)
   -code string
@@ -6828,7 +6828,7 @@ Usage of workflow create:
   -max-jobs int
     	Research only: at most this many research jobs (default: the depth's)
   -max-parallel int
-    	Research only: at most this many researchers at once (default: the depth's)
+    	Research only: at most this many researchers at once; a wave's other jobs wait their turn (default: the depth's)
   -max-revisions int
     	Research only: at most this many revisions after a failed audit, 0 for none (default 2)
   -max-steps int

@@ -506,6 +506,12 @@ func (p *WorkflowPanel) retryCmd(v workflow.View) tea.Cmd {
 	attempt := "" // a code workflow lets the controller pick the step
 	if workflow.IsResearchKind(v.Kind) {
 		step := workflowResearchSelected(v, p.details[v.Workflow.ID], p.stepSel)
+		if step != nil && step.ID == p.stepSel && !workflowResearchRetryable(step) {
+			// The step the user chose: retry it or say why not, never
+			// another one in its place.
+			p.setStatus(fmt.Sprintf("step %s is %s; only a blocked step or a failed job can be retried", step.ID, step.ExecState), true)
+			return nil
+		}
 		if step == nil || !workflowResearchRetryable(step) {
 			step = workflowSelectedStep(v, "")
 		}
@@ -920,48 +926,24 @@ func (p *WorkflowPanel) hints(v *workflow.View, width int) string {
 	}
 }
 
-// catalogRows draws the catalog in the richest form that leaves the list
-// minListRows rows of the rows available: names, prices, agents and the
-// highlighted summary, then without the summary, then names only.
-func (p *WorkflowPanel) catalogRows(width, rows int) []string {
-	const minListRows = 3
-	note := lipgloss.NewStyle().Foreground(ColorTextDim)
-	full := workflowCatalogRows(p.catalog, p.catCursor, !p.inList, width, true)
-	for _, r := range wrapRows("Prices are rough estimates at list API prices; subscription use is not billed this way.", width-2) {
-		full = append(full, "  "+note.Render(r))
-	}
-	if len(full)+1+minListRows <= rows {
-		return full
-	}
-	if mid := workflowCatalogRows(p.catalog, p.catCursor, !p.inList, width, false); len(mid)+1+minListRows <= rows {
-		return mid
-	}
-	names := workflowCatalogNames(p.catalog, p.catCursor, !p.inList, width)
-	if room := max(rows-1-minListRows, 1); room < len(names) {
-		// Too short even for the names: a window around the highlighted kind.
-		start := min(max(p.catCursor-room/2, 0), len(names)-room)
-		return names[start : start+room]
-	}
-	return names
-}
-
 func (p *WorkflowPanel) renderList(width int) []string {
 	status := p.statusRows(width)
 	rows := p.listRows(len(status))
 	out := []string{p.titleLine(width), strings.Repeat("─", width)}
-	cat := p.catalogRows(width, rows)
-	out = append(out, cat...)
-	out = append(out, strings.Repeat("─", width))
-	rows = max(rows-len(cat)-1, 1)
 	var body []string
 	selHeader, selStep := 0, -1
 	switch {
+	case !p.inList:
+		// The catalog tab: the built-in workflows by name and price. The
+		// workflows themselves are the other tab.
+		body = workflowCatalogNames(p.catalog, p.catCursor, true, width)
+		if !p.loaded && p.loadErr != "" {
+			body = append(body, wrapRows(lipgloss.NewStyle().Foreground(ColorRed).Render("cannot read workflows: "+p.loadErr), width)...)
+		}
 	case !p.loaded && p.loadErr != "":
 		body = wrapRows(lipgloss.NewStyle().Foreground(ColorRed).Render("cannot read workflows: "+p.loadErr), width)
 	case !p.loaded:
 		body = []string{lipgloss.NewStyle().Foreground(ColorTextDim).Render("loading…")}
-	case len(p.views) == 0:
-		body = []string{lipgloss.NewStyle().Foreground(ColorTextDim).Render("No workflows yet. Pick one above and press Enter.")}
 	default:
 		for i, v := range p.views {
 			selected := i == p.cursor && p.inList

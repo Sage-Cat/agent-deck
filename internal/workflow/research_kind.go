@@ -7,11 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/asheshgoplani/agent-deck/internal/atomicfile"
 	"github.com/asheshgoplani/agent-deck/internal/session"
@@ -33,7 +35,7 @@ import (
 // from the accepted report of the newest finished attempt of each job.
 
 // researchPromptVersion is recorded with every research workflow.
-const researchPromptVersion = 1
+const researchPromptVersion = 3
 
 // ranOnceMore prefixes the reason of a step that ran once more.
 const ranOnceMore = "runs once more: "
@@ -223,12 +225,19 @@ func (c *Controller) createResearch(ctx context.Context, o CreateOptions, k Kind
 	if err != nil {
 		return nil, err
 	}
+	// A role whose account keeps its login in one dir, while its tool would
+	// run in another, could never run on that account.
+	for _, s := range append([]Slot{k.Lead, k.Analyst, k.Synthesizer, k.Auditor}, k.Peers...) {
+		if why := session.CredentialDirConflict(s.Assignment.Tool, accounts[s.Label], group); why != "" {
+			return nil, fmt.Errorf("research role %s: %s, so it would not run on that account: assign it another account or point that setting at the account's dir", s.Label, why)
+		}
+	}
 	profileJSON, profileDigest, err := o.Profile.JSON()
 	if err != nil {
 		return nil, err
 	}
 	specJSON, err := json.Marshal(TaskSpec{Goal: question, DoneWhen: o.DoneWhen, Kind: k.ID, Group: strings.TrimSpace(o.Group),
-		Accounts: accounts, ClaudeConfigDir: session.NewSessionClaudeConfigDir(group), Research: spec})
+		Accounts: accounts, Launch: launchIdentities(k, accounts, group), Research: spec})
 	if err != nil {
 		return nil, fmt.Errorf("encoding task spec: %w", err)
 	}
@@ -387,6 +396,231 @@ func claudeAccountMoved(group, dir string) string {
 	return ""
 }
 
+// accountKey keys AccountDirs: a slot may name Claude and Codex dirs.
+func accountKey(tool, account string) string {
+	return tool + ":" + account
+}
+
+// accountDir is the config dir a new session of tool on account ("" for
+// none) starts from, as its launch resolves it: Claude's through the same
+// chain as a session (the slot's config_dir, else the group's and below),
+// Codex's home (the slot's config_dir, else the profile's or the global
+// one). "" for any other tool.
+func accountDir(tool, account, group string) string {
+	switch {
+	case session.IsClaudeCompatible(tool):
+		return session.NewSessionClaudeConfigDirForAccount(group, account)
+	case session.IsCodexCompatible(tool):
+		return session.NewSessionCodexHome(account)
+	}
+	return ""
+}
+
+// launchIdentities records at creation what decides the account, the
+// config dir, the provider and the billing of every Claude or Codex role,
+// with its account or without one, so a setting changed later moves no
+// step: it stops it.
+func launchIdentities(k Kind, accounts map[string]string, group string) map[string]map[string]string {
+	out := map[string]map[string]string{}
+	for _, s := range append([]Slot{k.Lead, k.Analyst, k.Synthesizer, k.Auditor}, k.Peers...) {
+		tool := s.Assignment.Tool
+		if id := session.NewSessionLaunchIdentity(tool, accounts[s.Label], group); id != nil {
+			out[accountKey(tool, accounts[s.Label])] = id
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// launchMoved says why a step of tool on account ("" for none) in group
+// would now start on another account, config dir, provider or billing
+// than at creation, "" when it would not or nothing was recorded for it.
+// It names the first setting that differs, never a secret.
+func launchMoved(recorded map[string]map[string]string, tool, account, group string) string {
+	was, ok := recorded[accountKey(tool, account)]
+	if !ok {
+		return ""
+	}
+	now := session.NewSessionLaunchIdentity(tool, account, group)
+	// An identity recorded by an earlier version lacks what the config
+	// files and the command's or an inline init script's assignments pick,
+	// and holds a credential as "set": it is compared on the rest, and
+	// "set" stands for any value.
+	// The version before this one lacked only some API keys, and is held to
+	// the rest.
+	legacy := was[session.LaunchConfigFiles] != now[session.LaunchConfigFiles]
+	if legacy {
+		for _, k := range session.LaunchKeySettings(tool, now) {
+			delete(now, k)
+		}
+	}
+	if legacy && was[session.LaunchConfigFiles] == session.LaunchRecordedNoKeys {
+		legacy = false
+		delete(now, session.LaunchConfigFiles)
+		was = maps.Clone(was)
+		delete(was, session.LaunchConfigFiles)
+	}
+	if legacy {
+		was = maps.Clone(was)
+		for k := range session.ConfigFileIdentity(tool, now[session.LaunchConfigDir]) {
+			delete(now, k)
+			delete(was, k)
+		}
+		delete(now, session.LaunchConfigFiles)
+		delete(was, session.LaunchConfigFiles)
+	}
+	who := "new " + tool + " sessions"
+	if account != "" {
+		who = fmt.Sprintf("%s on account %q", who, account)
+	}
+	shown := func(v string) string {
+		switch {
+		case v == "":
+			return "not set"
+		case strings.HasPrefix(v, "sha256:"):
+			return "another value"
+		}
+		return fmt.Sprintf("%q", v)
+	}
+	for _, k := range []string{session.LaunchAccount, session.LaunchConfigDir, session.LaunchCommand} {
+		if was[k] == now[k] {
+			continue
+		}
+		switch k {
+		case session.LaunchAccount:
+			if was[k] == "" {
+				return fmt.Sprintf("%s now get account %q, and this workflow was created when they got none", who, now[k])
+			}
+			return fmt.Sprintf("%s now get account %q, and this workflow was created when they got %q", who, now[k], was[k])
+		case session.LaunchConfigDir:
+			return fmt.Sprintf("%s now start from %s, and this workflow was created when they started from %s", who, dirName(now[k]), dirName(was[k]))
+		default:
+			return fmt.Sprintf("%s now run the command %q, and this workflow was created when they ran %q", who, now[k], was[k])
+		}
+	}
+	var keys []string
+	for k := range was {
+		keys = append(keys, k)
+	}
+	for k := range now {
+		if _, ok := was[k]; !ok {
+			keys = append(keys, k)
+		}
+	}
+	slices.Sort(keys)
+	for _, k := range keys {
+		if was[k] == now[k] {
+			continue
+		}
+		if _, recorded := was[k]; legacy && (was[k] == "set" && now[k] != "" ||
+			!recorded && (strings.HasSuffix(k, " in the command") || strings.HasSuffix(k, " in [shell].init_script"))) {
+			continue
+		}
+		if strings.HasPrefix(now[k], "sha256:") && strings.HasPrefix(was[k], "sha256:") {
+			return fmt.Sprintf("%s now launch with another %s than when this workflow was created", who, k)
+		}
+		return fmt.Sprintf("%s now launch with %s %s, and this workflow was created when it was %s", who, k, shown(now[k]), shown(was[k]))
+	}
+	return ""
+}
+
+func dirName(dir string) string {
+	if dir == "" {
+		return "no config dir of their own"
+	}
+	return "config dir " + dir
+}
+
+// accountMoved says why a step of tool on account ("" for none) would now
+// run on another configuration than at creation, "" when it would not or
+// nothing was recorded for it (a workflow stored before AccountDirs).
+func accountMoved(dirs map[string]string, tool, account, group string) string {
+	was, ok := dirs[accountKey(tool, account)]
+	if !ok {
+		return ""
+	}
+	now := accountDir(tool, account, group)
+	if now == was {
+		return ""
+	}
+	name := func(dir string) string {
+		if dir == "" {
+			return "no config dir of its own"
+		}
+		return "config dir " + dir
+	}
+	if account == "" {
+		return fmt.Sprintf("new %s sessions now start from %s, and this workflow was created when they started from %s", tool, name(now), name(was))
+	}
+	return fmt.Sprintf("account %q now starts %s from %s, and this workflow was created when it started from %s", account, tool, name(now), name(was))
+}
+
+// newClaudeCommand is the Claude command a new session of group runs.
+func newClaudeCommand(group string) string {
+	return session.GetClaudeCommandForInstance(&session.Instance{Tool: "claude", GroupPath: group})
+}
+
+// claudeCommandMoved says why a Claude step on account ("" for none)
+// cannot run as the workflow was created, "" when it can: a launcher
+// command of its own picks the account itself, so a named account cannot
+// hold under one, and a command that became or stopped being a launcher
+// since creation would move the step to another account.
+func claudeCommandMoved(was, account, group string) string {
+	now := newClaudeCommand(group)
+	if was != "" && now != was && (!session.PlainClaudeCommand(now) || !session.PlainClaudeCommand(was)) {
+		return fmt.Sprintf("new Claude sessions now run the command %q, and this workflow was created when they ran %q",
+			session.RedactLaunchText(now), session.RedactLaunchText(was))
+	}
+	if account != "" && !session.PlainClaudeCommand(now) {
+		return fmt.Sprintf("the Claude command %q is a launcher that picks the account itself, so account %q cannot hold", session.RedactLaunchText(now), account)
+	}
+	return ""
+}
+
+// roleMoved says why a step of tool on account would start on another
+// account, config dir, provider or billing than the workflow was created
+// with in group, "" when it would not, and what the user can do about it.
+// A named account cannot hold under a Claude launcher command that picks
+// the account itself, nor when the command or an env layer sets the
+// tool's login dir to another dir than the account's: creation refuses
+// that, and a workflow recorded with it can only be created again.
+func roleMoved(spec TaskSpec, tool, account, group string) (why, fix string) {
+	if why = roleSettingsMoved(spec, tool, account, group); why != "" {
+		return why, "undo that change and retry, or cancel"
+	}
+	if conflict := session.CredentialDirConflict(tool, account, group); conflict != "" {
+		return conflict + ", so a step would not run on that account",
+			"undo a change made since the workflow was created and retry, or cancel and create the workflow again"
+	}
+	return "", ""
+}
+
+// roleSettingsMoved says why a step would start on other settings than the
+// ones recorded at creation, or under a Claude launcher that picks the
+// account itself, "" when it would not.
+func roleSettingsMoved(spec TaskSpec, tool, account, group string) string {
+	if spec.Launch != nil {
+		why := launchMoved(spec.Launch, tool, account, group)
+		if now := newClaudeCommand(group); why == "" && account != "" && session.IsClaudeCompatible(tool) && !session.PlainClaudeCommand(now) {
+			why = fmt.Sprintf("the Claude command %q is a launcher that picks the account itself, so account %q cannot hold", session.RedactLaunchText(now), account)
+		}
+		return why
+	}
+	why := ""
+	if account == "" && tool == "claude" {
+		why = claudeAccountMoved(group, spec.ClaudeConfigDir)
+	}
+	if why == "" {
+		why = accountMoved(spec.AccountDirs, tool, account, group)
+	}
+	if why == "" && session.IsClaudeCompatible(tool) {
+		why = claudeCommandMoved(spec.ClaudeCommand, account, group)
+	}
+	return why
+}
+
 // --- the run ----------------------------------------------------------------
 
 // researchRun is what a research step needs besides the attempts: the
@@ -452,6 +686,9 @@ func (c *Controller) stepResearch(ctx context.Context, w *Workflow, t *Task, att
 	if err != nil {
 		return false, err
 	}
+	if ended, err := c.endBlockPastBudget(ctx, k, w, t, run, atts); ended || err != nil {
+		return ended, err
+	}
 	for _, a := range atts {
 		var progressed bool
 		switch a.ExecState {
@@ -481,24 +718,58 @@ func (c *Controller) startResearch(ctx context.Context, k Kind, w *Workflow, t *
 	if a.Role != RoleLead && lead == "" {
 		return false, c.noteWaiting(a, "waiting for the lead's session")
 	}
-	if a.Role != RoleLead {
+	if a.Role == RoleLead && lead == "" && a.PrevAttemptID != "" {
+		// A lead whose launch got no answer may have started all the same:
+		// the retry sends its step to that session instead of adopting it
+		// without a message.
+		id, found, err := c.Sessions.Find(ctx, a.SessionTitle)
+		if err != nil {
+			return false, fmt.Errorf("looking for session %s: %w", a.SessionTitle, err)
+		}
+		if found {
+			lead = id
+		}
+	}
+	var leadInfo SessionInfo
+	if lead != "" {
 		info, err := c.Sessions.Info(ctx, lead)
 		if err != nil {
 			return false, err
 		}
-		if !info.Exists {
+		if !info.Exists && a.Role != RoleLead {
 			return true, c.blockAttempt(w, a, ExecBlocked, errLeadDeleted.Error())
 		}
+		leadInfo = info
 	}
-	if a.Assignment.Tool == "claude" && a.Assignment.Account == "" && (a.Role != RoleLead || lead == "") {
-		// Created when a new Claude session got no account: a default or
-		// a config dir set since would move this step onto another one.
-		spec, err := t.Spec()
-		if err != nil {
-			return false, err
+	// A default, a config dir, an account's config dir or a Claude
+	// launcher set since creation would move this step onto another
+	// account: a new session starts in the workflow's group, a step sent
+	// to the lead runs in the lead's session wherever it is now.
+	spec, err := t.Spec()
+	if err != nil {
+		return false, err
+	}
+	group, why, fix := leadGroup(w, t), "", ""
+	if a.Role == RoleLead && lead != "" && leadInfo.Group != "" && leadInfo.Group != group {
+		if why, _ = roleMoved(spec, a.Assignment.Tool, a.Assignment.Account, leadInfo.Group); why != "" {
+			why, fix = fmt.Sprintf("the lead's session was moved to group %q, where %s", leadInfo.Group, why), "undo that change and retry, or cancel"
 		}
-		if why := claudeAccountMoved(leadGroup(w, t), spec.ClaudeConfigDir); why != "" {
-			return true, c.blockAttempt(w, a, ExecBlocked, why+"; it does not change accounts: undo that change and retry, or cancel")
+	} else {
+		why, fix = roleMoved(spec, a.Assignment.Tool, a.Assignment.Account, group)
+	}
+	if why != "" {
+		return true, c.blockAttempt(w, a, ExecBlocked, why+"; it does not change accounts: "+fix)
+	}
+	if a.Role == RoleLead && lead != "" {
+		// Launched without an account, the lead got the one new sessions
+		// got then: the one recorded at creation, which roleMoved has kept.
+		account, known := a.Assignment.Account, true
+		if account == "" {
+			id, ok := spec.Launch[accountKey(a.Assignment.Tool, "")]
+			account, known = id[session.LaunchAccount], ok
+		}
+		if why := leadSessionChanged(leadInfo, a.Assignment.Tool, account, known); why != "" {
+			return true, c.blockAttempt(w, a, ExecBlocked, why+"; its next step would run there: undo that change (session set) and retry, or cancel")
 		}
 	}
 	if err := os.MkdirAll(a.Workspace, 0o755); err != nil {
@@ -508,6 +779,9 @@ func (c *Controller) startResearch(ctx context.Context, k Kind, w *Workflow, t *
 		job := run.byID[researchRef(a)]
 		if job == nil {
 			return true, c.blockAttempt(w, a, ExecBlocked, "its research job "+researchRef(a)+" is missing; cancel the workflow")
+		}
+		if wait := c.researcherWait(ctx, run.spec.Budget, atts, a); wait != "" {
+			return false, c.noteWaiting(a, wait)
 		}
 		if job.Request.Active {
 			if wait, err := c.takeDeviceLeases(w, a, job); err != nil || wait != "" {
@@ -530,43 +804,143 @@ func (c *Controller) startResearch(ctx context.Context, k Kind, w *Workflow, t *
 		return c.sendLead(ctx, w, a, lead, path)
 	}
 	ls := LaunchSpec{Path: a.Workspace, Tool: a.Assignment.Tool, Account: a.Assignment.Account, Model: a.Assignment.Model,
-		Effort: a.Assignment.Effort, MessageFile: path, Parent: lead, ReadOnly: true}
+		Effort: a.Assignment.Effort, MessageFile: path, Parent: lead, Group: group, ReadOnly: true}
 	if session.IsClaudeCompatible(ls.Tool) {
-		ls.ReadDirs = c.researchReadDirs(w, run.spec)
+		ls.ReadDirs, _ = c.researchReadDirs(w, run, a)
 	}
 	if a.Role == RoleLead {
-		ls.Parent, ls.Group = "", leadGroup(w, t)
+		ls.Parent = ""
 	}
 	return c.dispatch(ctx, w, a, ls)
 }
 
+// leadSessionChanged says why the lead's own session would run its next
+// step on another account or configuration than the workflow launched it
+// with (tool on account, when the account is known): a tool, an account,
+// a command, a wrapper or extra arguments set on it since (session set),
+// which its next restart runs. "" when none was, or agent-deck did not
+// say.
+func leadSessionChanged(info SessionInfo, tool, launched string, known bool) string {
+	account := func(a string) string {
+		if a == "" {
+			return "no account of its own"
+		}
+		return fmt.Sprintf("account %q", a)
+	}
+	switch {
+	case info.Tool == "":
+		return ""
+	case info.Tool != tool:
+		return fmt.Sprintf("the lead's session now runs %s, and the workflow launched it with %s", info.Tool, tool)
+	case known && info.Account != launched:
+		return fmt.Sprintf("the lead's session is now on %s, and the workflow launched it on %s", account(info.Account), account(launched))
+	case info.Command != "" && info.Command != tool:
+		return fmt.Sprintf("the lead's session now runs the command %q, and the workflow launched it with %s", session.RedactLaunchText(info.Command), tool)
+	case info.Wrapper != "":
+		return fmt.Sprintf("the lead's session now runs under the wrapper %q", session.RedactLaunchText(info.Wrapper))
+	case len(info.ExtraArgs) > 0:
+		return fmt.Sprintf("the lead's session now passes the extra arguments %q", session.RedactLaunchText(strings.Join(info.ExtraArgs, " ")))
+	}
+	return ""
+}
+
 // researchReadDirs are the directories a read-only Claude step reads
-// besides its own: the workflow's files, the directory the research
-// started from and the sources the user named, a document by its
-// directory. One that is gone is left out: Claude does not start with it.
-func (c *Controller) researchReadDirs(w *Workflow, spec *ResearchSpec) []string {
-	paths := []string{filepath.Join(c.Root, w.ID)}
-	if spec != nil {
+// besides its own, a document by its directory; one that is gone is left
+// out, as Claude does not start with it. A researcher reads the question
+// and the sources the user named: the directory the research started
+// from, the repositories and the paths, never the workflow's own files
+// (the lead's plan with its hypotheses, the other jobs, the evidence). In
+// the first wave a source whose directory holds the workflow's files,
+// links resolved, is left out too, and returned in left. Every other step
+// reads the workflow's files as well.
+func (c *Controller) researchReadDirs(w *Workflow, run *researchRun, a *Attempt) (dirs, left []string) {
+	own := filepath.Join(c.Root, w.ID)
+	var paths []string
+	if a.Role == RoleResearcher {
+		paths = append(paths, filepath.Join(c.researchDir(w), "context"))
+	} else {
+		paths = append(paths, own)
+	}
+	firstWave := false
+	if job := run.byID[researchRef(a)]; a.Role == RoleResearcher && job != nil {
+		firstWave = job.Wave == 1
+	}
+	if spec := run.spec; spec != nil {
 		paths = append(paths, spec.Directory)
 		for _, r := range spec.Repos {
 			paths = append(paths, r.Path)
 		}
 		paths = append(paths, spec.Paths...)
 	}
-	var dirs []string
-	for _, p := range paths {
+	resolved := func(p string) string {
+		if r, err := filepath.EvalSymlinks(p); err == nil {
+			return r
+		}
+		return p
+	}
+	ownReal := resolved(own)
+	for i, p := range paths {
 		fi, err := os.Stat(p)
 		if err != nil || !filepath.IsAbs(p) {
 			continue
 		}
+		dir := p
 		if !fi.IsDir() {
-			p = filepath.Dir(p)
+			dir = filepath.Dir(p)
 		}
-		if p = filepath.Clean(p); !slices.Contains(dirs, p) {
-			dirs = append(dirs, p)
+		dir = filepath.Clean(dir)
+		if firstWave && i > 0 {
+			if rel, err := filepath.Rel(resolved(dir), ownReal); err == nil && filepath.IsLocal(rel) {
+				if !slices.Contains(left, p) {
+					left = append(left, p)
+				}
+				continue
+			}
+		}
+		if !slices.Contains(dirs, dir) {
+			dirs = append(dirs, dir)
 		}
 	}
-	return dirs
+	return dirs, left
+}
+
+// researcherWait says why a researcher must wait before it starts, "" when
+// it may: at most max_parallel researchers work at once, and every
+// researcher counts until it is known to be done. A running one counts; a
+// finished one while its agent is still in its turn (a report read once it
+// settled); one that failed or was cancelled while its session could not
+// be stopped (a rerun's predecessor, a job the user retries), which this
+// stops again on every pass; a blocked one whose session is not gone; and
+// any whose session cannot be told.
+func (c *Controller) researcherWait(ctx context.Context, b ResearchBudget, atts []*Attempt, a *Attempt) string {
+	var busy []string
+	for _, p := range atts {
+		if p.ID == a.ID || p.Role != RoleResearcher {
+			continue
+		}
+		switch p.ExecState {
+		case ExecQueued:
+			continue
+		case ExecFinished:
+			if c.stepIdle(ctx, p) {
+				continue
+			}
+		case ExecFailed, ExecCancelled:
+			if c.stepGone(ctx, p) || c.stopStep(ctx, p) {
+				continue
+			}
+		case ExecBlocked:
+			if c.stepGone(ctx, p) {
+				continue
+			}
+		}
+		busy = append(busy, p.ID)
+	}
+	if len(busy) < max(b.MaxParallel, 1) {
+		return ""
+	}
+	return fmt.Sprintf("waiting for a researcher's place: at most %d work at once, and %s %s not known to be done (in its turn, or its session not stopped)",
+		b.MaxParallel, strings.Join(busy, ", "), map[bool]string{true: "is", false: "are"}[len(busy) == 1])
 }
 
 // deviceResource is the lease of a machine or device.
@@ -613,6 +987,9 @@ func (c *Controller) observeResearch(ctx context.Context, k Kind, w *Workflow, t
 		if err == nil {
 			err = checkFindings(r, run.byID[researchRef(a)])
 		}
+		if err == nil {
+			err = checkReach(r, run.spec)
+		}
 		status, summary, accepted = r.Status, r.Summary, r
 	case a.Role == RoleAnalyst:
 		var r GapsReport
@@ -625,8 +1002,9 @@ func (c *Controller) observeResearch(ctx context.Context, k Kind, w *Workflow, t
 		var r SynthesisReport
 		r, err = ReadSynthesisReport(path, a)
 		if err == nil && r.Status == "done" {
-			if err = checkSynthesis(r, c.researchLedger(w, run, atts)); err == nil {
-				err = c.freezeVersion(w, run, a)
+			l := c.researchLedger(w, run, atts)
+			if err = checkSynthesis(r, l); err == nil {
+				err = c.freezeVersion(w, run, a, r, mergeContradictions(l.Contradictions, r.Contradictions))
 			}
 		}
 		status, summary, accepted = r.Status, r.Summary, r
@@ -730,28 +1108,28 @@ func (c *Controller) closeResearchStep(ctx context.Context, k Kind, w *Workflow,
 	release := func(tx *Tx) error {
 		return releaseOrKeep(tx, w, a, !stopped, "its session is not known to be stopped")
 	}
-	noRoom := false
-	if rerun && !researchRanTwice(atts, a) {
-		if !rerunFits(b, atts, a) {
-			noRoom = true
-			reason += fmt.Sprintf("; the budget's %d steps leave no room to run it again", b.MaxSteps)
-		} else {
-			next := c.newResearchAttempt(w, t, k, len(atts)+1, a.Role, a.Phase, k.slotOf(a), researchRef(a))
-			next.PrevAttemptID, next.SubjectAttemptID = a.ID, a.SubjectAttemptID
-			return c.Store.Update(func(tx *Tx) error {
-				a.ExecState, a.Verdict, a.FinishedAt, a.Reason = ExecFailed, AccInconclusive, c.now(), ranOnceMore+reason
-				if err := tx.UpdateAttempt(a); err != nil {
-					return err
-				}
-				if err := release(tx); err != nil {
-					return err
-				}
-				if err := tx.InsertAttempt(next); err != nil {
-					return err
-				}
-				return tx.AddEvent(w.ID, next.ID, "rerun", map[string]any{"of": a.ID, "why": reason})
-			})
-		}
+	// A step the budget cannot run again (a retry included) does not wait
+	// for one: the research ends with what it has (finishWithin).
+	noRoom := !rerunFits(b, atts, a)
+	if noRoom {
+		reason += fmt.Sprintf("; the budget's %d steps leave no room to run it again", b.MaxSteps)
+	}
+	if rerun && !researchRanTwice(atts, a) && !noRoom {
+		next := c.newResearchAttempt(w, t, k, len(atts)+1, a.Role, a.Phase, k.slotOf(a), researchRef(a))
+		next.PrevAttemptID, next.SubjectAttemptID = a.ID, a.SubjectAttemptID
+		return c.Store.Update(func(tx *Tx) error {
+			a.ExecState, a.Verdict, a.FinishedAt, a.Reason = ExecFailed, AccInconclusive, c.now(), ranOnceMore+reason
+			if err := tx.UpdateAttempt(a); err != nil {
+				return err
+			}
+			if err := release(tx); err != nil {
+				return err
+			}
+			if err := tx.InsertAttempt(next); err != nil {
+				return err
+			}
+			return tx.AddEvent(w.ID, next.ID, "rerun", map[string]any{"of": a.ID, "why": reason})
+		})
 	}
 	switch {
 	case a.Role == RoleResearcher:
@@ -765,12 +1143,35 @@ func (c *Controller) closeResearchStep(ctx context.Context, k Kind, w *Workflow,
 			}
 			return tx.AddEvent(w.ID, a.ID, "job_failed", map[string]any{"job": researchRef(a), "why": reason})
 		})
-	case noRoom && a.Role == RoleAnalyst:
-		return c.skipToSynthesis(k, w, t, atts, a, reason)
 	case noRoom:
-		return c.blockAttempt(w, a, ExecBlocked, "the "+k.slotOf(a).Name+" step gave no usable report ("+reason+"); cancel, or create the research again with more steps")
+		return c.finishWithin(ctx, k, w, t, atts, a, reason, release)
 	}
 	return c.blockAttempt(w, a, ExecBlocked, "the "+k.slotOf(a).Name+" step gave no usable report ("+reason+"); retry runs it again, or cancel")
+}
+
+// endBlockPastBudget ends a blocked step that the budget has no room to
+// run again: a retry would be refused, so the research does not wait for
+// one, whatever blocked it (a usage limit, a moved account, a question).
+// A step whose agent ended its turn without a report waits for a retry
+// the same way, and ends the same way. A researcher's job fails and its
+// wave goes on; any other step ends as finishWithin says.
+func (c *Controller) endBlockPastBudget(ctx context.Context, k Kind, w *Workflow, t *Task, run *researchRun, atts []*Attempt) (bool, error) {
+	b := run.spec.Budget
+	for _, a := range atts {
+		silent := a.ExecState == ExecWaitingInput && a.Reason == reasonNoReport
+		if (a.ExecState != ExecBlocked && !silent) || waveBlocked(a) || rerunFits(b, atts, a) {
+			continue
+		}
+		reason := "it was blocked (" + a.Reason + ")"
+		if silent {
+			reason = "it waited for a retry (" + a.Reason + ")"
+		}
+		if a.Role == RoleLead {
+			return true, c.finishWithin(ctx, k, w, t, atts, a, reason+fmt.Sprintf("; the budget's %d steps leave no room to run it again", b.MaxSteps), nil)
+		}
+		return true, c.closeResearchStep(ctx, k, w, t, b, atts, a, reason, false)
+	}
+	return false, nil
 }
 
 // stepsAfter is how many steps must still fit after a's step for the
@@ -988,10 +1389,44 @@ func checkPlan(r ResearchPlanReport, spec *ResearchSpec) string {
 		if err := checkJobRequest(j, false, spec, nil); err != nil {
 			return fmt.Sprintf("job %d: %s", i+1, err.Error())
 		}
+		if h := hypothesisIn(j.Question+"\n"+j.Scope, r.Hypotheses); h != "" {
+			return fmt.Sprintf("job %d gives the first wave hypothesis %s in its question or scope: state the job neutrally, so the first wave explores independently", i+1, h)
+		}
+		for _, src := range j.Sources {
+			if h := hypothesisIn(src, r.Hypotheses); h != "" {
+				return fmt.Sprintf("job %d spells hypothesis %s in its source %q: name only where to look, so the first wave explores independently", i+1, h, src)
+			}
+		}
 		for _, q := range j.Subquestions {
 			if !ids[q] {
 				return fmt.Sprintf("job %d serves subquestion %q, which the plan does not have", i+1, q)
 			}
+		}
+	}
+	return ""
+}
+
+// hypothesisIn is the id of the first hypothesis text names, by its id or
+// by its statement, "" when it names none. Words count whatever separates
+// them ("the-driver-resets" names "the driver resets"). An id without a
+// letter, or a statement of fewer than three words, is too common to tell.
+func hypothesisIn(text string, hs []PlanHypothesis) string {
+	words := func(s string) string {
+		return " " + strings.Join(strings.Fields(strings.ToLower(strings.Map(func(r rune) rune {
+			if unicode.IsLetter(r) || unicode.IsDigit(r) {
+				return r
+			}
+			return ' '
+		}, s))), " ") + " "
+	}
+	in := words(text)
+	for _, h := range hs {
+		id := strings.TrimSpace(h.ID)
+		if strings.IndexFunc(id, unicode.IsLetter) >= 0 && strings.Contains(in, words(id)) {
+			return id
+		}
+		if st := words(h.Statement); len(strings.Fields(st)) >= 3 && strings.Contains(in, strings.TrimSpace(st)) {
+			return id
 		}
 	}
 	return ""
@@ -1027,7 +1462,7 @@ func draftPath(a *Attempt) string { return filepath.Join(a.ArtifactsDir, ResultF
 
 // freezeVersion copies a synthesis's draft to the workflow's versions: the
 // audit checks that copy, and the delivered answer is that copy.
-func (c *Controller) freezeVersion(w *Workflow, run *researchRun, a *Attempt) error {
+func (c *Controller) freezeVersion(w *Workflow, run *researchRun, a *Attempt, r SynthesisReport, xs []Contradiction) error {
 	b, err := os.ReadFile(draftPath(a))
 	if err != nil || len(bytes.TrimSpace(b)) == 0 {
 		return fmt.Errorf("the answer %s is missing or empty", draftPath(a))
@@ -1036,6 +1471,9 @@ func (c *Controller) freezeVersion(w *Workflow, run *researchRun, a *Attempt) er
 		if line = strings.TrimSpace(line); line != "" && !bytes.Contains(b, []byte(line)) {
 			return fmt.Errorf("the answer must quote the question verbatim, and it lacks %q", line)
 		}
+	}
+	if err := contradictionsNamed(b, xs); err != nil {
+		return err
 	}
 	path := c.versionPath(w, a.ID)
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -1102,8 +1540,18 @@ func (c *Controller) researchLedger(w *Workflow, run *researchRun, atts []*Attem
 		}
 		in.jobs = append(in.jobs, jf)
 	}
+	latest := lastFinished(atts, RoleAnalyst, PhaseAnalyze)
+	for _, a := range atts {
+		if a.Role != RoleAnalyst || a.Phase != PhaseAnalyze || a.ExecState != ExecFinished || a == latest {
+			continue
+		}
+		var g GapsReport
+		if read(a, &g) {
+			in.earlierGaps = append(in.earlierGaps, &g)
+		}
+	}
 	var gaps GapsReport
-	if read(lastFinished(atts, RoleAnalyst, PhaseAnalyze), &gaps) {
+	if read(latest, &gaps) {
 		in.gaps = &gaps
 	}
 	var synth SynthesisReport
@@ -1176,13 +1624,17 @@ func admission(b ResearchBudget, run *researchRun, atts []*Attempt, wave int) (i
 	if left <= 0 {
 		return 0, fmt.Sprintf("all %d jobs of the budget are used", b.MaxJobs)
 	}
-	n, why := b.MaxParallel, fmt.Sprintf("a wave runs at most %d researchers", b.MaxParallel)
-	if left < n {
-		n, why = left, fmt.Sprintf("%d of the budget's %d jobs are left", left, b.MaxJobs)
-	}
+	// max_parallel bounds how many researchers work at once, not how many
+	// jobs a wave has: the jobs past it wait their turn (researcherWait).
+	n, why := left, fmt.Sprintf("%d of the budget's %d jobs are left", left, b.MaxJobs)
 	// The wave, its analysis and the lead's decision, then the synthesis
-	// and every audit round that may still come.
+	// and every audit round that may still come. The analysis and the
+	// decision give way to one job: without a job they have nothing to
+	// work on, and the synthesis comes first when they do not fit.
 	if steps := b.MaxSteps - len(atts) - 2 - reserveLeft(b, atts); steps < n {
+		if steps < 1 {
+			steps = min(1, b.MaxSteps-len(atts)-reserveLeft(b, atts))
+		}
 		n, why = max(0, steps), fmt.Sprintf("the budget's %d steps are needed for the synthesis and its audits", b.MaxSteps)
 	}
 	return n, why
@@ -1215,7 +1667,7 @@ func (c *Controller) advanceResearch(ctx context.Context, k Kind, w *Workflow, t
 		return c.startWave(k, w, t, run, atts, 1, plan, rep.Jobs)
 	case PhaseExplore:
 		var last *Attempt
-		usable := 0
+		usable, ran := 0, 0
 		for _, j := range run.jobs {
 			if j.Wave != wave {
 				continue
@@ -1224,7 +1676,7 @@ func (c *Controller) advanceResearch(ctx context.Context, k Kind, w *Workflow, t
 			if len(ja) == 0 {
 				continue
 			}
-			last = ja[len(ja)-1]
+			last, ran = ja[len(ja)-1], ran+1
 			// Every accepted report counts, a blocked one too: a source
 			// that cannot be reached is a finding the analysis and the
 			// lead weigh.
@@ -1232,14 +1684,34 @@ func (c *Controller) advanceResearch(ctx context.Context, k Kind, w *Workflow, t
 				usable++
 			}
 		}
+		b := run.spec.Budget
+		failed := ""
 		if usable == 0 && last != nil {
-			return true, c.blockAttempt(w, last, ExecBlocked, fmt.Sprintf("no job of wave %d gave a usable report (the last: %s); retry runs this job again, or cancel",
-				wave, orNone(last.Reason)))
+			// A later wave is a finding like any other: the analysis and the
+			// lead weigh it, or the synthesis answers from the earlier waves,
+			// which gave at least one report (else they had blocked). A
+			// first wave that gave nothing waits for the user while a retry
+			// fits the budget; past it, the synthesis says what could not be
+			// found.
+			if wave == 1 && rerunFits(b, atts, last) {
+				next := "retry runs this job again, or cancel"
+				if ran > 1 {
+					next = "retry runs a job of the wave again (by default " + last.ID + "), or cancel"
+				}
+				return true, c.blockWave(w, last, fmt.Sprintf("no job of wave %d gave a usable report (the last: %s); %s",
+					wave, orNone(last.Reason), next))
+			}
+			if wave == 1 {
+				stop := &researchStop{Code: StopBudget, By: "controller", Step: last.ID,
+					Detail: fmt.Sprintf("no job of wave 1 gave a usable report (the last: %s), and the budget's %d steps leave no room to run a job again; nothing was found to answer from", orNone(last.Reason), b.MaxSteps)}
+				return c.nextResearch(w, t, PhaseSynthesize, stop, step(RoleSynthesizer, PhaseSynthesize, k.Synthesizer, ref("r", synthRounds(atts)+1)))
+			}
+			failed = fmt.Sprintf("no job of wave %d gave a usable report, and ", wave)
 		}
 		c.writeLedger(w, run, atts)
-		if b := run.spec.Budget; len(atts)+2+reserveLeft(b, atts) > b.MaxSteps {
+		if len(atts)+2+reserveLeft(b, atts) > b.MaxSteps {
 			stop := &researchStop{Code: StopBudget, By: "controller", Step: last.ID,
-				Detail: fmt.Sprintf("the budget's %d steps leave no room for the analysis and the lead's decision before the synthesis and its audits", b.MaxSteps)}
+				Detail: fmt.Sprintf("%sthe budget's %d steps leave no room for the analysis and the lead's decision before the synthesis and its audits; the answer rests on what was found", failed, b.MaxSteps)}
 			return c.nextResearch(w, t, PhaseSynthesize, stop, step(RoleSynthesizer, PhaseSynthesize, k.Synthesizer, ref("r", synthRounds(atts)+1)))
 		}
 		return c.nextResearch(w, t, PhaseAnalyze, nil, step(RoleAnalyst, PhaseAnalyze, k.Analyst, ref("w", wave)))
@@ -1293,6 +1765,30 @@ func (c *Controller) advanceResearch(ctx context.Context, k Kind, w *Workflow, t
 		return c.nextResearch(w, t, PhaseSynthesize, nil, step(RoleSynthesizer, PhaseSynthesize, k.Synthesizer, ref("r", rounds+1)))
 	}
 	return false, nil
+}
+
+// blockWave stops a wave none of whose jobs gave a usable report until the
+// user retries one: the newest step of its last job holds the block, and
+// keeps its own reason; the workflow says why. A retry of any job of the
+// wave lifts it (waveBlocked).
+func (c *Controller) blockWave(w *Workflow, last *Attempt, reason string) error {
+	return c.Store.Update(func(tx *Tx) error {
+		last.ExecState = ExecBlocked
+		if err := tx.UpdateAttempt(last); err != nil {
+			return err
+		}
+		w.State, w.Reason = StateBlocked, reason
+		if err := tx.UpdateWorkflow(w); err != nil {
+			return err
+		}
+		return tx.AddEvent(w.ID, last.ID, string(ExecBlocked), reason)
+	})
+}
+
+// waveBlocked reports whether a holds the block of its wave (blockWave):
+// a researcher's step that ended, then blocked.
+func waveBlocked(a *Attempt) bool {
+	return a.Role == RoleResearcher && a.ExecState == ExecBlocked && !a.FinishedAt.IsZero()
 }
 
 // nextResearch moves to a phase with its first step, recording why
@@ -1521,12 +2017,30 @@ func (c *Controller) retryResearch(ctx context.Context, w *Workflow, t *Task, at
 	}
 	err = c.Store.Update(func(tx *Tx) error {
 		if old.ExecState != ExecFailed { // a failed job keeps its reason
-			old.ExecState, old.FinishedAt = ExecFailed, c.now()
+			if !waveBlocked(old) {
+				old.FinishedAt = c.now()
+			}
+			old.ExecState = ExecFailed
 			if old.Reason == "" {
 				old.Reason = "retried"
 			}
 			if err := tx.UpdateAttempt(old); err != nil {
 				return err
+			}
+		}
+		// A retry of any job of a wave that gave nothing lifts its block:
+		// the wave waits for the retry, and blocks again if it gives
+		// nothing either.
+		if job := run.byID[researchRef(old)]; old.Role == RoleResearcher && job != nil {
+			for _, b := range atts {
+				if b != old && waveBlocked(b) {
+					if bj := run.byID[researchRef(b)]; bj != nil && bj.Wave == job.Wave {
+						b.ExecState = ExecFailed
+						if err := tx.UpdateAttempt(b); err != nil {
+							return err
+						}
+					}
+				}
 			}
 		}
 		if stopped { // else releaseEndedLeases frees it once the session is gone
@@ -1569,18 +2083,21 @@ type ResearchResult struct {
 	Coverage         []QuestionCoverage `json:"coverage"`
 	OpenQuestions    int                `json:"open_questions"`
 	// UnresolvedContradictions counts the significant ones.
-	UnresolvedContradictions int               `json:"unresolved_contradictions"`
-	Availability             map[string]int    `json:"source_availability"`
-	Budget                   ResearchBudget    `json:"budget"`
-	Used                     ResearchUsed      `json:"used"`
-	DroppedJobs              []droppedJob      `json:"dropped_jobs"`
-	Files                    map[string]string `json:"files"`
+	UnresolvedContradictions int `json:"unresolved_contradictions"`
+	// Contradictions are those significant unresolved contradictions.
+	Contradictions []Contradiction   `json:"contradictions"`
+	Availability   map[string]int    `json:"source_availability"`
+	Budget         ResearchBudget    `json:"budget"`
+	Used           ResearchUsed      `json:"used"`
+	DroppedJobs    []droppedJob      `json:"dropped_jobs"`
+	Files          map[string]string `json:"files"`
 }
 
 // ResearchAudit is the audit of the delivered version.
 type ResearchAudit struct {
-	Attempt  string         `json:"attempt"`
-	Verdict  string         `json:"verdict"`
+	Attempt string `json:"attempt"`
+	Verdict string `json:"verdict"`
+	// Passed is a pass that verified at least one claim by its evidence.
 	Passed   bool           `json:"passed"`
 	Status   string         `json:"status"`
 	Version  string         `json:"version_sha256"`
@@ -1589,6 +2106,15 @@ type ResearchAudit struct {
 	Findings []AuditFinding `json:"findings"`
 	Rounds   int            `json:"rounds"` // syntheses audited: the first and every revision
 }
+
+// nothingVerified reports whether the audit found no problem and verified
+// nothing either: no claim of the answer cites evidence.
+func (a ResearchAudit) nothingVerified() bool {
+	return !a.Passed && a.Status == "done" && a.Verdict == AuditPass
+}
+
+// auditNothingVerified is how such an audit is shown instead of a pass.
+const auditNothingVerified = "nothing verified"
 
 // ResearchUsed is what the research used of its budget.
 type ResearchUsed struct {
@@ -1623,27 +2149,110 @@ func (c *Controller) researchReady(ctx context.Context, w *Workflow, t *Task, ru
 	if err := readJSONLoose(c.acceptedPath(w, synth), &s); err != nil {
 		return true, c.blockAttempt(w, au, ExecBlocked, "reading the synthesis: "+err.Error()+"; fix it, then retry")
 	}
-	passed := rep.Passed()
-	outcome := s.Outcome
-	if !passed && outcome == OutcomeAnswered {
-		outcome = OutcomePartial
-	}
 	var stop researchStop
 	if forced != nil {
 		stop = *forced
 	} else if err := readJSONLoose(c.stopPath(w), &stop); err != nil {
 		stop = researchStop{Code: StopCriteriaMet, By: "controller", Detail: "no stop was recorded"}
 	}
+	// A pass that verified no claim by its evidence verified nothing: it is
+	// no passed audit, whatever the text states.
+	l := c.researchLedger(w, run, atts)
+	verified := slices.ContainsFunc(s.Claims, func(cl Claim) bool { return auditVerified(rep, cl, l) })
+	audit := ResearchAudit{Attempt: au.ID, Verdict: rep.Verdict, Passed: rep.Passed() && verified, Status: rep.Status, Version: sha,
+		Checked: nonNil(rep.Checked), Reopened: nonNil(rep.Reopened), Findings: rep.Findings, Rounds: synthRounds(atts)}
+	return true, c.deliverResearch(w, t, run, atts, au, synth, body, s, audit, stop, false, nil)
+}
+
+// auditNotRun is the audit status of an answer no audit checked.
+const auditNotRun = "not_run"
+
+// finishWithin ends a step that gave no usable report and that the
+// budget cannot run again, a, without waiting for the user: the analysis
+// and the lead's decision give way to the synthesis; any other step ends
+// the research inconclusive, delivering the newest answer with its failed
+// audit, unaudited, or, with none, saying that none was written. before
+// runs in the same transaction.
+func (c *Controller) finishWithin(ctx context.Context, k Kind, w *Workflow, t *Task, atts []*Attempt, a *Attempt, reason string, before func(*Tx) error) error {
+	if a.Role == RoleAnalyst || (a.Role == RoleLead && a.Phase == PhaseDirect) {
+		return c.skipToSynthesis(k, w, t, atts, a, reason)
+	}
+	run, err := c.loadResearch(t)
+	if err != nil {
+		return err
+	}
+	a.ExecState, a.Verdict, a.FinishedAt, a.Reason = ExecFailed, AccInconclusive, c.now(), reason
+	stop := researchStop{Code: StopBudget, By: "controller", Step: a.ID,
+		Detail: "the " + k.slotOf(a).Name + " step gave no usable report (" + reason + ")"}
+	audit := ResearchAudit{Status: auditNotRun, Checked: []string{}, Reopened: []string{}, Rounds: synthRounds(atts)}
+	var s SynthesisReport
+	synth := lastFinished(atts, RoleSynthesizer, PhaseSynthesize)
+	var body []byte
+	if synth != nil {
+		// A finished audit of this answer failed (a pass had delivered it):
+		// it goes out with it.
+		for _, p := range atts {
+			var rep AuditReport
+			if p.Role == RoleAuditor && p.ExecState == ExecFinished && p.SubjectAttemptID == synth.ID && readJSONLoose(c.acceptedPath(w, p), &rep) == nil {
+				audit = ResearchAudit{Attempt: p.ID, Verdict: rep.Verdict, Passed: false, Status: rep.Status, Version: rep.ReportSHA256,
+					Checked: nonNil(rep.Checked), Reopened: nonNil(rep.Reopened), Findings: rep.Findings, Rounds: synthRounds(atts)}
+			}
+		}
+		var sha string
+		if sha, body, err = c.versionSHA(w, synth.ID); err == nil {
+			err = readJSONLoose(c.acceptedPath(w, synth), &s)
+		}
+		if err != nil {
+			wfLog.Warn("research_answer_unreadable", slog.String("attempt", synth.ID), slog.String("error", err.Error()))
+			synth, body, s = nil, nil, SynthesisReport{}
+		} else if audit.Status == auditNotRun {
+			audit.Version = sha
+		}
+	}
+	if synth == nil {
+		audit = ResearchAudit{Status: auditNotRun, Checked: []string{}, Reopened: []string{}, Rounds: synthRounds(atts)}
+		body = []byte("# No answer\n\n" + quoteBlock(run.spec.Question) + "\n\nThe research ended with no answer: " + stop.Detail + ".\n")
+	}
+	return c.deliverResearch(w, t, run, atts, a, synth, body, s, audit, stop, true, func(tx *Tx) error {
+		if before != nil {
+			if err := before(tx); err != nil {
+				return err
+			}
+		}
+		return tx.UpdateAttempt(a)
+	})
+}
+
+// deliverResearch ends a research workflow: it writes result.json, and
+// result.md as the answer (synth's version body, nil for none) with what
+// the controller adds after it, and makes the workflow ready. at is the
+// step whose end delivers it; before runs in the same transaction. An
+// answer is answered only with a passed audit, and inconclusive when no
+// audit ran or the budget ended the research first (cut).
+func (c *Controller) deliverResearch(w *Workflow, t *Task, run *researchRun, atts []*Attempt, at, synth *Attempt, body []byte, s SynthesisReport, audit ResearchAudit, stop researchStop, cut bool, before func(*Tx) error) error {
+	passed := audit.Passed
+	outcome := s.Outcome
+	switch {
+	case cut || audit.Status == auditNotRun || synth == nil:
+		outcome = OutcomeInconclusive
+	case !passed && outcome == OutcomeAnswered:
+		outcome = OutcomePartial
+	}
 	ledger := c.researchLedger(w, run, atts)
 	res := ResearchResult{SchemaVersion: 1, WorkflowID: w.ID, Question: run.spec.Question, Language: s.Language, Depth: run.spec.Depth,
-		Outcome: outcome, SynthesisOutcome: s.Outcome, Stop: stop,
-		Audit: ResearchAudit{Attempt: au.ID, Verdict: rep.Verdict, Passed: passed, Status: rep.Status, Version: sha,
-			Checked: nonNil(rep.Checked), Reopened: nonNil(rep.Reopened), Findings: rep.Findings, Rounds: synthRounds(atts)},
+		Outcome: outcome, SynthesisOutcome: s.Outcome, Stop: stop, Audit: audit,
 		Claims: map[string]int{}, Coverage: s.Coverage, OpenQuestions: len(s.Open), Availability: ledger.Availability,
-		Budget: run.spec.Budget, Used: ResearchUsed{Waves: run.wave(), Jobs: len(run.jobs), Steps: len(atts), Revisions: synthRounds(atts) - 1},
-		DroppedJobs: []droppedJob{},
-		Files: map[string]string{"report": c.ResultPath(w), "result": c.researchResultJSON(w), "evidence": c.LedgerPath(w),
-			"versions": filepath.Dir(c.versionPath(w, synth.ID)), "audited_version": c.versionPath(w, synth.ID)}}
+		Budget: run.spec.Budget, Used: ResearchUsed{Waves: run.wave(), Jobs: len(run.jobs), Steps: len(atts), Revisions: max(0, synthRounds(atts)-1)},
+		DroppedJobs: []droppedJob{}, Contradictions: []Contradiction{},
+		Files: map[string]string{"report": c.ResultPath(w), "result": c.researchResultJSON(w), "evidence": c.LedgerPath(w)}}
+	if synth != nil {
+		res.Files["versions"] = filepath.Dir(c.versionPath(w, synth.ID))
+		if audit.Status != auditNotRun {
+			res.Files["audited_version"] = c.versionPath(w, synth.ID)
+		} else {
+			res.Files["delivered_version"] = c.versionPath(w, synth.ID)
+		}
+	}
 	if res.Audit.Findings == nil {
 		res.Audit.Findings = []AuditFinding{}
 	}
@@ -1653,9 +2262,12 @@ func (c *Controller) researchReady(ctx context.Context, w *Workflow, t *Task, ru
 	for _, cl := range s.Claims {
 		res.Claims[cl.Class]++
 	}
-	for _, x := range s.Contradictions {
+	// Counted as the progress counts them: on the ledger, where what the
+	// synthesis left out stays as the analysis recorded it.
+	for _, x := range ledger.Contradictions {
 		if x.Significant && x.Status == "unresolved" {
 			res.UnresolvedContradictions++
+			res.Contradictions = append(res.Contradictions, x)
 		}
 	}
 	if events, err := c.Store.View().Events(w.ID); err == nil {
@@ -1670,19 +2282,26 @@ func (c *Controller) researchReady(ctx context.Context, w *Workflow, t *Task, ru
 		}
 	}
 	if err := writeJSONFile(c.LedgerPath(w), ledger); err != nil {
-		return false, err
+		return err
 	}
 	if err := writeJSONFile(res.Files["result"], res); err != nil {
-		return false, err
+		return err
 	}
 	doc := append(append([]byte{}, body...), []byte(auditTrailer(res))...)
 	if err := atomicfile.WriteFileDurable(c.ResultPath(w), doc, 0o644); err != nil {
-		return false, fmt.Errorf("writing the answer: %w", err)
+		return fmt.Errorf("writing the answer: %w", err)
 	}
 	headline := outcome + ": "
-	if passed {
+	switch {
+	case synth == nil:
+		headline += "no answer was written, so no audit ran"
+	case audit.Status == auditNotRun:
+		headline += "no audit of the delivered answer ran; nothing in it is verified by the audit"
+	case passed:
 		headline += "the audit of the delivered answer passed"
-	} else {
+	case audit.nothingVerified():
+		headline += "no claim of the delivered answer cites evidence, so its audit had nothing to verify; nothing in it is verified by the audit"
+	default:
 		headline += "the audit of the delivered answer did not pass; nothing in it is verified by the audit"
 	}
 	headline += "; stopped: " + stop.Code
@@ -1690,7 +2309,19 @@ func (c *Controller) researchReady(ctx context.Context, w *Workflow, t *Task, ru
 	if outcome == OutcomeAnswered && passed {
 		acc = AccAccepted
 	}
-	return true, c.Store.Update(func(tx *Tx) error {
+	verdict := audit.Verdict
+	switch {
+	case audit.Status == auditNotRun:
+		verdict = auditNotRun
+	case audit.nothingVerified():
+		verdict = auditNothingVerified
+	}
+	return c.Store.Update(func(tx *Tx) error {
+		if before != nil {
+			if err := before(tx); err != nil {
+				return err
+			}
+		}
 		t.ExecState, t.Phase, t.Acceptance, t.Reason = ExecFinished, PhaseDone, acc, headline
 		if err := tx.UpdateTask(t); err != nil {
 			return err
@@ -1699,8 +2330,8 @@ func (c *Controller) researchReady(ctx context.Context, w *Workflow, t *Task, ru
 		if err := tx.UpdateWorkflow(w); err != nil {
 			return err
 		}
-		return tx.AddEvent(w.ID, au.ID, "ready", map[string]any{"result": c.ResultPath(w), "outcome": outcome, "stop": stop.Code,
-			"audit": rep.Verdict, "version": sha})
+		return tx.AddEvent(w.ID, at.ID, "ready", map[string]any{"result": c.ResultPath(w), "outcome": outcome, "stop": stop.Code,
+			"audit": verdict, "version": audit.Version})
 	})
 }
 
@@ -1716,16 +2347,24 @@ func nonNil(s []string) []string {
 func auditTrailer(r ResearchResult) string {
 	var b strings.Builder
 	b.WriteString(AuditTrailerMarker + "\n")
-	if r.Audit.Passed {
+	switch {
+	case r.Audit.Status == auditNotRun && r.Audit.Version == "":
+		b.WriteString("- Audit: **not run**: no answer was written to audit.\n")
+	case r.Audit.Status == auditNotRun:
+		fmt.Fprintf(&b, "- Audit: **not run** on this answer (sha256 %s): the budget left no step for it. Nothing above is verified by the audit.\n", r.Audit.Version)
+	case r.Audit.Passed:
 		fmt.Fprintf(&b, "- Audit: **passed**, by a fresh auditor (%s) of exactly this answer (sha256 %s): %d claims checked, %d sources reopened.\n",
 			r.Audit.Attempt, r.Audit.Version, len(r.Audit.Checked), len(r.Audit.Reopened))
-	} else {
+	case r.Audit.nothingVerified():
+		fmt.Fprintf(&b, "- Audit: **nothing verified** (%s) of this answer (sha256 %s): no claim of it cites evidence, so the audit had nothing to verify. No number or statement above is verified.\n",
+			r.Audit.Attempt, r.Audit.Version)
+	default:
 		fmt.Fprintf(&b, "- Audit: **not passed** (%s, %s) of this answer (sha256 %s). Nothing above is verified by the audit; read it with the findings below.\n",
 			r.Audit.Attempt, orNone(r.Audit.Verdict), r.Audit.Version)
 	}
 	fmt.Fprintf(&b, "- Outcome: **%s**", r.Outcome)
-	if r.Outcome != r.SynthesisOutcome {
-		fmt.Fprintf(&b, " (the synthesis said %s; an answer is answered only with a passed audit)", r.SynthesisOutcome)
+	if r.SynthesisOutcome != "" && r.Outcome != r.SynthesisOutcome {
+		fmt.Fprintf(&b, " (the synthesis said %s; an answer is answered only with a passed audit, and inconclusive without one)", r.SynthesisOutcome)
 	}
 	fmt.Fprintf(&b, ".\n- Research stopped: %s (by the %s)", r.Stop.Code, r.Stop.By)
 	if r.Stop.Detail != "" {
@@ -1735,6 +2374,12 @@ func auditTrailer(r ResearchResult) string {
 		r.Used.Waves, r.Budget.MaxWaves, r.Used.Jobs, r.Budget.MaxJobs, r.Used.Steps, r.Budget.MaxSteps, max(0, r.Used.Revisions), r.Budget.MaxRevisions)
 	if n := len(r.DroppedJobs); n > 0 {
 		fmt.Fprintf(&b, "- Jobs not run: %d (reasons in result.json).\n", n)
+	}
+	if len(r.Contradictions) > 0 {
+		b.WriteString("\nSignificant contradictions left unresolved:\n\n")
+		for _, x := range r.Contradictions {
+			fmt.Fprintf(&b, "- %s: %s (evidence %s)\n", x.ID, x.Statement, orNoneList(x.Evidence))
+		}
 	}
 	open := append([]AuditFinding{}, r.Audit.Findings...)
 	sort.SliceStable(open, func(i, j int) bool { return open[i].Significant && !open[j].Significant })

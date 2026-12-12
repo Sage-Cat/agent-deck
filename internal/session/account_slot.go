@@ -253,7 +253,7 @@ func claudeSpawnAuthUnknown(cfg *UserConfig) bool {
 	if cfg == nil {
 		return false
 	}
-	customCmd := func(c string) bool { c = strings.TrimSpace(c); return c != "" && c != "claude" }
+	customCmd := func(c string) bool { c = strings.TrimSpace(c); return c != "" && !PlainClaudeCommand(c) }
 	if customCmd(cfg.Claude.Command) || strings.TrimSpace(cfg.Claude.EnvFile) != "" ||
 		len(cfg.Shell.EnvFiles) > 0 || strings.TrimSpace(cfg.Shell.InitScript) != "" {
 		return true

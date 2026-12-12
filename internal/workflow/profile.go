@@ -50,7 +50,8 @@ type Check struct {
 	PassRule string `toml:"pass_rule,omitempty" json:"pass_rule,omitempty"`
 	// FailExitCodes are exit codes that mean "the product failed". Any
 	// other non-zero code is an infrastructure failure, never a product
-	// verdict. Empty: every non-zero code is a product failure.
+	// verdict. Empty: every non-zero code is a product failure except 137
+	// and 143, a command stopped by SIGKILL or SIGTERM from outside.
 	FailExitCodes []int `toml:"fail_exit_codes,omitempty" json:"fail_exit_codes,omitempty"`
 	// AllowBaselineFailures lets a check that also fails on the base commit
 	// pass the gate as a known baseline failure instead of a regression.
@@ -206,7 +207,7 @@ func (c Check) required() (int, error) {
 // failure (true) or an infrastructure failure (false).
 func (c Check) IsProductFailure(code int) bool {
 	if len(c.FailExitCodes) == 0 {
-		return true
+		return !stoppedBySignalExit(code)
 	}
 	for _, f := range c.FailExitCodes {
 		if f == code {
@@ -215,3 +216,9 @@ func (c Check) IsProductFailure(code int) bool {
 	}
 	return false
 }
+
+// stoppedBySignalExit reports whether an exit code is a shell's or a
+// container client's report that its command got SIGKILL (137) or SIGTERM
+// (143): a closed session, a docker stop or an OOM kill ended the run
+// before it judged the product. A crash (134, 139) is still a verdict.
+func stoppedBySignalExit(code int) bool { return code == 137 || code == 143 }

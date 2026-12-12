@@ -56,7 +56,7 @@ func researchWorkflowView() (workflow.View, workflowDetail) {
 
 func TestWorkflowDialog_ResearchAsksForTheQuestionOnly(t *testing.T) {
 	d := newWorkflowDialog(wfResearchKind(t), "/home/u/notes")
-	if want := []workflowDialogField{wfFieldGoal, wfFieldDepth, wfFieldContext, wfFieldProject}; len(d.order) != len(want) || d.order[0] != wfFieldGoal {
+	if want := []workflowDialogField{wfFieldGoal, wfFieldDepth, wfFieldContext, wfFieldHosts, wfFieldProject}; len(d.order) != len(want) || d.order[0] != wfFieldGoal {
 		t.Fatalf("order %v, want %v", d.order, want)
 	}
 	if d.field() != wfFieldGoal {
@@ -86,11 +86,35 @@ func TestWorkflowDialog_ResearchAsksForTheQuestionOnly(t *testing.T) {
 	}
 	d.setSize(120, 40)
 	view := stripAnsi(d.View())
-	assertContains(t, view, "Research", "Question", "Depth", "Context", "Directory")
+	assertContains(t, view, "Research", "Question", "Depth", "Context", "Hosts", "Directory")
 	for _, absent := range []string{"Target", "Done when", "Check", "Manuscript"} {
 		if strings.Contains(view, absent+" ") {
 			t.Errorf("the research form shows %q", absent)
 		}
+	}
+}
+
+// The research form takes, like --hosts, the machines and devices the
+// research may inspect, comma-separated; empty, it names none. The
+// question stays the only field it needs.
+func TestWorkflowDialog_ResearchTakesHosts(t *testing.T) {
+	d := newWorkflowDialog(wfResearchKind(t), "/home/u/notes")
+	wfTypeInto(d, wfFieldHosts, "dut1")
+	if _, err := d.options(); err == nil || !strings.Contains(err.Error(), "question") {
+		t.Errorf("hosts without a question: %v", err)
+	}
+	wfTypeInto(d, wfFieldGoal, "Why does dut1 drop the link?")
+	o, err := d.options()
+	if err != nil || len(o.Research.Hosts) != 1 || o.Research.Hosts[0] != "dut1" {
+		t.Fatalf("one host: %+v, %v", o.Research, err)
+	}
+	wfTypeInto(d, wfFieldHosts, " dut1, lab-router ,, ")
+	if o, err = d.options(); err != nil || strings.Join(o.Research.Hosts, "|") != "dut1|lab-router" {
+		t.Fatalf("two hosts: %+v, %v", o.Research, err)
+	}
+	wfTypeInto(d, wfFieldHosts, "")
+	if o, err = d.options(); err != nil || o.Research.Hosts != nil || o.Research.AllowChanges != "" {
+		t.Fatalf("no host: %+v, %v", o.Research, err)
 	}
 }
 
@@ -101,8 +125,8 @@ func TestWorkflowCatalog_ShowsResearch(t *testing.T) {
 	if cat[i].ID != workflow.KindResearch {
 		t.Fatalf("research is not the last catalog row: %s", cat[i].ID)
 	}
-	got := stripAnsi(strings.Join(workflowCatalogRows(cat, i, true, 300, true), "\n"))
-	assertContains(t, got, "› "+k.Title, k.Price, k.Agents(), "answers a question with evidence")
+	got := stripAnsi(strings.Join(workflowCatalogNames(cat, i, true, 300), "\n"))
+	assertContains(t, got, "› "+k.Title, k.Price)
 	p, _ := panelWith(t, nil, nil)
 	p.SetRepoDefault("/repo")
 	p.catCursor = i
@@ -214,5 +238,82 @@ func TestWorkflowPanel_TheChosenResearchJobStaysInView(t *testing.T) {
 	p.Update(wfKey("l")) // back to the first
 	if view := stripAnsi(p.View()); !strings.Contains(view, "Research") || !strings.Contains(view, d.Research.Jobs[0].Question) {
 		t.Fatalf("the first job is out of view:\n%s", view)
+	}
+}
+
+// r on a step the user chose retries that step or says why it cannot; it
+// never retries another step instead.
+func TestWorkflowPanel_ResearchRetryKeepsTheChosenStep(t *testing.T) {
+	v, d := researchWorkflowView()
+	blocked := v.Attempts[3]
+	blocked.ExecState = workflow.ExecBlocked
+	v.Running = append(v.Running, blocked)
+	d.Research.Jobs[2].State = "blocked"
+	p, src := panelWith(t, []workflow.View{v}, map[string]workflowDetail{"wfr1": d})
+	p.details["wfr1"] = d
+	p.SetSize(180, 40)
+	p.Update(wfKey("h"))
+	if p.stepSel != v.Attempts[2].ID {
+		t.Fatalf("selected %q, want %q", p.stepSel, v.Attempts[2].ID)
+	}
+	if _, cmd := p.Update(wfKey("r")); cmd != nil {
+		msg := cmd()
+		t.Fatalf("r on running step %s retried another step: %+v, calls %v", p.stepSel, msg, src.called())
+	}
+	assertContains(t, stripAnsi(p.View()), v.Attempts[2].ID)
+	// With the blocked step chosen, r retries it.
+	p.Update(wfKey("l"))
+	if p.stepSel != blocked.ID {
+		t.Fatalf("selected %q, want %q", p.stepSel, blocked.ID)
+	}
+	_, cmd := p.Update(wfKey("r"))
+	if cmd == nil {
+		t.Fatal("r did nothing on the blocked step")
+	}
+	_, _ = p.Handle(cmd())
+	if calls := strings.Join(src.called(), " "); !strings.Contains(calls, "retry:wfr1"+blocked.ID) {
+		t.Errorf("calls %s, want a retry of %s", calls, blocked.ID)
+	}
+}
+
+// Every role's assignment shows on a wide panel: the agents wrap, never
+// cut.
+func TestWorkflowPanel_ResearchShowsEveryAgent(t *testing.T) {
+	v, d := researchWorkflowView()
+	k := wfResearchKind(t)
+	d.Research.Agents = nil
+	slots := append([]workflow.Slot{k.Lead}, k.Peers...)
+	slots = append(slots, k.Analyst, k.Synthesizer, k.Auditor)
+	for _, slot := range slots {
+		d.Research.Agents = append(d.Research.Agents, workflow.ResearchAgent{
+			Label: slot.Label, Role: slot.Name, Tool: slot.Assignment.Tool,
+			Model: slot.Assignment.Model, Effort: slot.Assignment.Effort,
+		})
+	}
+	p, _ := panelWith(t, []workflow.View{v}, map[string]workflowDetail{"wfr1": d})
+	p.details["wfr1"] = d
+	for _, width := range []int{220, 120} {
+		p.SetSize(width, 40)
+		got := stripAnsi(p.View())
+		for _, slot := range slots {
+			want := slot.Label + " " + workflow.ModelName(slot.Assignment.Model) + " (" + slot.Assignment.Effort + ")"
+			if !strings.Contains(strings.Join(strings.Fields(strings.ReplaceAll(got, "│", " ")), " "), want) {
+				t.Errorf("%d columns: %q is not shown:\n%s", width, want, got)
+			}
+		}
+	}
+}
+
+// The evidence path of the chosen job can be read whole on a narrow
+// panel: it wraps, never cut.
+func TestWorkflowPanel_ResearchEvidencePathWraps(t *testing.T) {
+	v, d := researchWorkflowView()
+	d.Research.Jobs[0].Findings = "/home/example/.local/share/agent-deck/profiles/default/workflows/wfr1/research/accepted/wfr1-02.json"
+	p, _ := panelWith(t, []workflow.View{v}, map[string]workflowDetail{"wfr1": d})
+	p.details["wfr1"] = d
+	p.SetSize(80, 40)
+	got := stripAnsi(p.View())
+	if !strings.Contains(got, "wfr1-02.json") {
+		t.Fatalf("the evidence path is cut:\n%s", got)
 	}
 }

@@ -18,8 +18,8 @@ import (
 // workflowDialog is the form of one built-in workflow: where (repository,
 // what to review or the branch a code workflow's result is for, and the
 // check a code workflow is verified by) and what (goal, done-when). A
-// research workflow asks only for its question, with its depth, context
-// and directory. Who runs the steps is fixed by the kind. It builds
+// research workflow asks only for its question, with its depth, context,
+// hosts and directory. Who runs the steps is fixed by the kind. It builds
 // workflow.CreateOptions; it creates nothing itself.
 type workflowDialog struct {
 	width, height int
@@ -32,8 +32,8 @@ type workflowDialog struct {
 	project, target, check, done textinput.Model
 	// rules and materials are a writing workflow's inputs.
 	rules, materials textinput.Model
-	// depth and context are a research workflow's optional inputs.
-	depth, context textinput.Model
+	// depth, context and hosts are a research workflow's optional inputs.
+	depth, context, hosts textinput.Model
 	// order is the fields in tab order; it depends on the kind.
 	order []workflowDialogField
 	goal  textarea.Model
@@ -60,6 +60,7 @@ const (
 	wfFieldMaterials
 	wfFieldDepth
 	wfFieldContext
+	wfFieldHosts
 	wfFieldCriteria
 )
 
@@ -89,13 +90,13 @@ var workflowRefactoringDialogOrder = []workflowDialogField{
 // workflowResearchDialogOrder is the tab order of a research workflow's
 // form: the question first, the only field it needs.
 var workflowResearchDialogOrder = []workflowDialogField{
-	wfFieldGoal, wfFieldDepth, wfFieldContext, wfFieldProject,
+	wfFieldGoal, wfFieldDepth, wfFieldContext, wfFieldHosts, wfFieldProject,
 }
 
 // workflowDialogFields is every field a form may have.
 var workflowDialogFields = []workflowDialogField{
 	wfFieldProject, wfFieldTarget, wfFieldCheck, wfFieldGoal, wfFieldDone, wfFieldRules, wfFieldMaterials,
-	wfFieldDepth, wfFieldContext,
+	wfFieldDepth, wfFieldContext, wfFieldHosts,
 }
 
 // workflowBranchMsg carries the current branch of a repository, read in a
@@ -132,6 +133,7 @@ func newWorkflowDialog(kind workflow.Kind, repo string) *workflowDialog {
 		materials: newWorkflowInput("research materials, comma-separated paths; empty: the whole repository", 2000),
 		depth:     newWorkflowInput("quick, deep or exhaustive; empty: deep", 20),
 		context:   newWorkflowInput("optional: context, instructions, sources to use or avoid", 4000),
+		hosts:     newWorkflowInput("optional: machines and devices it may inspect, read only, comma-separated", 1000),
 		goal:      textarea.New(),
 		criteria:  textarea.New(),
 	}
@@ -206,6 +208,8 @@ func (d *workflowDialog) input(f workflowDialogField) *textinput.Model {
 		return &d.depth
 	case wfFieldContext:
 		return &d.context
+	case wfFieldHosts:
+		return &d.hosts
 	}
 	return nil
 }
@@ -329,8 +333,9 @@ func (d *workflowDialog) options() (workflow.CreateOptions, error) {
 }
 
 // researchOptions builds a research workflow's options: the question as
-// typed (it is kept verbatim), the depth, the context and the directory,
-// all but the question optional.
+// typed (it is kept verbatim), the depth, the context, the hosts (as
+// --hosts takes them, comma-separated) and the directory, all but the
+// question optional.
 func (d *workflowDialog) researchOptions(o workflow.CreateOptions) (workflow.CreateOptions, error) {
 	o.Goal = d.goal.Value()
 	if strings.TrimSpace(o.Goal) == "" {
@@ -343,6 +348,11 @@ func (d *workflowDialog) researchOptions(o workflow.CreateOptions) (workflow.Cre
 		return o, fmt.Errorf("depth is quick, deep or exhaustive, not %q", d.depth.Value())
 	}
 	o.Research = &workflow.ResearchOptions{Depth: depth, Context: strings.TrimSpace(d.context.Value())}
+	for _, h := range strings.Split(d.hosts.Value(), ",") {
+		if h = strings.TrimSpace(h); h != "" {
+			o.Research.Hosts = append(o.Research.Hosts, h)
+		}
+	}
 	return o, nil
 }
 
@@ -485,6 +495,7 @@ func (d *workflowDialog) View() string {
 		add(wfFieldGoal, strings.Join(goalRows, "\n"))
 		add(wfFieldDepth, row(wfFieldDepth, "Depth", in(wfFieldDepth)))
 		add(wfFieldContext, row(wfFieldContext, "Context", in(wfFieldContext)))
+		add(wfFieldHosts, row(wfFieldHosts, "Hosts", in(wfFieldHosts)))
 		add(wfFieldProject, row(wfFieldProject, "Directory", in(wfFieldProject)))
 	} else {
 		d.addWhereRows(add, row, in)

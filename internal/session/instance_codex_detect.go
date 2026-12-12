@@ -153,6 +153,29 @@ func getCodexHomeDirUnguarded() string {
 	return filepath.Join(home, ".codex")
 }
 
+// NewSessionCodexHome is the Codex home a new session on account ("" for
+// none) starts from, as a launch resolves it without CODEX_HOME in its
+// environment: the account's config_dir, else the profile's, else
+// [codex].config_dir; "" when Codex uses its own default.
+func NewSessionCodexHome(account string) string {
+	cfg, err := LoadUserConfig()
+	if err != nil || cfg == nil {
+		return ""
+	}
+	if account = strings.TrimSpace(account); account != "" {
+		if dir := cfg.GetProfileCodexConfigDir(account); dir != "" {
+			return dir
+		}
+	}
+	if dir := cfg.GetProfileCodexConfigDir(resolvedProcessProfile()); dir != "" {
+		return dir
+	}
+	if cfg.Codex.ConfigDir != "" {
+		return ExpandPath(cfg.Codex.ConfigDir)
+	}
+	return ""
+}
+
 func isCodexHomeExplicit() bool {
 	if strings.TrimSpace(os.Getenv("CODEX_HOME")) != "" {
 		return true

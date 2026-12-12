@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/asheshgoplani/agent-deck/internal/atomicfile"
+	"github.com/asheshgoplani/agent-deck/internal/session"
 )
 
 // Prompts of the research kind. Each step gets files, never another
@@ -58,7 +59,11 @@ func (c *Controller) questionFile(w *Workflow, spec *ResearchSpec) (string, erro
 	if spec.AllowChanges == "" {
 		b.WriteString("The research is read only. Nothing may be changed anywhere: no experiments that change state, no configuration changes, restarts, flashing, commits, comments or posts.\n")
 	} else {
-		fmt.Fprintf(&b, "The user authorized these state-changing operations, and only these, on the machines and devices named above: %s\nOnly a runtime job marked active may perform them. Everything else is read only.\n", spec.AllowChanges)
+		on := "the machines and devices named above"
+		if named := hostsNamed(spec.AllowChanges, spec.Hosts); len(named) > 0 {
+			on = strings.Join(named, ", ") + " only, the machines and devices the authorization names"
+		}
+		fmt.Fprintf(&b, "The user authorized these state-changing operations, and only these, on %s: %s\nOnly a runtime job marked active, whose targets are all among them, may perform them. Everything else is read only.\n", on, spec.AllowChanges)
 	}
 	dir := filepath.Join(c.researchDir(w), "context")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -112,6 +117,12 @@ func (c *Controller) researchPrompt(k Kind, w *Workflow, t *Task, run *researchR
 		k.slotOf(a).Name, w.ID, a.ID, q)
 	var b strings.Builder
 	b.WriteString(head)
+	// A step that ran before this one and was not accepted: say why, so
+	// the rerun does not repeat it.
+	if prev := byID(atts, a.PrevAttemptID); prev != nil && a.Role != RoleLead && prev.Reason != "" &&
+		(prev.SessionID != "" || strings.HasPrefix(prev.Reason, ranOnceMore)) {
+		fmt.Fprintf(&b, "Step %s did this step before you and was not accepted: %s. Do not repeat that.\n\n", prev.ID, strings.TrimPrefix(prev.Reason, ranOnceMore))
+	}
 	ledger := c.LedgerPath(w)
 	accepted := func(role Role, phase Phase) string {
 		if p := lastFinished(atts, role, phase); p != nil {
@@ -121,7 +132,7 @@ func (c *Controller) researchPrompt(k Kind, w *Workflow, t *Task, run *researchR
 	}
 	switch {
 	case a.Role == RoleLead && a.Phase == PhasePlan:
-		c.planPrompt(&b, k, w, run, a, report)
+		c.planPrompt(&b, k, w, run, atts, a, report)
 	case a.Role == RoleResearcher:
 		if err := c.researcherPrompt(&b, w, run, atts, a, report); err != nil {
 			return nil, err
@@ -195,12 +206,12 @@ Evidence ids are those of the evidence file. Status "blocked" with the reason in
 
 ## Task
 
-Check every confirmed and likely claim, and every number, quotation, date, historical statement, citation and causal claim in the answer:
+Check every claim of the answer: one that cites evidence, for it or against it (every confirmed and likely claim among them), against that evidence; one that cites none for its wording, which must be no stronger than its class (an unknown or a hypothesis the answer states as a fact is a significant finding, problem "overclaim"). Check also every number, quotation, date, historical statement, citation and causal claim in the answer:
 - reopen the source where you can and see whether it says what the evidence entry says, at that place, for that version or period;
 - check that the source supports the claim as worded, not a stronger one; that the class fits the evidence (confirmed needs direct observation, likely needs good support); that independent support is not one original repeated;
 - look for counterevidence in the ledger the answer leaves out, and for alternative explanations it dismisses without evidence;
 - check that the outcome (answered, partial, inconclusive) fits the coverage of the mandatory subquestions, and that uncertainty is stated, not hidden.
-A finding's fix is "synthesis" when the wording, the class or the interpretation is wrong and the evidence is there, "research" when evidence is missing. Mark it significant when it changes the answer or its reliability. A pass has no significant finding.
+A number or factual statement in the answer that no listed claim carries is a significant finding on "report" (problem "unsupported"; fix "synthesis" when the evidence is there or the statement should go, else "research"): never pass over it. A finding's fix is "synthesis" when the wording, the class or the interpretation is wrong and the evidence is there, "research" when evidence is missing. Mark it significant when it changes the answer or its reliability. A pass has no significant finding.
 
 %s
 ## Report
@@ -211,7 +222,7 @@ Write %s, then stop:
  "verdict": "pass|fail", "report_sha256": "%s", "checked": ["C1", "C2"], "reopened": ["S-1a2b3c4d"],
  "findings": [{"id": "A1", "claim": "C2", "problem": "unsupported|misquoted|number|citation|history|causal|overclaim|counterevidence|alternative|wording|outcome", "detail": "...", "evidence": "E1.2", "fix": "synthesis|research", "significant": true}]}
 
-report_sha256 is the hash above: the version you audited. "checked" lists the claims you verified yourself; a claim with a finding need not be in it. "reopened" lists the ids of the ledger (sources "S-…", evidence "E…") you opened again yourself; a pass reopens, for every confirmed or likely claim, at least one thing that claim rests on: its supporting evidence, an observation under it, or the source (or the original) of one. Status "incomplete" when you could not check everything, saying what in summary; "blocked" only when you cannot work at all.
+report_sha256 is the hash above: the version you audited. "checked" lists the claims you checked yourself: with a pass verdict every claim of the answer must be in it; with a fail verdict every claim that cites evidence must be in it or have a finding. "reopened" lists the ids of the ledger (sources "S-…", evidence "E…") you opened again yourself. A claim counts as verified only when it is in "checked" and, for every piece of evidence it rests on, you reopened that observation, one under the interpretation it cites, or its source (or the original); for a contradicted claim, each piece of what contradicts it. A claim that joins two facts is verified only when the evidence of both was reopened. An interpretation is a researcher's reading, not evidence, and reopening an interpretation alone verifies nothing: open the observation under it or its source. Reopening only a claim's counterevidence, or evidence it does not rest on, verifies nothing. A pass checks every claim and verifies every claim that cites evidence. Status "incomplete" when you could not check everything, saying what in summary; "blocked" only when you cannot work at all.
 `, c.versionPath(w, synth.ID), sha, c.acceptedPath(w, synth), ledger, accepted(RoleLead, PhasePlan), researchRules(a, ""), report, w.ID, a.ID, sha)
 	default:
 		return nil, fmt.Errorf("no research prompt for %s in phase %s", a.Role, a.Phase)
@@ -219,19 +230,20 @@ report_sha256 is the hash above: the version you audited. "checked" lists the cl
 	return []byte(b.String()), nil
 }
 
-func (c *Controller) planPrompt(b *strings.Builder, k Kind, w *Workflow, run *researchRun, a *Attempt, report string) {
+func (c *Controller) planPrompt(b *strings.Builder, k Kind, w *Workflow, run *researchRun, atts []*Attempt, a *Attempt, report string) {
 	bud := run.spec.Budget
 	var roles strings.Builder
 	for _, p := range k.Peers {
 		fmt.Fprintf(&roles, "- %s (%s, %s): %s\n", p.Label, p.Name, p.describe(), p.Focus)
 	}
+	firstWave, _ := admission(bud, run, atts, 1)
 	language := "the language the question is written in"
 	if run.spec.Language != "" {
 		language = run.spec.Language + ", as the user asked"
 	}
 	fmt.Fprintf(b, `You are the research lead: you plan this research, direct it, and decide when it stops. Researchers run as your sub-sessions; the workflow starts them from the jobs you ask for, collects their evidence and gives it to you.
 
-Depth %s. Budget: at most %d waves of jobs, %d researchers in a wave, %d jobs in all, %d steps in all (planning, analysis, synthesis and audits included); the answer may be revised %d times after a failed audit. These are upper limits: stop earlier when the question is answered.
+Depth %s. Budget: at most %d waves of jobs, %d researchers at once (the jobs of a wave past that wait their turn), %d jobs in all, %d steps in all (planning, analysis, synthesis and audits included); the answer may be revised %d times after a failed audit. These are upper limits: stop earlier when the question is answered.
 
 ## Researcher roles
 
@@ -246,7 +258,7 @@ Plan the research. Do not answer the question yet and do not research it yoursel
 - List the terminology and alternative search terms, in the languages the sources use.
 - State competing hypotheses, each with the evidence that would contradict it. For a causal question, list competing explanations; for a comparative one, the comparison criteria.
 - List the sources and tools you found available, and the completion criteria.
-- Ask for the first wave: at most %d jobs. Each job gets the question file and its own job, nothing else: state each job's question neutrally, without your preferred explanation or your hypotheses, so the first wave explores independently.
+- Ask for the first wave: at most %d jobs; every job it takes is one fewer for later, targeted waves. Each job gets the question file and its own job, nothing else: state each job's question and scope neutrally, without your preferred explanation or your hypotheses (neither their ids nor their statements), so the first wave explores independently. Its sources say only where to look, each one token without spaces: a URL (https://…), a path (/path), a DOI (10.1000/x), a host (dut1) or an identifier (web, repository, ABC-123); a source the user named is written exactly as given. Never a search phrase or a statement: the researcher picks its own searches. A first-wave job has only the fields below; a trigger, a reason or earlier evidence is for later waves, and the workflow does not pass them to the first.
 The answer will be written in %s.
 
 %s
@@ -258,10 +270,10 @@ Write %s, then stop:
  "question": "<the question, verbatim>", "need": "...", "language": "...",
  "subquestions": [{"id": "Q1", "text": "...", "mandatory": true}], "terms": ["..."],
  "hypotheses": [{"id": "H1", "statement": "...", "disconfirming": "..."}], "criteria": ["..."], "sources": ["..."], "completion": ["..."], "limits": "...",
- "jobs": [{"role": "web|internal|code|runtime", "question": "...", "scope": "...", "sources": ["..."], "subquestions": ["Q1"], "targets": [], "active": false}]}
+ "jobs": [{"role": "web|internal|code|runtime", "question": "...", "scope": "...", "sources": ["<URL, path, DOI, host or identifier>"], "subquestions": ["Q1"], "targets": [], "active": false}]}
 
 Status "blocked" with your question in summary only when you need the user before anything can start.
-`, run.spec.Depth, bud.MaxWaves, bud.MaxParallel, bud.MaxJobs, bud.MaxSteps, bud.MaxRevisions, roles.String(), bud.MaxParallel, language,
+`, run.spec.Depth, bud.MaxWaves, bud.MaxParallel, bud.MaxJobs, bud.MaxSteps, bud.MaxRevisions, roles.String(), firstWave, language,
 		researchRules(a, ""), report, w.ID, a.ID)
 }
 
@@ -274,25 +286,54 @@ func (c *Controller) researcherPrompt(b *strings.Builder, w *Workflow, run *rese
 		return fmt.Errorf("creating artifacts dir: %w", err)
 	}
 	jobPath := filepath.Join(a.ArtifactsDir, "job.json")
-	if err := writeJSONFile(jobPath, struct {
+	var jobFile any = struct {
 		ID   string `json:"id"`
 		Wave int    `json:"wave"`
 		JobRequest
-	}{job.ID, job.Wave, job.Request}); err != nil {
+	}{job.ID, job.Wave, job.Request}
+	if job.Wave == 1 {
+		jobFile = firstWaveJob(job)
+	}
+	if err := writeJSONFile(jobPath, jobFile); err != nil {
 		return err
 	}
 	inputs := ""
-	if len(job.Request.Inputs) > 0 {
+	if len(job.Request.Inputs) > 0 && job.Wave > 1 {
 		l := c.researchLedger(w, run, atts)
 		in := struct {
 			Evidence []LedgerEvidence `json:"evidence"`
 			Sources  []LedgerSource   `json:"sources"`
 		}{[]LedgerEvidence{}, []LedgerSource{}}
-		srcs := map[string]bool{}
+		// An interpretation comes with what it rests on: the observations
+		// under it, their sources and the originals those copy, the one
+		// each observation's own report named too.
+		want, srcs := map[string]bool{}, map[string]bool{}
+		for _, id := range job.Request.Inputs {
+			want[id] = true
+		}
+		for grew := true; grew; {
+			grew = false
+			for _, e := range l.Evidence {
+				if !want[e.ID] {
+					continue
+				}
+				srcs[e.Source] = srcs[e.Source] || e.Source != ""
+				srcs[e.Original] = srcs[e.Original] || e.Original != ""
+				for _, id := range e.Based {
+					if !want[id] {
+						want[id], grew = true, true
+					}
+				}
+			}
+		}
+		for _, s := range l.Sources {
+			if srcs[s.ID] && s.Original != "" {
+				srcs[s.Original] = true
+			}
+		}
 		for _, e := range l.Evidence {
-			if contains(job.Request.Inputs, e.ID) {
+			if want[e.ID] {
 				in.Evidence = append(in.Evidence, e)
-				srcs[e.Source] = true
 			}
 		}
 		for _, s := range l.Sources {
@@ -312,6 +353,10 @@ func (c *Controller) researcherPrompt(b *strings.Builder, w *Workflow, run *rese
 	fmt.Fprintf(b, "You are a researcher of this workflow: %s. Your job, with the sources you may use: %s (job %s, wave %d).\n\n", researchRoleName(job.Role), jobPath, job.ID, job.Wave)
 	if job.Wave == 1 {
 		b.WriteString("You work independently: you see no plan, no hypothesis and no other researcher's findings, and nobody sees yours until the wave ends. Investigate the job as stated; do not try to confirm any expected answer.\n\n")
+		fmt.Fprintf(b, "Do not open this workflow's own files under %s besides the question and your step directory: they hold the plan and the other jobs.\n\n", filepath.Join(c.Root, w.ID))
+		if _, left := c.researchReadDirs(w, run, a); len(left) > 0 && session.IsClaudeCompatible(a.Assignment.Tool) {
+			fmt.Fprintf(b, "The source %s holds this workflow's own files, so this first-wave step does not get it: work from the other sources, and name it among your limitations.\n\n", strings.Join(left, ", "))
+		}
 	} else {
 		fmt.Fprintf(b, "This is a targeted job: its trigger, why it matters and what would resolve it are in the job file.%s Look as hard for what would refute the trigger's reading as for what would confirm it.\n\n",
 			map[bool]string{true: " The earlier evidence it rests on: " + inputs + ".", false: ""}[inputs != ""])
@@ -338,9 +383,31 @@ Write %s, then stop:
  "searches": [{"query": "...", "where": "...", "outcome": "results|no_results|unavailable|denied|not_configured", "note": ""}],
  "limitations": ["..."], "alternatives": ["<alternative explanations>"], "unresolved": ["..."]}
 
-List every source you tried, the ones you could not reach too, with the reason as their access. An observation rests on a source you read. Status "incomplete" when you covered only part of the job, saying what in summary; "blocked" when you could not work at all.
+List every source you tried, the ones you could not reach too, with the reason as their access. An observation rests on a source you read. Its target is the machine or device you observed, one the research names, and stays empty for anything else. Status "incomplete" when you covered only part of the job, saying what in summary; "blocked" when you could not work at all.
 `, researchRules(a, active), report, w.ID, a.ID)
 	return nil
+}
+
+// firstWaveJobFile is the job file of a first-wave researcher: the job's
+// question, scope and sources, nothing of the plan. Fields are listed
+// here one by one, so a field added to JobRequest for later waves (a
+// trigger, a reason, earlier evidence) never reaches the first wave.
+type firstWaveJobFile struct {
+	ID           string   `json:"id"`
+	Wave         int      `json:"wave"`
+	Role         string   `json:"role"`
+	Question     string   `json:"question"`
+	Scope        string   `json:"scope,omitempty"`
+	Sources      []string `json:"sources"`
+	Subquestions []string `json:"subquestions,omitempty"`
+	Targets      []string `json:"targets,omitempty"`
+	Active       bool     `json:"active,omitempty"`
+}
+
+func firstWaveJob(j *ResearchJob) firstWaveJobFile {
+	r := j.Request
+	return firstWaveJobFile{ID: j.ID, Wave: j.Wave, Role: r.Role, Question: r.Question, Scope: r.Scope, Sources: r.Sources,
+		Subquestions: r.Subquestions, Targets: r.Targets, Active: r.Active}
 }
 
 func researchRoleName(label string) string {
@@ -415,7 +482,7 @@ func (c *Controller) synthesisPrompt(b *strings.Builder, w *Workflow, run *resea
 %s
 ## Task
 
-Integrate the findings and explain how they relate and how things came to be. Separate intended or documented behaviour from actual behaviour. Compare the competing explanations and explain the contradictions, by version, configuration, time or conditions where the evidence allows. Give the strongest conclusion the evidence supports and state its uncertainty. Classify every claim: confirmed (direct observation, or independent primary sources), likely, hypothesis, contradicted or unknown; no numerical confidence. Several sources that repeat one original are one source.
+Integrate the findings and explain how they relate and how things came to be. Separate intended or documented behaviour from actual behaviour. Compare the competing explanations and explain the contradictions, by version, configuration, time or conditions where the evidence allows. Give the strongest conclusion the evidence supports and state its uncertainty. Classify every claim: confirmed (direct observation, or independent primary sources), likely, hypothesis, contradicted or unknown; no numerical confidence. Several sources that repeat one original are one source. Every number and factual statement in the answer belongs to a claim listed in the report with its evidence: the audit verifies the claims, and an answer without one is delivered as not verified.
 
 Write the answer to %s in %s, as Markdown. Begin with the title and the question quoted verbatim, then these sections, translated into the answer's language, leaving out none that applies:
 1. Executive summary.
@@ -425,7 +492,7 @@ Write the answer to %s in %s, as Markdown. Begin with the title and the question
 5. Implementations and alternatives.
 6. Competing explanations.
 7. Evidence and claims: each claim with its id, class and evidence ids.
-8. Contradictions.
+8. Contradictions: each significant one under its id, explained or unresolved.
 9. Uncertainty and open questions.
 10. Outcome: answered, partial or inconclusive, and why.
 11. Sources: every source cited, with its locator.
@@ -444,7 +511,7 @@ Write the answer, then %s, then stop:
  "open": [{"id": "O1", "question": "...", "why": "...", "next_action": "..."}],
  "coverage": [{"subquestion": "Q1", "status": "answered|partial|unanswered", "claims": ["C1"], "note": ""}]}
 
-Answered needs every mandatory subquestion answered; answered and partial need at least one confirmed or likely claim. The coverage cites only claim ids of this report: an answered subquestion cites a confirmed or likely claim, a partial one at least one claim. Inconclusive is a legitimate outcome: never fill a gap with a guess. A contradiction keeps the analyst's id; one you leave out stays in the ledger as the analyst recorded it, so explain or document every significant one.
+Answered needs every mandatory subquestion answered; answered and partial need at least one confirmed or likely claim. The coverage cites only claim ids of this report that serve that subquestion (a claim's "subquestions" name the ones it serves; it covers no other): an answered subquestion cites a confirmed or likely claim, a partial one at least one claim. Inconclusive is a legitimate outcome: never fill a gap with a guess. A contradiction keeps the analyst's id. List every significant contradiction of the evidence in the report, and name each by its id in the answer's contradictions section: explained, with its explanation, or unresolved. A synthesis that leaves one out is not accepted, and none can be made insignificant.
 `, plan, c.LedgerPath(w), orNone(gaps), c.jobsPath(w), revision, draftPath(a), language, format, researchRules(a, ""), report, w.ID, a.ID)
 }
 
