@@ -491,8 +491,8 @@ question among them. Claude asks whether to trust each of these directories unle
 trusts it already (the directory, one above it inside the same repository, or the main
 checkout of a worktree). A launch answers that only for agent-deck's own directories and the
 folders your `[security]` settings allow; on any other the step blocks and names the
-directory. Start `claude` there once and accept, or add it to `[security] trusted_folders`,
-then `workflow retry`. A wrapper (`[<tool>].wrapper` or `launch --wrapper`) must keep the
+directory. Add it to `[security] trusted_folders`, or start `claude` there once and accept
+(Claude does not save that for your home directory), then `workflow retry`. A wrapper (`[<tool>].wrapper` or `launch --wrapper`) must keep the
 command as `{command}` and add no permission bypass, or the step does not start. Codex runs in the `workspace-write` sandbox,
 never asking: the extra `writable_roots` of your Codex configuration are dropped, and the
 network is open unless that configuration (`~/.codex/config.toml`, the directory's
