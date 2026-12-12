@@ -114,8 +114,7 @@ func sameOutputs(t *testing.T, want, got map[string]any, added map[string]map[st
 }
 
 // Every output of a stored review is what it was, in every state; only its
-// depth may be new, and a list row may say its kind. A snapshot serves every
-// state of its phase: what the state decides is filled in.
+// depth may be new, and a list row may say its kind.
 func TestWorkflowReviewDepthStoredSnapshots(t *testing.T) {
 	snapshots := depthSnapshots(t, "stored.json")
 	for kind, depth := range map[string]string{"review": "regular", "review-deep": "deep"} {
@@ -124,30 +123,12 @@ func TestWorkflowReviewDepthStoredSnapshots(t *testing.T) {
 				home, repo := t.TempDir(), creationRepo(t)
 				db, root := depthCLIStore(t, home)
 				head := strings.TrimSpace(creationGit(t, repo, "rev-parse", "HEAD"))
-				phase, st, shown, driver := "running", state, state, "not running"
-				switch state {
-				case "ready_for_user":
-					phase, driver = "done", "not needed: the workflow is finished"
-				case "cancelled":
-					driver = "not needed: the workflow is finished"
-				case "paused":
-					st, shown = "active", "active, paused"
-				}
 				const id = "wfexample"
-				reviewfixture.Load(t, db, kind, phase, id, root, repo, head, head)
-				if _, err := db.Exec("UPDATE wf_workflows SET state=?, paused=? WHERE id=?", st, state == "paused", id); err != nil {
-					t.Fatal(err)
-				}
+				reviewfixture.Load(t, db, kind, reviewfixture.States[state], id, root, repo, head, head)
 				got := workflowOutputs(t, home, id, strings.NewReplacer(root, "<root>", repo, "<repo>", head, "<head>", head[:12], "<head>"))
-				b, err := json.Marshal(snapshots[kind].(map[string]any)[phase])
-				if err != nil {
-					t.Fatal(err)
-				}
-				want := depthObject(t, strings.NewReplacer(`\u003cstate\u003e`, st, `\u003cshown state\u003e`, shown, `\u003cdriver\u003e`, driver).Replace(string(b)))
-				status := want["status"].(map[string]any)
-				status["paused"], want["list"].(map[string]any)["paused"] = state == "paused", state == "paused"
-				if driver != "not running" {
-					status["driver"].(map[string]any)["finished"] = true
+				want, ok := snapshots[kind].(map[string]any)[state].(map[string]any)
+				if !ok {
+					t.Fatal("no snapshot")
 				}
 				d := map[string]any{"depth": depth}
 				sameOutputs(t, want, got, map[string]map[string]any{"status": d, "report": d, "list": {"kind": kind, "depth": depth}}, depth)

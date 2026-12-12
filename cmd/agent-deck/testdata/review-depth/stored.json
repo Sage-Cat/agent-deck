@@ -1,6 +1,6 @@
 {
  "review": {
-  "running": {
+  "active": {
    "list": {
     "base_commit": "<head>",
     "created_at": "<timestamp>",
@@ -22,7 +22,7 @@
       "tool": ""
      }
     },
-    "state": "<state>",
+    "state": "active",
     "target": "topic",
     "title": "review the timer change",
     "updated_at": "<timestamp>",
@@ -175,12 +175,12 @@
      }
     },
     "schema_version": 1,
-    "state": "<state>",
+    "state": "active",
     "target": "topic",
     "title": "review the timer change",
     "workflow_id": "wfexample"
    },
-   "report text": "# Workflow wfexample — review the timer change\n\n- Repository: `<repo>`, target `topic`, base `<head>`\n- State: **<state>** (phase review)\n- Workflow: Review (review); result: `<root>/wfexample/result.md`\n\n## Goal\n\nreview the timer change\n\n## Done when\n\nevery significant finding has a status\n\n## Agents\n\nlead Opus 5.5 (xhigh), review Sol 6.2 (xhigh), review Sonnet 5.5 (xhigh), checks Astra 6.2 (xhigh)\n\n## Attempts\n\n| # | Role | Phase | State | Verdict | Who | Candidate | Evidence |\n|---|---|---|---|---|---|---|---|\n| 1 | lead | riskmap | running | pending | claude / account default / claude-opus-5-5 / effort xhigh | `<head>` | `<root>/wfexample/attempts/01-lead` |\n| 2 | peer | review | running | pending | codex / account default / gpt-6.2-sol / effort xhigh | `<head>` | `<root>/wfexample/attempts/02-peer` |\n| 3 | peer | review | running | pending | claude / account default / claude-sonnet-5-5 / effort xhigh | `<head>` | `<root>/wfexample/attempts/03-peer` |\n\n## Limits\n\n- The reviewers' independence and the neutral register are kept by the prompts and by what each agent is given, not by a sandbox.\n- No finding is not proof of the absence of defects; an incomplete review is marked as such.\n",
+   "report text": "# Workflow wfexample — review the timer change\n\n- Repository: `<repo>`, target `topic`, base `<head>`\n- State: **active** (phase review)\n- Workflow: Review (review); result: `<root>/wfexample/result.md`\n\n## Goal\n\nreview the timer change\n\n## Done when\n\nevery significant finding has a status\n\n## Agents\n\nlead Opus 5.5 (xhigh), review Sol 6.2 (xhigh), review Sonnet 5.5 (xhigh), checks Astra 6.2 (xhigh)\n\n## Attempts\n\n| # | Role | Phase | State | Verdict | Who | Candidate | Evidence |\n|---|---|---|---|---|---|---|---|\n| 1 | lead | riskmap | running | pending | claude / account default / claude-opus-5-5 / effort xhigh | `<head>` | `<root>/wfexample/attempts/01-lead` |\n| 2 | peer | review | running | pending | codex / account default / gpt-6.2-sol / effort xhigh | `<head>` | `<root>/wfexample/attempts/02-peer` |\n| 3 | peer | review | running | pending | claude / account default / claude-sonnet-5-5 / effort xhigh | `<head>` | `<root>/wfexample/attempts/03-peer` |\n\n## Limits\n\n- The reviewers' independence and the neutral register are kept by the prompts and by what each agent is given, not by a sandbox.\n- No finding is not proof of the absence of defects; an incomplete review is marked as such.\n",
    "status": {
     "attempts": [
      {
@@ -265,7 +265,7 @@
     "driver": {
      "running": false,
      "started": false,
-     "state": "<driver>"
+     "state": "not running"
     },
     "fix_limit": 0,
     "head": "<head>",
@@ -288,7 +288,7 @@
       "tool": ""
      }
     },
-    "state": "<state>",
+    "state": "active",
     "target": "topic",
     "task": {
      "acceptance": "pending",
@@ -301,9 +301,1479 @@
     "updated_at": "<timestamp>",
     "verification": ""
    },
-   "status text": "wfexample  review the timer change\n  repo     <repo>  (target topic since its base main, merge base <head>)\n  state    <shown state>, phase review\n  driver   <driver>\n  kind     review\n  result   <root>/wfexample/result.md\n\n  #  ROLE  PHASE    STATE    VERDICT  WHO                               COMMIT        SESSION\n  1  lead  riskmap  running  pending  claude/default/claude-opus-5-5    <head>  Review - review the timer change\n  2  peer  review   running  pending  codex/default/gpt-6.2-sol         <head>  wfexample-02-review-sol\n  3  peer  review   running  pending  claude/default/claude-sonnet-5-5  <head>  wfexample-03-review-sonnet\n"
+   "status text": "wfexample  review the timer change\n  repo     <repo>  (target topic since its base main, merge base <head>)\n  state    active, phase review\n  driver   not running\n  kind     review\n  result   <root>/wfexample/result.md\n\n  #  ROLE  PHASE    STATE    VERDICT  WHO                               COMMIT        SESSION\n  1  lead  riskmap  running  pending  claude/default/claude-opus-5-5    <head>  Review - review the timer change\n  2  peer  review   running  pending  codex/default/gpt-6.2-sol         <head>  wfexample-02-review-sol\n  3  peer  review   running  pending  claude/default/claude-sonnet-5-5  <head>  wfexample-03-review-sonnet\n"
   },
-  "done": {
+  "blocked": {
+   "list": {
+    "base_commit": "<head>",
+    "created_at": "<timestamp>",
+    "fix_limit": 0,
+    "id": "wfexample",
+    "paused": false,
+    "phase": "report",
+    "profile": "",
+    "profile_digest": "sha256:c12ec30a52430b2924def40e308da81667ffa78c98ded74c1161dba0a2e1f925",
+    "reason": "the lead asks: is the retry part of this change?; answer in its session, then retry",
+    "repo": "<repo>",
+    "result_branch": "",
+    "result_commit": "",
+    "roles": {
+     "code": {
+      "tool": ""
+     },
+     "review": {
+      "tool": ""
+     }
+    },
+    "state": "blocked",
+    "target": "topic",
+    "title": "review the timer change",
+    "updated_at": "<timestamp>",
+    "verification": ""
+   },
+   "report": {
+    "attempts": [
+     {
+      "artifacts_dir": "<root>/wfexample/attempts/01-lead",
+      "assignment": {
+       "effort": "xhigh",
+       "model": "claude-opus-5-5",
+       "tool": "claude"
+      },
+      "candidate_commit": "<head>",
+      "exec_state": "finished",
+      "finished_at": "<timestamp>",
+      "id": "wfexample-01",
+      "phase": "riskmap",
+      "role": "lead",
+      "session_id": "sess-1",
+      "session_title": "Review - review the timer change",
+      "started_at": "<timestamp>",
+      "verdict": "accepted"
+     },
+     {
+      "artifacts_dir": "<root>/wfexample/attempts/02-peer",
+      "assignment": {
+       "effort": "xhigh",
+       "model": "gpt-6.2-sol",
+       "tool": "codex"
+      },
+      "candidate_commit": "<head>",
+      "exec_state": "finished",
+      "finished_at": "<timestamp>",
+      "id": "wfexample-02",
+      "phase": "review",
+      "role": "peer",
+      "session_id": "sess-2",
+      "session_title": "wfexample-02-review-sol",
+      "started_at": "<timestamp>",
+      "verdict": "accepted"
+     },
+     {
+      "artifacts_dir": "<root>/wfexample/attempts/03-peer",
+      "assignment": {
+       "effort": "xhigh",
+       "model": "claude-sonnet-5-5",
+       "tool": "claude"
+      },
+      "candidate_commit": "<head>",
+      "exec_state": "finished",
+      "finished_at": "<timestamp>",
+      "id": "wfexample-03",
+      "phase": "review",
+      "role": "peer",
+      "session_id": "sess-3",
+      "session_title": "wfexample-03-review-sonnet",
+      "started_at": "<timestamp>",
+      "verdict": "accepted"
+     },
+     {
+      "artifacts_dir": "<root>/wfexample/attempts/04-lead",
+      "assignment": {
+       "effort": "xhigh",
+       "model": "claude-opus-5-5",
+       "tool": "claude"
+      },
+      "candidate_commit": "<head>",
+      "exec_state": "finished",
+      "finished_at": "<timestamp>",
+      "id": "wfexample-04",
+      "phase": "arbitrate",
+      "role": "lead",
+      "session_id": "sess-1",
+      "session_title": "Review - review the timer change",
+      "started_at": "<timestamp>",
+      "verdict": "accepted"
+     },
+     {
+      "artifacts_dir": "<root>/wfexample/attempts/05-probe",
+      "assignment": {
+       "effort": "xhigh",
+       "model": "gpt-6.2-astra",
+       "tool": "codex"
+      },
+      "candidate_commit": "<head>",
+      "exec_state": "finished",
+      "finished_at": "<timestamp>",
+      "id": "wfexample-05",
+      "phase": "probe",
+      "role": "probe",
+      "session_id": "sess-4",
+      "session_title": "wfexample-05-check-astra",
+      "started_at": "<timestamp>",
+      "verdict": "accepted"
+     },
+     {
+      "artifacts_dir": "<root>/wfexample/attempts/06-lead",
+      "assignment": {
+       "effort": "xhigh",
+       "model": "claude-opus-5-5",
+       "tool": "claude"
+      },
+      "candidate_commit": "<head>",
+      "exec_state": "blocked",
+      "finished_at": "0001-01-01T00:00:00Z",
+      "id": "wfexample-06",
+      "phase": "report",
+      "reason": "the lead asks: is the retry part of this change?; answer in its session, then retry",
+      "role": "lead",
+      "session_id": "sess-1",
+      "session_title": "Review - review the timer change",
+      "started_at": "<timestamp>",
+      "verdict": "pending"
+     }
+    ],
+    "base_commit": "<head>",
+    "done_when": "every significant finding has a status",
+    "events": [
+     {
+      "detail": {
+       "against": "main",
+       "agents": "lead Opus 5.5 (xhigh), review Sol 6.2 (xhigh), review Sonnet 5.5 (xhigh), checks Astra 6.2 (xhigh)",
+       "base": "<head>",
+       "head": "<head>",
+       "head_ref": "topic",
+       "kind": "review",
+       "prompt_version": 3,
+       "repo": "<repo>",
+       "scope": "change"
+      },
+      "id": 1,
+      "kind": "created",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-01",
+      "detail": {
+       "account": "",
+       "adopted": false,
+       "delivery": "transport_accepted",
+       "effort": "xhigh",
+       "model": "claude-opus-5-5",
+       "session_id": "sess-1",
+       "title": "Review - review the timer change",
+       "tool": "claude"
+      },
+      "id": 2,
+      "kind": "dispatched",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-02",
+      "detail": {
+       "account": "",
+       "adopted": false,
+       "delivery": "transport_accepted",
+       "effort": "xhigh",
+       "model": "gpt-6.2-sol",
+       "session_id": "sess-2",
+       "title": "wfexample-02-review-sol",
+       "tool": "codex"
+      },
+      "id": 3,
+      "kind": "dispatched",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-03",
+      "detail": {
+       "account": "",
+       "adopted": false,
+       "delivery": "transport_accepted",
+       "effort": "xhigh",
+       "model": "claude-sonnet-5-5",
+       "session_id": "sess-3",
+       "title": "wfexample-03-review-sonnet",
+       "tool": "claude"
+      },
+      "id": 4,
+      "kind": "dispatched",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-01",
+      "detail": {
+       "phase": "riskmap",
+       "role": "lead",
+       "status": "done",
+       "summary": ""
+      },
+      "id": 5,
+      "kind": "finished",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-02",
+      "detail": {
+       "phase": "review",
+       "role": "peer",
+       "status": "done",
+       "summary": "reviewed"
+      },
+      "id": 6,
+      "kind": "finished",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-03",
+      "detail": {
+       "phase": "review",
+       "role": "peer",
+       "status": "done",
+       "summary": "reviewed"
+      },
+      "id": 7,
+      "kind": "finished",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-04",
+      "detail": {
+       "phase": "arbitrate"
+      },
+      "id": 8,
+      "kind": "phase",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-04",
+      "detail": {
+       "F1": {
+        "attempt": "wfexample-03",
+        "label": "sonnet",
+        "model": "claude-sonnet-5-5",
+        "reviewer": "R1"
+       },
+       "F2": {
+        "attempt": "wfexample-02",
+        "label": "sol",
+        "model": "gpt-6.2-sol",
+        "reviewer": "R2"
+       },
+       "R1": {
+        "attempt": "wfexample-03",
+        "label": "sonnet",
+        "model": "claude-sonnet-5-5",
+        "reviewer": "R1"
+       },
+       "R2": {
+        "attempt": "wfexample-02",
+        "label": "sol",
+        "model": "gpt-6.2-sol",
+        "reviewer": "R2"
+       }
+      },
+      "id": 9,
+      "kind": "register",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-04",
+      "detail": {
+       "effort": "xhigh",
+       "model": "claude-opus-5-5",
+       "session_id": "sess-1",
+       "title": "Review - review the timer change",
+       "tool": "claude",
+       "via": "send"
+      },
+      "id": 10,
+      "kind": "dispatched",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-04",
+      "detail": {
+       "phase": "arbitrate",
+       "role": "lead",
+       "status": "done",
+       "summary": "ruled"
+      },
+      "id": 11,
+      "kind": "finished",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-05",
+      "detail": {
+       "phase": "probe"
+      },
+      "id": 12,
+      "kind": "phase",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-05",
+      "detail": {
+       "account": "",
+       "adopted": false,
+       "delivery": "transport_accepted",
+       "effort": "xhigh",
+       "model": "gpt-6.2-astra",
+       "session_id": "sess-4",
+       "title": "wfexample-05-check-astra",
+       "tool": "codex"
+      },
+      "id": 13,
+      "kind": "dispatched",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-05",
+      "detail": {
+       "phase": "probe",
+       "role": "probe",
+       "status": "done",
+       "summary": ""
+      },
+      "id": 14,
+      "kind": "finished",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-06",
+      "detail": {
+       "phase": "report"
+      },
+      "id": 15,
+      "kind": "phase",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-06",
+      "detail": {
+       "effort": "xhigh",
+       "model": "claude-opus-5-5",
+       "session_id": "sess-1",
+       "title": "Review - review the timer change",
+       "tool": "claude",
+       "via": "send"
+      },
+      "id": 16,
+      "kind": "dispatched",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-06",
+      "detail": "the lead asks: is the retry part of this change?; answer in its session, then retry",
+      "id": 17,
+      "kind": "blocked",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     }
+    ],
+    "fix_iterations": 0,
+    "generated_at": "<timestamp>",
+    "goal": "review the timer change",
+    "kind": "review",
+    "phase": "report",
+    "profile_digest": "sha256:c12ec30a52430b2924def40e308da81667ffa78c98ded74c1161dba0a2e1f925",
+    "reason": "the lead asks: is the retry part of this change?; answer in its session, then retry",
+    "repo": "<repo>",
+    "report_type": "workflow",
+    "result_file": "<root>/wfexample/result.md",
+    "roles": {
+     "code": {
+      "tool": ""
+     },
+     "review": {
+      "tool": ""
+     }
+    },
+    "schema_version": 1,
+    "state": "blocked",
+    "target": "topic",
+    "title": "review the timer change",
+    "workflow_id": "wfexample"
+   },
+   "report text": "# Workflow wfexample — review the timer change\n\n- Repository: `<repo>`, target `topic`, base `<head>`\n- State: **blocked** (phase report)\n- Reason: the lead asks: is the retry part of this change?; answer in its session, then retry\n- Workflow: Review (review); result: `<root>/wfexample/result.md`\n\n## Goal\n\nreview the timer change\n\n## Done when\n\nevery significant finding has a status\n\n## Agents\n\nlead Opus 5.5 (xhigh), review Sol 6.2 (xhigh), review Sonnet 5.5 (xhigh), checks Astra 6.2 (xhigh)\n\n## Attempts\n\n| # | Role | Phase | State | Verdict | Who | Candidate | Evidence |\n|---|---|---|---|---|---|---|---|\n| 1 | lead | riskmap | finished | accepted | claude / account default / claude-opus-5-5 / effort xhigh | `<head>` | `<root>/wfexample/attempts/01-lead` |\n| 2 | peer | review | finished | accepted | codex / account default / gpt-6.2-sol / effort xhigh | `<head>` | `<root>/wfexample/attempts/02-peer` |\n| 3 | peer | review | finished | accepted | claude / account default / claude-sonnet-5-5 / effort xhigh | `<head>` | `<root>/wfexample/attempts/03-peer` |\n| 4 | lead | arbitrate | finished | accepted | claude / account default / claude-opus-5-5 / effort xhigh | `<head>` | `<root>/wfexample/attempts/04-lead` |\n| 5 | probe | probe | finished | accepted | codex / account default / gpt-6.2-astra / effort xhigh | `<head>` | `<root>/wfexample/attempts/05-probe` |\n| 6 | lead | report | blocked | pending | claude / account default / claude-opus-5-5 / effort xhigh | `<head>` | `<root>/wfexample/attempts/06-lead` |\n\n### wfexample-06 (lead, report)\n\nReason: the lead asks: is the retry part of this change?; answer in its session, then retry\n\n\n## Limits\n\n- The reviewers' independence and the neutral register are kept by the prompts and by what each agent is given, not by a sandbox.\n- No finding is not proof of the absence of defects; an incomplete review is marked as such.\n",
+   "status": {
+    "attempts": [
+     {
+      "artifacts_dir": "<root>/wfexample/attempts/01-lead",
+      "assignment": {
+       "effort": "xhigh",
+       "model": "claude-opus-5-5",
+       "tool": "claude"
+      },
+      "branch": "",
+      "candidate_commit": "<head>",
+      "dispatch_state": "transport_accepted",
+      "exec_state": "finished",
+      "findings": null,
+      "id": "wfexample-01",
+      "independence": "",
+      "phase": "riskmap",
+      "reason": "",
+      "receipts": null,
+      "role": "lead",
+      "seq": 1,
+      "session_id": "sess-1",
+      "session_title": "Review - review the timer change",
+      "snapshot_id": "",
+      "verdict": "accepted",
+      "workspace": "<root>/wfexample/ws/lead"
+     },
+     {
+      "artifacts_dir": "<root>/wfexample/attempts/02-peer",
+      "assignment": {
+       "effort": "xhigh",
+       "model": "gpt-6.2-sol",
+       "tool": "codex"
+      },
+      "branch": "",
+      "candidate_commit": "<head>",
+      "dispatch_state": "transport_accepted",
+      "exec_state": "finished",
+      "findings": null,
+      "id": "wfexample-02",
+      "independence": "",
+      "phase": "review",
+      "reason": "",
+      "receipts": null,
+      "role": "peer",
+      "seq": 2,
+      "session_id": "sess-2",
+      "session_title": "wfexample-02-review-sol",
+      "snapshot_id": "",
+      "verdict": "accepted",
+      "workspace": "<root>/wfexample/ws/02-peer"
+     },
+     {
+      "artifacts_dir": "<root>/wfexample/attempts/03-peer",
+      "assignment": {
+       "effort": "xhigh",
+       "model": "claude-sonnet-5-5",
+       "tool": "claude"
+      },
+      "branch": "",
+      "candidate_commit": "<head>",
+      "dispatch_state": "transport_accepted",
+      "exec_state": "finished",
+      "findings": null,
+      "id": "wfexample-03",
+      "independence": "",
+      "phase": "review",
+      "reason": "",
+      "receipts": null,
+      "role": "peer",
+      "seq": 3,
+      "session_id": "sess-3",
+      "session_title": "wfexample-03-review-sonnet",
+      "snapshot_id": "",
+      "verdict": "accepted",
+      "workspace": "<root>/wfexample/ws/03-peer"
+     },
+     {
+      "artifacts_dir": "<root>/wfexample/attempts/04-lead",
+      "assignment": {
+       "effort": "xhigh",
+       "model": "claude-opus-5-5",
+       "tool": "claude"
+      },
+      "branch": "",
+      "candidate_commit": "<head>",
+      "dispatch_state": "transport_accepted",
+      "exec_state": "finished",
+      "findings": null,
+      "id": "wfexample-04",
+      "independence": "",
+      "phase": "arbitrate",
+      "reason": "",
+      "receipts": null,
+      "role": "lead",
+      "seq": 4,
+      "session_id": "sess-1",
+      "session_title": "Review - review the timer change",
+      "snapshot_id": "",
+      "verdict": "accepted",
+      "workspace": "<root>/wfexample/ws/lead"
+     },
+     {
+      "artifacts_dir": "<root>/wfexample/attempts/05-probe",
+      "assignment": {
+       "effort": "xhigh",
+       "model": "gpt-6.2-astra",
+       "tool": "codex"
+      },
+      "branch": "",
+      "candidate_commit": "<head>",
+      "dispatch_state": "transport_accepted",
+      "exec_state": "finished",
+      "findings": null,
+      "id": "wfexample-05",
+      "independence": "",
+      "phase": "probe",
+      "reason": "",
+      "receipts": null,
+      "role": "probe",
+      "seq": 5,
+      "session_id": "sess-4",
+      "session_title": "wfexample-05-check-astra",
+      "snapshot_id": "",
+      "verdict": "accepted",
+      "workspace": "<root>/wfexample/ws/05-probe"
+     },
+     {
+      "artifacts_dir": "<root>/wfexample/attempts/06-lead",
+      "assignment": {
+       "effort": "xhigh",
+       "model": "claude-opus-5-5",
+       "tool": "claude"
+      },
+      "branch": "",
+      "candidate_commit": "<head>",
+      "dispatch_state": "transport_accepted",
+      "exec_state": "blocked",
+      "findings": null,
+      "id": "wfexample-06",
+      "independence": "",
+      "phase": "report",
+      "reason": "the lead asks: is the retry part of this change?; answer in its session, then retry",
+      "receipts": null,
+      "role": "lead",
+      "seq": 6,
+      "session_id": "sess-1",
+      "session_title": "Review - review the timer change",
+      "snapshot_id": "",
+      "verdict": "pending",
+      "workspace": "<root>/wfexample/ws/lead"
+     }
+    ],
+    "base_commit": "<head>",
+    "base_ref": "main",
+    "created_at": "<timestamp>",
+    "driver": {
+     "running": false,
+     "started": false,
+     "state": "not running"
+    },
+    "fix_limit": 0,
+    "head": "<head>",
+    "id": "wfexample",
+    "kind": "review",
+    "paused": false,
+    "phase": "report",
+    "profile": "",
+    "profile_digest": "sha256:c12ec30a52430b2924def40e308da81667ffa78c98ded74c1161dba0a2e1f925",
+    "reason": "the lead asks: is the retry part of this change?; answer in its session, then retry",
+    "repo": "<repo>",
+    "result": "<root>/wfexample/result.md",
+    "result_branch": "",
+    "result_commit": "",
+    "roles": {
+     "code": {
+      "tool": ""
+     },
+     "review": {
+      "tool": ""
+     }
+    },
+    "state": "blocked",
+    "target": "topic",
+    "task": {
+     "acceptance": "pending",
+     "exec_state": "running",
+     "fix_iterations": 0,
+     "id": "wfexample-t1",
+     "phase": "report"
+    },
+    "title": "review the timer change",
+    "updated_at": "<timestamp>",
+    "verification": ""
+   },
+   "status text": "wfexample  review the timer change\n  repo     <repo>  (target topic since its base main, merge base <head>)\n  state    blocked, phase report\n  driver   not running\n  reason   the lead asks: is the retry part of this change?; answer in its session, then retry\n  kind     review\n  result   <root>/wfexample/result.md\n\n  #  ROLE   PHASE      STATE     VERDICT   WHO                               COMMIT        SESSION\n  1  lead   riskmap    finished  accepted  claude/default/claude-opus-5-5    <head>  Review - review the timer change\n  2  peer   review     finished  accepted  codex/default/gpt-6.2-sol         <head>  wfexample-02-review-sol\n  3  peer   review     finished  accepted  claude/default/claude-sonnet-5-5  <head>  wfexample-03-review-sonnet\n  4  lead   arbitrate  finished  accepted  claude/default/claude-opus-5-5    <head>  Review - review the timer change\n  5  probe  probe      finished  accepted  codex/default/gpt-6.2-astra       <head>  wfexample-05-check-astra\n  6  lead   report     blocked   pending   claude/default/claude-opus-5-5    <head>  Review - review the timer change\n"
+  },
+  "cancelled": {
+   "list": {
+    "base_commit": "<head>",
+    "created_at": "<timestamp>",
+    "fix_limit": 0,
+    "id": "wfexample",
+    "paused": false,
+    "phase": "probe",
+    "profile": "",
+    "profile_digest": "sha256:c12ec30a52430b2924def40e308da81667ffa78c98ded74c1161dba0a2e1f925",
+    "reason": "cancelled by the user",
+    "repo": "<repo>",
+    "result_branch": "",
+    "result_commit": "",
+    "roles": {
+     "code": {
+      "tool": ""
+     },
+     "review": {
+      "tool": ""
+     }
+    },
+    "state": "cancelled",
+    "target": "topic",
+    "title": "review the timer change",
+    "updated_at": "<timestamp>",
+    "verification": ""
+   },
+   "report": {
+    "attempts": [
+     {
+      "artifacts_dir": "<root>/wfexample/attempts/01-lead",
+      "assignment": {
+       "effort": "xhigh",
+       "model": "claude-opus-5-5",
+       "tool": "claude"
+      },
+      "candidate_commit": "<head>",
+      "exec_state": "finished",
+      "finished_at": "<timestamp>",
+      "id": "wfexample-01",
+      "phase": "riskmap",
+      "role": "lead",
+      "session_id": "sess-1",
+      "session_title": "Review - review the timer change",
+      "started_at": "<timestamp>",
+      "verdict": "accepted"
+     },
+     {
+      "artifacts_dir": "<root>/wfexample/attempts/02-peer",
+      "assignment": {
+       "effort": "xhigh",
+       "model": "gpt-6.2-sol",
+       "tool": "codex"
+      },
+      "candidate_commit": "<head>",
+      "exec_state": "finished",
+      "finished_at": "<timestamp>",
+      "id": "wfexample-02",
+      "phase": "review",
+      "role": "peer",
+      "session_id": "sess-2",
+      "session_title": "wfexample-02-review-sol",
+      "started_at": "<timestamp>",
+      "verdict": "accepted"
+     },
+     {
+      "artifacts_dir": "<root>/wfexample/attempts/03-peer",
+      "assignment": {
+       "effort": "xhigh",
+       "model": "claude-sonnet-5-5",
+       "tool": "claude"
+      },
+      "candidate_commit": "<head>",
+      "exec_state": "finished",
+      "finished_at": "<timestamp>",
+      "id": "wfexample-03",
+      "phase": "review",
+      "role": "peer",
+      "session_id": "sess-3",
+      "session_title": "wfexample-03-review-sonnet",
+      "started_at": "<timestamp>",
+      "verdict": "accepted"
+     },
+     {
+      "artifacts_dir": "<root>/wfexample/attempts/04-lead",
+      "assignment": {
+       "effort": "xhigh",
+       "model": "claude-opus-5-5",
+       "tool": "claude"
+      },
+      "candidate_commit": "<head>",
+      "exec_state": "finished",
+      "finished_at": "<timestamp>",
+      "id": "wfexample-04",
+      "phase": "arbitrate",
+      "role": "lead",
+      "session_id": "sess-1",
+      "session_title": "Review - review the timer change",
+      "started_at": "<timestamp>",
+      "verdict": "accepted"
+     },
+     {
+      "artifacts_dir": "<root>/wfexample/attempts/05-probe",
+      "assignment": {
+       "effort": "xhigh",
+       "model": "gpt-6.2-astra",
+       "tool": "codex"
+      },
+      "candidate_commit": "<head>",
+      "exec_state": "cancelled",
+      "finished_at": "<timestamp>",
+      "id": "wfexample-05",
+      "phase": "probe",
+      "reason": "cancelled by the user",
+      "role": "probe",
+      "session_id": "sess-4",
+      "session_title": "wfexample-05-check-astra",
+      "started_at": "<timestamp>",
+      "verdict": "pending"
+     }
+    ],
+    "base_commit": "<head>",
+    "done_when": "every significant finding has a status",
+    "events": [
+     {
+      "detail": {
+       "against": "main",
+       "agents": "lead Opus 5.5 (xhigh), review Sol 6.2 (xhigh), review Sonnet 5.5 (xhigh), checks Astra 6.2 (xhigh)",
+       "base": "<head>",
+       "head": "<head>",
+       "head_ref": "topic",
+       "kind": "review",
+       "prompt_version": 3,
+       "repo": "<repo>",
+       "scope": "change"
+      },
+      "id": 1,
+      "kind": "created",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-01",
+      "detail": {
+       "account": "",
+       "adopted": false,
+       "delivery": "transport_accepted",
+       "effort": "xhigh",
+       "model": "claude-opus-5-5",
+       "session_id": "sess-1",
+       "title": "Review - review the timer change",
+       "tool": "claude"
+      },
+      "id": 2,
+      "kind": "dispatched",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-02",
+      "detail": {
+       "account": "",
+       "adopted": false,
+       "delivery": "transport_accepted",
+       "effort": "xhigh",
+       "model": "gpt-6.2-sol",
+       "session_id": "sess-2",
+       "title": "wfexample-02-review-sol",
+       "tool": "codex"
+      },
+      "id": 3,
+      "kind": "dispatched",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-03",
+      "detail": {
+       "account": "",
+       "adopted": false,
+       "delivery": "transport_accepted",
+       "effort": "xhigh",
+       "model": "claude-sonnet-5-5",
+       "session_id": "sess-3",
+       "title": "wfexample-03-review-sonnet",
+       "tool": "claude"
+      },
+      "id": 4,
+      "kind": "dispatched",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-01",
+      "detail": {
+       "phase": "riskmap",
+       "role": "lead",
+       "status": "done",
+       "summary": ""
+      },
+      "id": 5,
+      "kind": "finished",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-02",
+      "detail": {
+       "phase": "review",
+       "role": "peer",
+       "status": "done",
+       "summary": "reviewed"
+      },
+      "id": 6,
+      "kind": "finished",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-03",
+      "detail": {
+       "phase": "review",
+       "role": "peer",
+       "status": "done",
+       "summary": "reviewed"
+      },
+      "id": 7,
+      "kind": "finished",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-04",
+      "detail": {
+       "phase": "arbitrate"
+      },
+      "id": 8,
+      "kind": "phase",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-04",
+      "detail": {
+       "F1": {
+        "attempt": "wfexample-03",
+        "label": "sonnet",
+        "model": "claude-sonnet-5-5",
+        "reviewer": "R1"
+       },
+       "F2": {
+        "attempt": "wfexample-02",
+        "label": "sol",
+        "model": "gpt-6.2-sol",
+        "reviewer": "R2"
+       },
+       "R1": {
+        "attempt": "wfexample-03",
+        "label": "sonnet",
+        "model": "claude-sonnet-5-5",
+        "reviewer": "R1"
+       },
+       "R2": {
+        "attempt": "wfexample-02",
+        "label": "sol",
+        "model": "gpt-6.2-sol",
+        "reviewer": "R2"
+       }
+      },
+      "id": 9,
+      "kind": "register",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-04",
+      "detail": {
+       "effort": "xhigh",
+       "model": "claude-opus-5-5",
+       "session_id": "sess-1",
+       "title": "Review - review the timer change",
+       "tool": "claude",
+       "via": "send"
+      },
+      "id": 10,
+      "kind": "dispatched",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-04",
+      "detail": {
+       "phase": "arbitrate",
+       "role": "lead",
+       "status": "done",
+       "summary": "ruled"
+      },
+      "id": 11,
+      "kind": "finished",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-05",
+      "detail": {
+       "phase": "probe"
+      },
+      "id": 12,
+      "kind": "phase",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-05",
+      "detail": {
+       "account": "",
+       "adopted": false,
+       "delivery": "transport_accepted",
+       "effort": "xhigh",
+       "model": "gpt-6.2-astra",
+       "session_id": "sess-4",
+       "title": "wfexample-05-check-astra",
+       "tool": "codex"
+      },
+      "id": 13,
+      "kind": "dispatched",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "detail": {
+       "released_leases": null,
+       "stopped_sessions": [
+        "sess-4",
+        "sess-1",
+        "sess-2",
+        "sess-3"
+       ]
+      },
+      "id": 14,
+      "kind": "cancelled",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     }
+    ],
+    "fix_iterations": 0,
+    "generated_at": "<timestamp>",
+    "goal": "review the timer change",
+    "kind": "review",
+    "phase": "probe",
+    "profile_digest": "sha256:c12ec30a52430b2924def40e308da81667ffa78c98ded74c1161dba0a2e1f925",
+    "reason": "cancelled by the user",
+    "repo": "<repo>",
+    "report_type": "workflow",
+    "result_file": "<root>/wfexample/result.md",
+    "roles": {
+     "code": {
+      "tool": ""
+     },
+     "review": {
+      "tool": ""
+     }
+    },
+    "schema_version": 1,
+    "state": "cancelled",
+    "target": "topic",
+    "title": "review the timer change",
+    "workflow_id": "wfexample"
+   },
+   "report text": "# Workflow wfexample — review the timer change\n\n- Repository: `<repo>`, target `topic`, base `<head>`\n- State: **cancelled** (phase probe)\n- Reason: cancelled by the user\n- Workflow: Review (review); result: `<root>/wfexample/result.md`\n\n## Goal\n\nreview the timer change\n\n## Done when\n\nevery significant finding has a status\n\n## Agents\n\nlead Opus 5.5 (xhigh), review Sol 6.2 (xhigh), review Sonnet 5.5 (xhigh), checks Astra 6.2 (xhigh)\n\n## Attempts\n\n| # | Role | Phase | State | Verdict | Who | Candidate | Evidence |\n|---|---|---|---|---|---|---|---|\n| 1 | lead | riskmap | finished | accepted | claude / account default / claude-opus-5-5 / effort xhigh | `<head>` | `<root>/wfexample/attempts/01-lead` |\n| 2 | peer | review | finished | accepted | codex / account default / gpt-6.2-sol / effort xhigh | `<head>` | `<root>/wfexample/attempts/02-peer` |\n| 3 | peer | review | finished | accepted | claude / account default / claude-sonnet-5-5 / effort xhigh | `<head>` | `<root>/wfexample/attempts/03-peer` |\n| 4 | lead | arbitrate | finished | accepted | claude / account default / claude-opus-5-5 / effort xhigh | `<head>` | `<root>/wfexample/attempts/04-lead` |\n| 5 | probe | probe | cancelled | pending | codex / account default / gpt-6.2-astra / effort xhigh | `<head>` | `<root>/wfexample/attempts/05-probe` |\n\n### wfexample-05 (probe, probe)\n\nReason: cancelled by the user\n\n\n## Limits\n\n- The reviewers' independence and the neutral register are kept by the prompts and by what each agent is given, not by a sandbox.\n- No finding is not proof of the absence of defects; an incomplete review is marked as such.\n",
+   "status": {
+    "attempts": [
+     {
+      "artifacts_dir": "<root>/wfexample/attempts/01-lead",
+      "assignment": {
+       "effort": "xhigh",
+       "model": "claude-opus-5-5",
+       "tool": "claude"
+      },
+      "branch": "",
+      "candidate_commit": "<head>",
+      "dispatch_state": "transport_accepted",
+      "exec_state": "finished",
+      "findings": null,
+      "id": "wfexample-01",
+      "independence": "",
+      "phase": "riskmap",
+      "reason": "",
+      "receipts": null,
+      "role": "lead",
+      "seq": 1,
+      "session_id": "sess-1",
+      "session_title": "Review - review the timer change",
+      "snapshot_id": "",
+      "verdict": "accepted",
+      "workspace": "<root>/wfexample/ws/lead"
+     },
+     {
+      "artifacts_dir": "<root>/wfexample/attempts/02-peer",
+      "assignment": {
+       "effort": "xhigh",
+       "model": "gpt-6.2-sol",
+       "tool": "codex"
+      },
+      "branch": "",
+      "candidate_commit": "<head>",
+      "dispatch_state": "transport_accepted",
+      "exec_state": "finished",
+      "findings": null,
+      "id": "wfexample-02",
+      "independence": "",
+      "phase": "review",
+      "reason": "",
+      "receipts": null,
+      "role": "peer",
+      "seq": 2,
+      "session_id": "sess-2",
+      "session_title": "wfexample-02-review-sol",
+      "snapshot_id": "",
+      "verdict": "accepted",
+      "workspace": "<root>/wfexample/ws/02-peer"
+     },
+     {
+      "artifacts_dir": "<root>/wfexample/attempts/03-peer",
+      "assignment": {
+       "effort": "xhigh",
+       "model": "claude-sonnet-5-5",
+       "tool": "claude"
+      },
+      "branch": "",
+      "candidate_commit": "<head>",
+      "dispatch_state": "transport_accepted",
+      "exec_state": "finished",
+      "findings": null,
+      "id": "wfexample-03",
+      "independence": "",
+      "phase": "review",
+      "reason": "",
+      "receipts": null,
+      "role": "peer",
+      "seq": 3,
+      "session_id": "sess-3",
+      "session_title": "wfexample-03-review-sonnet",
+      "snapshot_id": "",
+      "verdict": "accepted",
+      "workspace": "<root>/wfexample/ws/03-peer"
+     },
+     {
+      "artifacts_dir": "<root>/wfexample/attempts/04-lead",
+      "assignment": {
+       "effort": "xhigh",
+       "model": "claude-opus-5-5",
+       "tool": "claude"
+      },
+      "branch": "",
+      "candidate_commit": "<head>",
+      "dispatch_state": "transport_accepted",
+      "exec_state": "finished",
+      "findings": null,
+      "id": "wfexample-04",
+      "independence": "",
+      "phase": "arbitrate",
+      "reason": "",
+      "receipts": null,
+      "role": "lead",
+      "seq": 4,
+      "session_id": "sess-1",
+      "session_title": "Review - review the timer change",
+      "snapshot_id": "",
+      "verdict": "accepted",
+      "workspace": "<root>/wfexample/ws/lead"
+     },
+     {
+      "artifacts_dir": "<root>/wfexample/attempts/05-probe",
+      "assignment": {
+       "effort": "xhigh",
+       "model": "gpt-6.2-astra",
+       "tool": "codex"
+      },
+      "branch": "",
+      "candidate_commit": "<head>",
+      "dispatch_state": "transport_accepted",
+      "exec_state": "cancelled",
+      "findings": null,
+      "id": "wfexample-05",
+      "independence": "",
+      "phase": "probe",
+      "reason": "cancelled by the user",
+      "receipts": null,
+      "role": "probe",
+      "seq": 5,
+      "session_id": "sess-4",
+      "session_title": "wfexample-05-check-astra",
+      "snapshot_id": "",
+      "verdict": "pending",
+      "workspace": "<root>/wfexample/ws/05-probe"
+     }
+    ],
+    "base_commit": "<head>",
+    "base_ref": "main",
+    "created_at": "<timestamp>",
+    "driver": {
+     "finished": true,
+     "running": false,
+     "started": false,
+     "state": "not needed: the workflow is finished"
+    },
+    "fix_limit": 0,
+    "head": "<head>",
+    "id": "wfexample",
+    "kind": "review",
+    "paused": false,
+    "phase": "probe",
+    "profile": "",
+    "profile_digest": "sha256:c12ec30a52430b2924def40e308da81667ffa78c98ded74c1161dba0a2e1f925",
+    "reason": "cancelled by the user",
+    "repo": "<repo>",
+    "result": "<root>/wfexample/result.md",
+    "result_branch": "",
+    "result_commit": "",
+    "roles": {
+     "code": {
+      "tool": ""
+     },
+     "review": {
+      "tool": ""
+     }
+    },
+    "state": "cancelled",
+    "target": "topic",
+    "task": {
+     "acceptance": "pending",
+     "exec_state": "cancelled",
+     "fix_iterations": 0,
+     "id": "wfexample-t1",
+     "phase": "probe"
+    },
+    "title": "review the timer change",
+    "updated_at": "<timestamp>",
+    "verification": ""
+   },
+   "status text": "wfexample  review the timer change\n  repo     <repo>  (target topic since its base main, merge base <head>)\n  state    cancelled, phase probe\n  driver   not needed: the workflow is finished\n  reason   cancelled by the user\n  kind     review\n  result   <root>/wfexample/result.md\n\n  #  ROLE   PHASE      STATE      VERDICT   WHO                               COMMIT        SESSION\n  1  lead   riskmap    finished   accepted  claude/default/claude-opus-5-5    <head>  Review - review the timer change\n  2  peer   review     finished   accepted  codex/default/gpt-6.2-sol         <head>  wfexample-02-review-sol\n  3  peer   review     finished   accepted  claude/default/claude-sonnet-5-5  <head>  wfexample-03-review-sonnet\n  4  lead   arbitrate  finished   accepted  claude/default/claude-opus-5-5    <head>  Review - review the timer change\n  5  probe  probe      cancelled  pending   codex/default/gpt-6.2-astra       <head>  wfexample-05-check-astra\n"
+  },
+  "paused": {
+   "list": {
+    "base_commit": "<head>",
+    "created_at": "<timestamp>",
+    "fix_limit": 0,
+    "id": "wfexample",
+    "paused": true,
+    "phase": "review",
+    "profile": "",
+    "profile_digest": "sha256:c12ec30a52430b2924def40e308da81667ffa78c98ded74c1161dba0a2e1f925",
+    "reason": "",
+    "repo": "<repo>",
+    "result_branch": "",
+    "result_commit": "",
+    "roles": {
+     "code": {
+      "tool": ""
+     },
+     "review": {
+      "tool": ""
+     }
+    },
+    "state": "active",
+    "target": "topic",
+    "title": "review the timer change",
+    "updated_at": "<timestamp>",
+    "verification": ""
+   },
+   "report": {
+    "attempts": [
+     {
+      "artifacts_dir": "<root>/wfexample/attempts/01-lead",
+      "assignment": {
+       "effort": "xhigh",
+       "model": "claude-opus-5-5",
+       "tool": "claude"
+      },
+      "candidate_commit": "<head>",
+      "exec_state": "running",
+      "finished_at": "0001-01-01T00:00:00Z",
+      "id": "wfexample-01",
+      "phase": "riskmap",
+      "role": "lead",
+      "session_id": "sess-1",
+      "session_title": "Review - review the timer change",
+      "started_at": "<timestamp>",
+      "verdict": "pending"
+     },
+     {
+      "artifacts_dir": "<root>/wfexample/attempts/02-peer",
+      "assignment": {
+       "effort": "xhigh",
+       "model": "gpt-6.2-sol",
+       "tool": "codex"
+      },
+      "candidate_commit": "<head>",
+      "exec_state": "running",
+      "finished_at": "0001-01-01T00:00:00Z",
+      "id": "wfexample-02",
+      "phase": "review",
+      "role": "peer",
+      "session_id": "sess-2",
+      "session_title": "wfexample-02-review-sol",
+      "started_at": "<timestamp>",
+      "verdict": "pending"
+     },
+     {
+      "artifacts_dir": "<root>/wfexample/attempts/03-peer",
+      "assignment": {
+       "effort": "xhigh",
+       "model": "claude-sonnet-5-5",
+       "tool": "claude"
+      },
+      "candidate_commit": "<head>",
+      "exec_state": "running",
+      "finished_at": "0001-01-01T00:00:00Z",
+      "id": "wfexample-03",
+      "phase": "review",
+      "role": "peer",
+      "session_id": "sess-3",
+      "session_title": "wfexample-03-review-sonnet",
+      "started_at": "<timestamp>",
+      "verdict": "pending"
+     }
+    ],
+    "base_commit": "<head>",
+    "done_when": "every significant finding has a status",
+    "events": [
+     {
+      "detail": {
+       "against": "main",
+       "agents": "lead Opus 5.5 (xhigh), review Sol 6.2 (xhigh), review Sonnet 5.5 (xhigh), checks Astra 6.2 (xhigh)",
+       "base": "<head>",
+       "head": "<head>",
+       "head_ref": "topic",
+       "kind": "review",
+       "prompt_version": 3,
+       "repo": "<repo>",
+       "scope": "change"
+      },
+      "id": 1,
+      "kind": "created",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-01",
+      "detail": {
+       "account": "",
+       "adopted": false,
+       "delivery": "transport_accepted",
+       "effort": "xhigh",
+       "model": "claude-opus-5-5",
+       "session_id": "sess-1",
+       "title": "Review - review the timer change",
+       "tool": "claude"
+      },
+      "id": 2,
+      "kind": "dispatched",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-02",
+      "detail": {
+       "account": "",
+       "adopted": false,
+       "delivery": "transport_accepted",
+       "effort": "xhigh",
+       "model": "gpt-6.2-sol",
+       "session_id": "sess-2",
+       "title": "wfexample-02-review-sol",
+       "tool": "codex"
+      },
+      "id": 3,
+      "kind": "dispatched",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-03",
+      "detail": {
+       "account": "",
+       "adopted": false,
+       "delivery": "transport_accepted",
+       "effort": "xhigh",
+       "model": "claude-sonnet-5-5",
+       "session_id": "sess-3",
+       "title": "wfexample-03-review-sonnet",
+       "tool": "claude"
+      },
+      "id": 4,
+      "kind": "dispatched",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "id": 5,
+      "kind": "paused",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     }
+    ],
+    "fix_iterations": 0,
+    "generated_at": "<timestamp>",
+    "goal": "review the timer change",
+    "kind": "review",
+    "phase": "review",
+    "profile_digest": "sha256:c12ec30a52430b2924def40e308da81667ffa78c98ded74c1161dba0a2e1f925",
+    "repo": "<repo>",
+    "report_type": "workflow",
+    "result_file": "<root>/wfexample/result.md",
+    "roles": {
+     "code": {
+      "tool": ""
+     },
+     "review": {
+      "tool": ""
+     }
+    },
+    "schema_version": 1,
+    "state": "active",
+    "target": "topic",
+    "title": "review the timer change",
+    "workflow_id": "wfexample"
+   },
+   "report text": "# Workflow wfexample — review the timer change\n\n- Repository: `<repo>`, target `topic`, base `<head>`\n- State: **active** (phase review)\n- Workflow: Review (review); result: `<root>/wfexample/result.md`\n\n## Goal\n\nreview the timer change\n\n## Done when\n\nevery significant finding has a status\n\n## Agents\n\nlead Opus 5.5 (xhigh), review Sol 6.2 (xhigh), review Sonnet 5.5 (xhigh), checks Astra 6.2 (xhigh)\n\n## Attempts\n\n| # | Role | Phase | State | Verdict | Who | Candidate | Evidence |\n|---|---|---|---|---|---|---|---|\n| 1 | lead | riskmap | running | pending | claude / account default / claude-opus-5-5 / effort xhigh | `<head>` | `<root>/wfexample/attempts/01-lead` |\n| 2 | peer | review | running | pending | codex / account default / gpt-6.2-sol / effort xhigh | `<head>` | `<root>/wfexample/attempts/02-peer` |\n| 3 | peer | review | running | pending | claude / account default / claude-sonnet-5-5 / effort xhigh | `<head>` | `<root>/wfexample/attempts/03-peer` |\n\n## Limits\n\n- The reviewers' independence and the neutral register are kept by the prompts and by what each agent is given, not by a sandbox.\n- No finding is not proof of the absence of defects; an incomplete review is marked as such.\n",
+   "status": {
+    "attempts": [
+     {
+      "artifacts_dir": "<root>/wfexample/attempts/01-lead",
+      "assignment": {
+       "effort": "xhigh",
+       "model": "claude-opus-5-5",
+       "tool": "claude"
+      },
+      "branch": "",
+      "candidate_commit": "<head>",
+      "dispatch_state": "transport_accepted",
+      "exec_state": "running",
+      "findings": null,
+      "id": "wfexample-01",
+      "independence": "",
+      "phase": "riskmap",
+      "reason": "",
+      "receipts": null,
+      "role": "lead",
+      "seq": 1,
+      "session_id": "sess-1",
+      "session_title": "Review - review the timer change",
+      "snapshot_id": "",
+      "verdict": "pending",
+      "workspace": "<root>/wfexample/ws/lead"
+     },
+     {
+      "artifacts_dir": "<root>/wfexample/attempts/02-peer",
+      "assignment": {
+       "effort": "xhigh",
+       "model": "gpt-6.2-sol",
+       "tool": "codex"
+      },
+      "branch": "",
+      "candidate_commit": "<head>",
+      "dispatch_state": "transport_accepted",
+      "exec_state": "running",
+      "findings": null,
+      "id": "wfexample-02",
+      "independence": "",
+      "phase": "review",
+      "reason": "",
+      "receipts": null,
+      "role": "peer",
+      "seq": 2,
+      "session_id": "sess-2",
+      "session_title": "wfexample-02-review-sol",
+      "snapshot_id": "",
+      "verdict": "pending",
+      "workspace": "<root>/wfexample/ws/02-peer"
+     },
+     {
+      "artifacts_dir": "<root>/wfexample/attempts/03-peer",
+      "assignment": {
+       "effort": "xhigh",
+       "model": "claude-sonnet-5-5",
+       "tool": "claude"
+      },
+      "branch": "",
+      "candidate_commit": "<head>",
+      "dispatch_state": "transport_accepted",
+      "exec_state": "running",
+      "findings": null,
+      "id": "wfexample-03",
+      "independence": "",
+      "phase": "review",
+      "reason": "",
+      "receipts": null,
+      "role": "peer",
+      "seq": 3,
+      "session_id": "sess-3",
+      "session_title": "wfexample-03-review-sonnet",
+      "snapshot_id": "",
+      "verdict": "pending",
+      "workspace": "<root>/wfexample/ws/03-peer"
+     }
+    ],
+    "base_commit": "<head>",
+    "base_ref": "main",
+    "created_at": "<timestamp>",
+    "driver": {
+     "running": false,
+     "started": false,
+     "state": "not running"
+    },
+    "fix_limit": 0,
+    "head": "<head>",
+    "id": "wfexample",
+    "kind": "review",
+    "paused": true,
+    "phase": "review",
+    "profile": "",
+    "profile_digest": "sha256:c12ec30a52430b2924def40e308da81667ffa78c98ded74c1161dba0a2e1f925",
+    "reason": "",
+    "repo": "<repo>",
+    "result": "<root>/wfexample/result.md",
+    "result_branch": "",
+    "result_commit": "",
+    "roles": {
+     "code": {
+      "tool": ""
+     },
+     "review": {
+      "tool": ""
+     }
+    },
+    "state": "active",
+    "target": "topic",
+    "task": {
+     "acceptance": "pending",
+     "exec_state": "running",
+     "fix_iterations": 0,
+     "id": "wfexample-t1",
+     "phase": "review"
+    },
+    "title": "review the timer change",
+    "updated_at": "<timestamp>",
+    "verification": ""
+   },
+   "status text": "wfexample  review the timer change\n  repo     <repo>  (target topic since its base main, merge base <head>)\n  state    active, paused, phase review\n  driver   not running\n  kind     review\n  result   <root>/wfexample/result.md\n\n  #  ROLE  PHASE    STATE    VERDICT  WHO                               COMMIT        SESSION\n  1  lead  riskmap  running  pending  claude/default/claude-opus-5-5    <head>  Review - review the timer change\n  2  peer  review   running  pending  codex/default/gpt-6.2-sol         <head>  wfexample-02-review-sol\n  3  peer  review   running  pending  claude/default/claude-sonnet-5-5  <head>  wfexample-03-review-sonnet\n"
+  },
+  "ready_for_user": {
    "list": {
     "base_commit": "<head>",
     "created_at": "<timestamp>",
@@ -325,7 +1795,7 @@
       "tool": ""
      }
     },
-    "state": "<state>",
+    "state": "ready_for_user",
     "target": "topic",
     "title": "review the timer change",
     "updated_at": "<timestamp>",
@@ -731,12 +2201,12 @@
      }
     },
     "schema_version": 1,
-    "state": "<state>",
+    "state": "ready_for_user",
     "target": "topic",
     "title": "review the timer change",
     "workflow_id": "wfexample"
    },
-   "report text": "# Workflow wfexample — review the timer change\n\n- Repository: `<repo>`, target `topic`, base `<head>`\n- State: **<state>** (phase done)\n- Reason: result: <root>/wfexample/result.md\n- Workflow: Review (review); result: `<root>/wfexample/result.md`\n\n## Goal\n\nreview the timer change\n\n## Done when\n\nevery significant finding has a status\n\n## Agents\n\nlead Opus 5.5 (xhigh), review Sol 6.2 (xhigh), review Sonnet 5.5 (xhigh), checks Astra 6.2 (xhigh)\n\n## Attempts\n\n| # | Role | Phase | State | Verdict | Who | Candidate | Evidence |\n|---|---|---|---|---|---|---|---|\n| 1 | lead | riskmap | finished | accepted | claude / account default / claude-opus-5-5 / effort xhigh | `<head>` | `<root>/wfexample/attempts/01-lead` |\n| 2 | peer | review | finished | accepted | codex / account default / gpt-6.2-sol / effort xhigh | `<head>` | `<root>/wfexample/attempts/02-peer` |\n| 3 | peer | review | finished | accepted | claude / account default / claude-sonnet-5-5 / effort xhigh | `<head>` | `<root>/wfexample/attempts/03-peer` |\n| 4 | lead | arbitrate | finished | accepted | claude / account default / claude-opus-5-5 / effort xhigh | `<head>` | `<root>/wfexample/attempts/04-lead` |\n| 5 | probe | probe | finished | accepted | codex / account default / gpt-6.2-astra / effort xhigh | `<head>` | `<root>/wfexample/attempts/05-probe` |\n| 6 | lead | report | finished | accepted | claude / account default / claude-opus-5-5 / effort xhigh | `<head>` | `<root>/wfexample/attempts/06-lead` |\n\n## Limits\n\n- The reviewers' independence and the neutral register are kept by the prompts and by what each agent is given, not by a sandbox.\n- No finding is not proof of the absence of defects; an incomplete review is marked as such.\n",
+   "report text": "# Workflow wfexample — review the timer change\n\n- Repository: `<repo>`, target `topic`, base `<head>`\n- State: **ready_for_user** (phase done)\n- Reason: result: <root>/wfexample/result.md\n- Workflow: Review (review); result: `<root>/wfexample/result.md`\n\n## Goal\n\nreview the timer change\n\n## Done when\n\nevery significant finding has a status\n\n## Agents\n\nlead Opus 5.5 (xhigh), review Sol 6.2 (xhigh), review Sonnet 5.5 (xhigh), checks Astra 6.2 (xhigh)\n\n## Attempts\n\n| # | Role | Phase | State | Verdict | Who | Candidate | Evidence |\n|---|---|---|---|---|---|---|---|\n| 1 | lead | riskmap | finished | accepted | claude / account default / claude-opus-5-5 / effort xhigh | `<head>` | `<root>/wfexample/attempts/01-lead` |\n| 2 | peer | review | finished | accepted | codex / account default / gpt-6.2-sol / effort xhigh | `<head>` | `<root>/wfexample/attempts/02-peer` |\n| 3 | peer | review | finished | accepted | claude / account default / claude-sonnet-5-5 / effort xhigh | `<head>` | `<root>/wfexample/attempts/03-peer` |\n| 4 | lead | arbitrate | finished | accepted | claude / account default / claude-opus-5-5 / effort xhigh | `<head>` | `<root>/wfexample/attempts/04-lead` |\n| 5 | probe | probe | finished | accepted | codex / account default / gpt-6.2-astra / effort xhigh | `<head>` | `<root>/wfexample/attempts/05-probe` |\n| 6 | lead | report | finished | accepted | claude / account default / claude-opus-5-5 / effort xhigh | `<head>` | `<root>/wfexample/attempts/06-lead` |\n\n## Limits\n\n- The reviewers' independence and the neutral register are kept by the prompts and by what each agent is given, not by a sandbox.\n- No finding is not proof of the absence of defects; an incomplete review is marked as such.\n",
    "status": {
     "attempts": [
      {
@@ -894,9 +2364,10 @@
     "base_ref": "main",
     "created_at": "<timestamp>",
     "driver": {
+     "finished": true,
      "running": false,
      "started": false,
-     "state": "<driver>"
+     "state": "not needed: the workflow is finished"
     },
     "fix_limit": 0,
     "head": "<head>",
@@ -919,7 +2390,7 @@
       "tool": ""
      }
     },
-    "state": "<state>",
+    "state": "ready_for_user",
     "target": "topic",
     "task": {
      "acceptance": "accepted",
@@ -932,11 +2403,464 @@
     "updated_at": "<timestamp>",
     "verification": ""
    },
-   "status text": "wfexample  review the timer change\n  repo     <repo>  (target topic since its base main, merge base <head>)\n  state    <shown state>, phase done\n  driver   <driver>\n  reason   result: <root>/wfexample/result.md\n  kind     review\n  result   <root>/wfexample/result.md\n\n  #  ROLE   PHASE      STATE     VERDICT   WHO                               COMMIT        SESSION\n  1  lead   riskmap    finished  accepted  claude/default/claude-opus-5-5    <head>  Review - review the timer change\n  2  peer   review     finished  accepted  codex/default/gpt-6.2-sol         <head>  wfexample-02-review-sol\n  3  peer   review     finished  accepted  claude/default/claude-sonnet-5-5  <head>  wfexample-03-review-sonnet\n  4  lead   arbitrate  finished  accepted  claude/default/claude-opus-5-5    <head>  Review - review the timer change\n  5  probe  probe      finished  accepted  codex/default/gpt-6.2-astra       <head>  wfexample-05-check-astra\n  6  lead   report     finished  accepted  claude/default/claude-opus-5-5    <head>  Review - review the timer change\n"
+   "status text": "wfexample  review the timer change\n  repo     <repo>  (target topic since its base main, merge base <head>)\n  state    ready_for_user, phase done\n  driver   not needed: the workflow is finished\n  reason   result: <root>/wfexample/result.md\n  kind     review\n  result   <root>/wfexample/result.md\n\n  #  ROLE   PHASE      STATE     VERDICT   WHO                               COMMIT        SESSION\n  1  lead   riskmap    finished  accepted  claude/default/claude-opus-5-5    <head>  Review - review the timer change\n  2  peer   review     finished  accepted  codex/default/gpt-6.2-sol         <head>  wfexample-02-review-sol\n  3  peer   review     finished  accepted  claude/default/claude-sonnet-5-5  <head>  wfexample-03-review-sonnet\n  4  lead   arbitrate  finished  accepted  claude/default/claude-opus-5-5    <head>  Review - review the timer change\n  5  probe  probe      finished  accepted  codex/default/gpt-6.2-astra       <head>  wfexample-05-check-astra\n  6  lead   report     finished  accepted  claude/default/claude-opus-5-5    <head>  Review - review the timer change\n"
+  },
+  "waiting_input": {
+   "list": {
+    "base_commit": "<head>",
+    "created_at": "<timestamp>",
+    "fix_limit": 0,
+    "id": "wfexample",
+    "paused": false,
+    "phase": "arbitrate",
+    "profile": "",
+    "profile_digest": "sha256:c12ec30a52430b2924def40e308da81667ffa78c98ded74c1161dba0a2e1f925",
+    "reason": "the arbitration has no ruling on F2",
+    "repo": "<repo>",
+    "result_branch": "",
+    "result_commit": "",
+    "roles": {
+     "code": {
+      "tool": ""
+     },
+     "review": {
+      "tool": ""
+     }
+    },
+    "state": "waiting_input",
+    "target": "topic",
+    "title": "review the timer change",
+    "updated_at": "<timestamp>",
+    "verification": ""
+   },
+   "report": {
+    "attempts": [
+     {
+      "artifacts_dir": "<root>/wfexample/attempts/01-lead",
+      "assignment": {
+       "effort": "xhigh",
+       "model": "claude-opus-5-5",
+       "tool": "claude"
+      },
+      "candidate_commit": "<head>",
+      "exec_state": "finished",
+      "finished_at": "<timestamp>",
+      "id": "wfexample-01",
+      "phase": "riskmap",
+      "role": "lead",
+      "session_id": "sess-1",
+      "session_title": "Review - review the timer change",
+      "started_at": "<timestamp>",
+      "verdict": "accepted"
+     },
+     {
+      "artifacts_dir": "<root>/wfexample/attempts/02-peer",
+      "assignment": {
+       "effort": "xhigh",
+       "model": "gpt-6.2-sol",
+       "tool": "codex"
+      },
+      "candidate_commit": "<head>",
+      "exec_state": "finished",
+      "finished_at": "<timestamp>",
+      "id": "wfexample-02",
+      "phase": "review",
+      "role": "peer",
+      "session_id": "sess-2",
+      "session_title": "wfexample-02-review-sol",
+      "started_at": "<timestamp>",
+      "verdict": "accepted"
+     },
+     {
+      "artifacts_dir": "<root>/wfexample/attempts/03-peer",
+      "assignment": {
+       "effort": "xhigh",
+       "model": "claude-sonnet-5-5",
+       "tool": "claude"
+      },
+      "candidate_commit": "<head>",
+      "exec_state": "finished",
+      "finished_at": "<timestamp>",
+      "id": "wfexample-03",
+      "phase": "review",
+      "role": "peer",
+      "session_id": "sess-3",
+      "session_title": "wfexample-03-review-sonnet",
+      "started_at": "<timestamp>",
+      "verdict": "accepted"
+     },
+     {
+      "artifacts_dir": "<root>/wfexample/attempts/04-lead",
+      "assignment": {
+       "effort": "xhigh",
+       "model": "claude-opus-5-5",
+       "tool": "claude"
+      },
+      "candidate_commit": "<head>",
+      "exec_state": "waiting_input",
+      "finished_at": "0001-01-01T00:00:00Z",
+      "id": "wfexample-04",
+      "phase": "arbitrate",
+      "reason": "the arbitration has no ruling on F2",
+      "role": "lead",
+      "session_id": "sess-1",
+      "session_title": "Review - review the timer change",
+      "started_at": "<timestamp>",
+      "verdict": "pending"
+     }
+    ],
+    "base_commit": "<head>",
+    "done_when": "every significant finding has a status",
+    "events": [
+     {
+      "detail": {
+       "against": "main",
+       "agents": "lead Opus 5.5 (xhigh), review Sol 6.2 (xhigh), review Sonnet 5.5 (xhigh), checks Astra 6.2 (xhigh)",
+       "base": "<head>",
+       "head": "<head>",
+       "head_ref": "topic",
+       "kind": "review",
+       "prompt_version": 3,
+       "repo": "<repo>",
+       "scope": "change"
+      },
+      "id": 1,
+      "kind": "created",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-01",
+      "detail": {
+       "account": "",
+       "adopted": false,
+       "delivery": "transport_accepted",
+       "effort": "xhigh",
+       "model": "claude-opus-5-5",
+       "session_id": "sess-1",
+       "title": "Review - review the timer change",
+       "tool": "claude"
+      },
+      "id": 2,
+      "kind": "dispatched",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-02",
+      "detail": {
+       "account": "",
+       "adopted": false,
+       "delivery": "transport_accepted",
+       "effort": "xhigh",
+       "model": "gpt-6.2-sol",
+       "session_id": "sess-2",
+       "title": "wfexample-02-review-sol",
+       "tool": "codex"
+      },
+      "id": 3,
+      "kind": "dispatched",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-03",
+      "detail": {
+       "account": "",
+       "adopted": false,
+       "delivery": "transport_accepted",
+       "effort": "xhigh",
+       "model": "claude-sonnet-5-5",
+       "session_id": "sess-3",
+       "title": "wfexample-03-review-sonnet",
+       "tool": "claude"
+      },
+      "id": 4,
+      "kind": "dispatched",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-01",
+      "detail": {
+       "phase": "riskmap",
+       "role": "lead",
+       "status": "done",
+       "summary": ""
+      },
+      "id": 5,
+      "kind": "finished",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-02",
+      "detail": {
+       "phase": "review",
+       "role": "peer",
+       "status": "done",
+       "summary": "reviewed"
+      },
+      "id": 6,
+      "kind": "finished",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-03",
+      "detail": {
+       "phase": "review",
+       "role": "peer",
+       "status": "done",
+       "summary": "reviewed"
+      },
+      "id": 7,
+      "kind": "finished",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-04",
+      "detail": {
+       "phase": "arbitrate"
+      },
+      "id": 8,
+      "kind": "phase",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-04",
+      "detail": {
+       "F1": {
+        "attempt": "wfexample-03",
+        "label": "sonnet",
+        "model": "claude-sonnet-5-5",
+        "reviewer": "R2"
+       },
+       "F2": {
+        "attempt": "wfexample-02",
+        "label": "sol",
+        "model": "gpt-6.2-sol",
+        "reviewer": "R1"
+       },
+       "R1": {
+        "attempt": "wfexample-02",
+        "label": "sol",
+        "model": "gpt-6.2-sol",
+        "reviewer": "R1"
+       },
+       "R2": {
+        "attempt": "wfexample-03",
+        "label": "sonnet",
+        "model": "claude-sonnet-5-5",
+        "reviewer": "R2"
+       }
+      },
+      "id": 9,
+      "kind": "register",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-04",
+      "detail": {
+       "effort": "xhigh",
+       "model": "claude-opus-5-5",
+       "session_id": "sess-1",
+       "title": "Review - review the timer change",
+       "tool": "claude",
+       "via": "send"
+      },
+      "id": 10,
+      "kind": "dispatched",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-04",
+      "detail": "the arbitration has no ruling on F2",
+      "id": 11,
+      "kind": "waiting_input",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     }
+    ],
+    "fix_iterations": 0,
+    "generated_at": "<timestamp>",
+    "goal": "review the timer change",
+    "kind": "review",
+    "phase": "arbitrate",
+    "profile_digest": "sha256:c12ec30a52430b2924def40e308da81667ffa78c98ded74c1161dba0a2e1f925",
+    "reason": "the arbitration has no ruling on F2",
+    "repo": "<repo>",
+    "report_type": "workflow",
+    "result_file": "<root>/wfexample/result.md",
+    "roles": {
+     "code": {
+      "tool": ""
+     },
+     "review": {
+      "tool": ""
+     }
+    },
+    "schema_version": 1,
+    "state": "waiting_input",
+    "target": "topic",
+    "title": "review the timer change",
+    "workflow_id": "wfexample"
+   },
+   "report text": "# Workflow wfexample — review the timer change\n\n- Repository: `<repo>`, target `topic`, base `<head>`\n- State: **waiting_input** (phase arbitrate)\n- Reason: the arbitration has no ruling on F2\n- Workflow: Review (review); result: `<root>/wfexample/result.md`\n\n## Goal\n\nreview the timer change\n\n## Done when\n\nevery significant finding has a status\n\n## Agents\n\nlead Opus 5.5 (xhigh), review Sol 6.2 (xhigh), review Sonnet 5.5 (xhigh), checks Astra 6.2 (xhigh)\n\n## Attempts\n\n| # | Role | Phase | State | Verdict | Who | Candidate | Evidence |\n|---|---|---|---|---|---|---|---|\n| 1 | lead | riskmap | finished | accepted | claude / account default / claude-opus-5-5 / effort xhigh | `<head>` | `<root>/wfexample/attempts/01-lead` |\n| 2 | peer | review | finished | accepted | codex / account default / gpt-6.2-sol / effort xhigh | `<head>` | `<root>/wfexample/attempts/02-peer` |\n| 3 | peer | review | finished | accepted | claude / account default / claude-sonnet-5-5 / effort xhigh | `<head>` | `<root>/wfexample/attempts/03-peer` |\n| 4 | lead | arbitrate | waiting_input | pending | claude / account default / claude-opus-5-5 / effort xhigh | `<head>` | `<root>/wfexample/attempts/04-lead` |\n\n### wfexample-04 (lead, arbitrate)\n\nReason: the arbitration has no ruling on F2\n\n\n## Limits\n\n- The reviewers' independence and the neutral register are kept by the prompts and by what each agent is given, not by a sandbox.\n- No finding is not proof of the absence of defects; an incomplete review is marked as such.\n",
+   "status": {
+    "attempts": [
+     {
+      "artifacts_dir": "<root>/wfexample/attempts/01-lead",
+      "assignment": {
+       "effort": "xhigh",
+       "model": "claude-opus-5-5",
+       "tool": "claude"
+      },
+      "branch": "",
+      "candidate_commit": "<head>",
+      "dispatch_state": "transport_accepted",
+      "exec_state": "finished",
+      "findings": null,
+      "id": "wfexample-01",
+      "independence": "",
+      "phase": "riskmap",
+      "reason": "",
+      "receipts": null,
+      "role": "lead",
+      "seq": 1,
+      "session_id": "sess-1",
+      "session_title": "Review - review the timer change",
+      "snapshot_id": "",
+      "verdict": "accepted",
+      "workspace": "<root>/wfexample/ws/lead"
+     },
+     {
+      "artifacts_dir": "<root>/wfexample/attempts/02-peer",
+      "assignment": {
+       "effort": "xhigh",
+       "model": "gpt-6.2-sol",
+       "tool": "codex"
+      },
+      "branch": "",
+      "candidate_commit": "<head>",
+      "dispatch_state": "transport_accepted",
+      "exec_state": "finished",
+      "findings": null,
+      "id": "wfexample-02",
+      "independence": "",
+      "phase": "review",
+      "reason": "",
+      "receipts": null,
+      "role": "peer",
+      "seq": 2,
+      "session_id": "sess-2",
+      "session_title": "wfexample-02-review-sol",
+      "snapshot_id": "",
+      "verdict": "accepted",
+      "workspace": "<root>/wfexample/ws/02-peer"
+     },
+     {
+      "artifacts_dir": "<root>/wfexample/attempts/03-peer",
+      "assignment": {
+       "effort": "xhigh",
+       "model": "claude-sonnet-5-5",
+       "tool": "claude"
+      },
+      "branch": "",
+      "candidate_commit": "<head>",
+      "dispatch_state": "transport_accepted",
+      "exec_state": "finished",
+      "findings": null,
+      "id": "wfexample-03",
+      "independence": "",
+      "phase": "review",
+      "reason": "",
+      "receipts": null,
+      "role": "peer",
+      "seq": 3,
+      "session_id": "sess-3",
+      "session_title": "wfexample-03-review-sonnet",
+      "snapshot_id": "",
+      "verdict": "accepted",
+      "workspace": "<root>/wfexample/ws/03-peer"
+     },
+     {
+      "artifacts_dir": "<root>/wfexample/attempts/04-lead",
+      "assignment": {
+       "effort": "xhigh",
+       "model": "claude-opus-5-5",
+       "tool": "claude"
+      },
+      "branch": "",
+      "candidate_commit": "<head>",
+      "dispatch_state": "transport_accepted",
+      "exec_state": "waiting_input",
+      "findings": null,
+      "id": "wfexample-04",
+      "independence": "",
+      "phase": "arbitrate",
+      "reason": "the arbitration has no ruling on F2",
+      "receipts": null,
+      "role": "lead",
+      "seq": 4,
+      "session_id": "sess-1",
+      "session_title": "Review - review the timer change",
+      "snapshot_id": "",
+      "verdict": "pending",
+      "workspace": "<root>/wfexample/ws/lead"
+     }
+    ],
+    "base_commit": "<head>",
+    "base_ref": "main",
+    "created_at": "<timestamp>",
+    "driver": {
+     "running": false,
+     "started": false,
+     "state": "not running"
+    },
+    "fix_limit": 0,
+    "head": "<head>",
+    "id": "wfexample",
+    "kind": "review",
+    "paused": false,
+    "phase": "arbitrate",
+    "profile": "",
+    "profile_digest": "sha256:c12ec30a52430b2924def40e308da81667ffa78c98ded74c1161dba0a2e1f925",
+    "reason": "the arbitration has no ruling on F2",
+    "repo": "<repo>",
+    "result": "<root>/wfexample/result.md",
+    "result_branch": "",
+    "result_commit": "",
+    "roles": {
+     "code": {
+      "tool": ""
+     },
+     "review": {
+      "tool": ""
+     }
+    },
+    "state": "waiting_input",
+    "target": "topic",
+    "task": {
+     "acceptance": "pending",
+     "exec_state": "running",
+     "fix_iterations": 0,
+     "id": "wfexample-t1",
+     "phase": "arbitrate"
+    },
+    "title": "review the timer change",
+    "updated_at": "<timestamp>",
+    "verification": ""
+   },
+   "status text": "wfexample  review the timer change\n  repo     <repo>  (target topic since its base main, merge base <head>)\n  state    waiting_input, phase arbitrate\n  driver   not running\n  reason   the arbitration has no ruling on F2\n  kind     review\n  result   <root>/wfexample/result.md\n\n  #  ROLE  PHASE      STATE          VERDICT   WHO                               COMMIT        SESSION\n  1  lead  riskmap    finished       accepted  claude/default/claude-opus-5-5    <head>  Review - review the timer change\n  2  peer  review     finished       accepted  codex/default/gpt-6.2-sol         <head>  wfexample-02-review-sol\n  3  peer  review     finished       accepted  claude/default/claude-sonnet-5-5  <head>  wfexample-03-review-sonnet\n  4  lead  arbitrate  waiting_input  pending   claude/default/claude-opus-5-5    <head>  Review - review the timer change\n"
   }
  },
  "review-deep": {
-  "running": {
+  "active": {
    "list": {
     "base_commit": "<head>",
     "created_at": "<timestamp>",
@@ -958,7 +2882,7 @@
       "tool": ""
      }
     },
-    "state": "<state>",
+    "state": "active",
     "target": "topic",
     "title": "review the timer change",
     "updated_at": "<timestamp>",
@@ -1111,12 +3035,12 @@
      }
     },
     "schema_version": 1,
-    "state": "<state>",
+    "state": "active",
     "target": "topic",
     "title": "review the timer change",
     "workflow_id": "wfexample"
    },
-   "report text": "# Workflow wfexample — review the timer change\n\n- Repository: `<repo>`, target `topic`, base `<head>`\n- State: **<state>** (phase review)\n- Workflow: Deep review (review-deep); result: `<root>/wfexample/result.md`\n\n## Goal\n\nreview the timer change\n\n## Done when\n\nevery significant finding has a status\n\n## Agents\n\nlead Astra 6.2 (xhigh), review Sol 6.2 (xhigh), review Opus 5.5 (xhigh), checks Opus 5.5 (xhigh)\n\n## Attempts\n\n| # | Role | Phase | State | Verdict | Who | Candidate | Evidence |\n|---|---|---|---|---|---|---|---|\n| 1 | lead | riskmap | running | pending | codex / account default / gpt-6.2-astra / effort xhigh | `<head>` | `<root>/wfexample/attempts/01-lead` |\n| 2 | peer | review | running | pending | codex / account default / gpt-6.2-sol / effort xhigh | `<head>` | `<root>/wfexample/attempts/02-peer` |\n| 3 | peer | review | running | pending | claude / account default / claude-opus-5-5 / effort xhigh | `<head>` | `<root>/wfexample/attempts/03-peer` |\n\n## Limits\n\n- The reviewers' independence and the neutral register are kept by the prompts and by what each agent is given, not by a sandbox.\n- No finding is not proof of the absence of defects; an incomplete review is marked as such.\n",
+   "report text": "# Workflow wfexample — review the timer change\n\n- Repository: `<repo>`, target `topic`, base `<head>`\n- State: **active** (phase review)\n- Workflow: Deep review (review-deep); result: `<root>/wfexample/result.md`\n\n## Goal\n\nreview the timer change\n\n## Done when\n\nevery significant finding has a status\n\n## Agents\n\nlead Astra 6.2 (xhigh), review Sol 6.2 (xhigh), review Opus 5.5 (xhigh), checks Opus 5.5 (xhigh)\n\n## Attempts\n\n| # | Role | Phase | State | Verdict | Who | Candidate | Evidence |\n|---|---|---|---|---|---|---|---|\n| 1 | lead | riskmap | running | pending | codex / account default / gpt-6.2-astra / effort xhigh | `<head>` | `<root>/wfexample/attempts/01-lead` |\n| 2 | peer | review | running | pending | codex / account default / gpt-6.2-sol / effort xhigh | `<head>` | `<root>/wfexample/attempts/02-peer` |\n| 3 | peer | review | running | pending | claude / account default / claude-opus-5-5 / effort xhigh | `<head>` | `<root>/wfexample/attempts/03-peer` |\n\n## Limits\n\n- The reviewers' independence and the neutral register are kept by the prompts and by what each agent is given, not by a sandbox.\n- No finding is not proof of the absence of defects; an incomplete review is marked as such.\n",
    "status": {
     "attempts": [
      {
@@ -1201,7 +3125,7 @@
     "driver": {
      "running": false,
      "started": false,
-     "state": "<driver>"
+     "state": "not running"
     },
     "fix_limit": 0,
     "head": "<head>",
@@ -1224,7 +3148,7 @@
       "tool": ""
      }
     },
-    "state": "<state>",
+    "state": "active",
     "target": "topic",
     "task": {
      "acceptance": "pending",
@@ -1237,9 +3161,1479 @@
     "updated_at": "<timestamp>",
     "verification": ""
    },
-   "status text": "wfexample  review the timer change\n  repo     <repo>  (target topic since its base main, merge base <head>)\n  state    <shown state>, phase review\n  driver   <driver>\n  kind     review-deep\n  result   <root>/wfexample/result.md\n\n  #  ROLE  PHASE    STATE    VERDICT  WHO                             COMMIT        SESSION\n  1  lead  riskmap  running  pending  codex/default/gpt-6.2-astra     <head>  Deep_review - review the timer change\n  2  peer  review   running  pending  codex/default/gpt-6.2-sol       <head>  wfexample-02-review-sol\n  3  peer  review   running  pending  claude/default/claude-opus-5-5  <head>  wfexample-03-review-opus\n"
+   "status text": "wfexample  review the timer change\n  repo     <repo>  (target topic since its base main, merge base <head>)\n  state    active, phase review\n  driver   not running\n  kind     review-deep\n  result   <root>/wfexample/result.md\n\n  #  ROLE  PHASE    STATE    VERDICT  WHO                             COMMIT        SESSION\n  1  lead  riskmap  running  pending  codex/default/gpt-6.2-astra     <head>  Deep_review - review the timer change\n  2  peer  review   running  pending  codex/default/gpt-6.2-sol       <head>  wfexample-02-review-sol\n  3  peer  review   running  pending  claude/default/claude-opus-5-5  <head>  wfexample-03-review-opus\n"
   },
-  "done": {
+  "blocked": {
+   "list": {
+    "base_commit": "<head>",
+    "created_at": "<timestamp>",
+    "fix_limit": 0,
+    "id": "wfexample",
+    "paused": false,
+    "phase": "report",
+    "profile": "",
+    "profile_digest": "sha256:c12ec30a52430b2924def40e308da81667ffa78c98ded74c1161dba0a2e1f925",
+    "reason": "the lead asks: is the retry part of this change?; answer in its session, then retry",
+    "repo": "<repo>",
+    "result_branch": "",
+    "result_commit": "",
+    "roles": {
+     "code": {
+      "tool": ""
+     },
+     "review": {
+      "tool": ""
+     }
+    },
+    "state": "blocked",
+    "target": "topic",
+    "title": "review the timer change",
+    "updated_at": "<timestamp>",
+    "verification": ""
+   },
+   "report": {
+    "attempts": [
+     {
+      "artifacts_dir": "<root>/wfexample/attempts/01-lead",
+      "assignment": {
+       "effort": "xhigh",
+       "model": "gpt-6.2-astra",
+       "tool": "codex"
+      },
+      "candidate_commit": "<head>",
+      "exec_state": "finished",
+      "finished_at": "<timestamp>",
+      "id": "wfexample-01",
+      "phase": "riskmap",
+      "role": "lead",
+      "session_id": "sess-1",
+      "session_title": "Deep_review - review the timer change",
+      "started_at": "<timestamp>",
+      "verdict": "accepted"
+     },
+     {
+      "artifacts_dir": "<root>/wfexample/attempts/02-peer",
+      "assignment": {
+       "effort": "xhigh",
+       "model": "gpt-6.2-sol",
+       "tool": "codex"
+      },
+      "candidate_commit": "<head>",
+      "exec_state": "finished",
+      "finished_at": "<timestamp>",
+      "id": "wfexample-02",
+      "phase": "review",
+      "role": "peer",
+      "session_id": "sess-2",
+      "session_title": "wfexample-02-review-sol",
+      "started_at": "<timestamp>",
+      "verdict": "accepted"
+     },
+     {
+      "artifacts_dir": "<root>/wfexample/attempts/03-peer",
+      "assignment": {
+       "effort": "xhigh",
+       "model": "claude-opus-5-5",
+       "tool": "claude"
+      },
+      "candidate_commit": "<head>",
+      "exec_state": "finished",
+      "finished_at": "<timestamp>",
+      "id": "wfexample-03",
+      "phase": "review",
+      "role": "peer",
+      "session_id": "sess-3",
+      "session_title": "wfexample-03-review-opus",
+      "started_at": "<timestamp>",
+      "verdict": "accepted"
+     },
+     {
+      "artifacts_dir": "<root>/wfexample/attempts/04-lead",
+      "assignment": {
+       "effort": "xhigh",
+       "model": "gpt-6.2-astra",
+       "tool": "codex"
+      },
+      "candidate_commit": "<head>",
+      "exec_state": "finished",
+      "finished_at": "<timestamp>",
+      "id": "wfexample-04",
+      "phase": "arbitrate",
+      "role": "lead",
+      "session_id": "sess-1",
+      "session_title": "Deep_review - review the timer change",
+      "started_at": "<timestamp>",
+      "verdict": "accepted"
+     },
+     {
+      "artifacts_dir": "<root>/wfexample/attempts/05-probe",
+      "assignment": {
+       "effort": "xhigh",
+       "model": "claude-opus-5-5",
+       "tool": "claude"
+      },
+      "candidate_commit": "<head>",
+      "exec_state": "finished",
+      "finished_at": "<timestamp>",
+      "id": "wfexample-05",
+      "phase": "probe",
+      "role": "probe",
+      "session_id": "sess-4",
+      "session_title": "wfexample-05-check-opus",
+      "started_at": "<timestamp>",
+      "verdict": "accepted"
+     },
+     {
+      "artifacts_dir": "<root>/wfexample/attempts/06-lead",
+      "assignment": {
+       "effort": "xhigh",
+       "model": "gpt-6.2-astra",
+       "tool": "codex"
+      },
+      "candidate_commit": "<head>",
+      "exec_state": "blocked",
+      "finished_at": "0001-01-01T00:00:00Z",
+      "id": "wfexample-06",
+      "phase": "report",
+      "reason": "the lead asks: is the retry part of this change?; answer in its session, then retry",
+      "role": "lead",
+      "session_id": "sess-1",
+      "session_title": "Deep_review - review the timer change",
+      "started_at": "<timestamp>",
+      "verdict": "pending"
+     }
+    ],
+    "base_commit": "<head>",
+    "done_when": "every significant finding has a status",
+    "events": [
+     {
+      "detail": {
+       "against": "main",
+       "agents": "lead Astra 6.2 (xhigh), review Sol 6.2 (xhigh), review Opus 5.5 (xhigh), checks Opus 5.5 (xhigh)",
+       "base": "<head>",
+       "head": "<head>",
+       "head_ref": "topic",
+       "kind": "review-deep",
+       "prompt_version": 3,
+       "repo": "<repo>",
+       "scope": "change"
+      },
+      "id": 1,
+      "kind": "created",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-01",
+      "detail": {
+       "account": "",
+       "adopted": false,
+       "delivery": "transport_accepted",
+       "effort": "xhigh",
+       "model": "gpt-6.2-astra",
+       "session_id": "sess-1",
+       "title": "Deep_review - review the timer change",
+       "tool": "codex"
+      },
+      "id": 2,
+      "kind": "dispatched",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-02",
+      "detail": {
+       "account": "",
+       "adopted": false,
+       "delivery": "transport_accepted",
+       "effort": "xhigh",
+       "model": "gpt-6.2-sol",
+       "session_id": "sess-2",
+       "title": "wfexample-02-review-sol",
+       "tool": "codex"
+      },
+      "id": 3,
+      "kind": "dispatched",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-03",
+      "detail": {
+       "account": "",
+       "adopted": false,
+       "delivery": "transport_accepted",
+       "effort": "xhigh",
+       "model": "claude-opus-5-5",
+       "session_id": "sess-3",
+       "title": "wfexample-03-review-opus",
+       "tool": "claude"
+      },
+      "id": 4,
+      "kind": "dispatched",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-01",
+      "detail": {
+       "phase": "riskmap",
+       "role": "lead",
+       "status": "done",
+       "summary": ""
+      },
+      "id": 5,
+      "kind": "finished",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-02",
+      "detail": {
+       "phase": "review",
+       "role": "peer",
+       "status": "done",
+       "summary": "reviewed"
+      },
+      "id": 6,
+      "kind": "finished",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-03",
+      "detail": {
+       "phase": "review",
+       "role": "peer",
+       "status": "done",
+       "summary": "reviewed"
+      },
+      "id": 7,
+      "kind": "finished",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-04",
+      "detail": {
+       "phase": "arbitrate"
+      },
+      "id": 8,
+      "kind": "phase",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-04",
+      "detail": {
+       "F1": {
+        "attempt": "wfexample-03",
+        "label": "opus",
+        "model": "claude-opus-5-5",
+        "reviewer": "R2"
+       },
+       "F2": {
+        "attempt": "wfexample-02",
+        "label": "sol",
+        "model": "gpt-6.2-sol",
+        "reviewer": "R1"
+       },
+       "R1": {
+        "attempt": "wfexample-02",
+        "label": "sol",
+        "model": "gpt-6.2-sol",
+        "reviewer": "R1"
+       },
+       "R2": {
+        "attempt": "wfexample-03",
+        "label": "opus",
+        "model": "claude-opus-5-5",
+        "reviewer": "R2"
+       }
+      },
+      "id": 9,
+      "kind": "register",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-04",
+      "detail": {
+       "effort": "xhigh",
+       "model": "gpt-6.2-astra",
+       "session_id": "sess-1",
+       "title": "Deep_review - review the timer change",
+       "tool": "codex",
+       "via": "send"
+      },
+      "id": 10,
+      "kind": "dispatched",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-04",
+      "detail": {
+       "phase": "arbitrate",
+       "role": "lead",
+       "status": "done",
+       "summary": "ruled"
+      },
+      "id": 11,
+      "kind": "finished",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-05",
+      "detail": {
+       "phase": "probe"
+      },
+      "id": 12,
+      "kind": "phase",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-05",
+      "detail": {
+       "account": "",
+       "adopted": false,
+       "delivery": "transport_accepted",
+       "effort": "xhigh",
+       "model": "claude-opus-5-5",
+       "session_id": "sess-4",
+       "title": "wfexample-05-check-opus",
+       "tool": "claude"
+      },
+      "id": 13,
+      "kind": "dispatched",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-05",
+      "detail": {
+       "phase": "probe",
+       "role": "probe",
+       "status": "done",
+       "summary": ""
+      },
+      "id": 14,
+      "kind": "finished",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-06",
+      "detail": {
+       "phase": "report"
+      },
+      "id": 15,
+      "kind": "phase",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-06",
+      "detail": {
+       "effort": "xhigh",
+       "model": "gpt-6.2-astra",
+       "session_id": "sess-1",
+       "title": "Deep_review - review the timer change",
+       "tool": "codex",
+       "via": "send"
+      },
+      "id": 16,
+      "kind": "dispatched",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-06",
+      "detail": "the lead asks: is the retry part of this change?; answer in its session, then retry",
+      "id": 17,
+      "kind": "blocked",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     }
+    ],
+    "fix_iterations": 0,
+    "generated_at": "<timestamp>",
+    "goal": "review the timer change",
+    "kind": "review-deep",
+    "phase": "report",
+    "profile_digest": "sha256:c12ec30a52430b2924def40e308da81667ffa78c98ded74c1161dba0a2e1f925",
+    "reason": "the lead asks: is the retry part of this change?; answer in its session, then retry",
+    "repo": "<repo>",
+    "report_type": "workflow",
+    "result_file": "<root>/wfexample/result.md",
+    "roles": {
+     "code": {
+      "tool": ""
+     },
+     "review": {
+      "tool": ""
+     }
+    },
+    "schema_version": 1,
+    "state": "blocked",
+    "target": "topic",
+    "title": "review the timer change",
+    "workflow_id": "wfexample"
+   },
+   "report text": "# Workflow wfexample — review the timer change\n\n- Repository: `<repo>`, target `topic`, base `<head>`\n- State: **blocked** (phase report)\n- Reason: the lead asks: is the retry part of this change?; answer in its session, then retry\n- Workflow: Deep review (review-deep); result: `<root>/wfexample/result.md`\n\n## Goal\n\nreview the timer change\n\n## Done when\n\nevery significant finding has a status\n\n## Agents\n\nlead Astra 6.2 (xhigh), review Sol 6.2 (xhigh), review Opus 5.5 (xhigh), checks Opus 5.5 (xhigh)\n\n## Attempts\n\n| # | Role | Phase | State | Verdict | Who | Candidate | Evidence |\n|---|---|---|---|---|---|---|---|\n| 1 | lead | riskmap | finished | accepted | codex / account default / gpt-6.2-astra / effort xhigh | `<head>` | `<root>/wfexample/attempts/01-lead` |\n| 2 | peer | review | finished | accepted | codex / account default / gpt-6.2-sol / effort xhigh | `<head>` | `<root>/wfexample/attempts/02-peer` |\n| 3 | peer | review | finished | accepted | claude / account default / claude-opus-5-5 / effort xhigh | `<head>` | `<root>/wfexample/attempts/03-peer` |\n| 4 | lead | arbitrate | finished | accepted | codex / account default / gpt-6.2-astra / effort xhigh | `<head>` | `<root>/wfexample/attempts/04-lead` |\n| 5 | probe | probe | finished | accepted | claude / account default / claude-opus-5-5 / effort xhigh | `<head>` | `<root>/wfexample/attempts/05-probe` |\n| 6 | lead | report | blocked | pending | codex / account default / gpt-6.2-astra / effort xhigh | `<head>` | `<root>/wfexample/attempts/06-lead` |\n\n### wfexample-06 (lead, report)\n\nReason: the lead asks: is the retry part of this change?; answer in its session, then retry\n\n\n## Limits\n\n- The reviewers' independence and the neutral register are kept by the prompts and by what each agent is given, not by a sandbox.\n- No finding is not proof of the absence of defects; an incomplete review is marked as such.\n",
+   "status": {
+    "attempts": [
+     {
+      "artifacts_dir": "<root>/wfexample/attempts/01-lead",
+      "assignment": {
+       "effort": "xhigh",
+       "model": "gpt-6.2-astra",
+       "tool": "codex"
+      },
+      "branch": "",
+      "candidate_commit": "<head>",
+      "dispatch_state": "transport_accepted",
+      "exec_state": "finished",
+      "findings": null,
+      "id": "wfexample-01",
+      "independence": "",
+      "phase": "riskmap",
+      "reason": "",
+      "receipts": null,
+      "role": "lead",
+      "seq": 1,
+      "session_id": "sess-1",
+      "session_title": "Deep_review - review the timer change",
+      "snapshot_id": "",
+      "verdict": "accepted",
+      "workspace": "<root>/wfexample/ws/lead"
+     },
+     {
+      "artifacts_dir": "<root>/wfexample/attempts/02-peer",
+      "assignment": {
+       "effort": "xhigh",
+       "model": "gpt-6.2-sol",
+       "tool": "codex"
+      },
+      "branch": "",
+      "candidate_commit": "<head>",
+      "dispatch_state": "transport_accepted",
+      "exec_state": "finished",
+      "findings": null,
+      "id": "wfexample-02",
+      "independence": "",
+      "phase": "review",
+      "reason": "",
+      "receipts": null,
+      "role": "peer",
+      "seq": 2,
+      "session_id": "sess-2",
+      "session_title": "wfexample-02-review-sol",
+      "snapshot_id": "",
+      "verdict": "accepted",
+      "workspace": "<root>/wfexample/ws/02-peer"
+     },
+     {
+      "artifacts_dir": "<root>/wfexample/attempts/03-peer",
+      "assignment": {
+       "effort": "xhigh",
+       "model": "claude-opus-5-5",
+       "tool": "claude"
+      },
+      "branch": "",
+      "candidate_commit": "<head>",
+      "dispatch_state": "transport_accepted",
+      "exec_state": "finished",
+      "findings": null,
+      "id": "wfexample-03",
+      "independence": "",
+      "phase": "review",
+      "reason": "",
+      "receipts": null,
+      "role": "peer",
+      "seq": 3,
+      "session_id": "sess-3",
+      "session_title": "wfexample-03-review-opus",
+      "snapshot_id": "",
+      "verdict": "accepted",
+      "workspace": "<root>/wfexample/ws/03-peer"
+     },
+     {
+      "artifacts_dir": "<root>/wfexample/attempts/04-lead",
+      "assignment": {
+       "effort": "xhigh",
+       "model": "gpt-6.2-astra",
+       "tool": "codex"
+      },
+      "branch": "",
+      "candidate_commit": "<head>",
+      "dispatch_state": "transport_accepted",
+      "exec_state": "finished",
+      "findings": null,
+      "id": "wfexample-04",
+      "independence": "",
+      "phase": "arbitrate",
+      "reason": "",
+      "receipts": null,
+      "role": "lead",
+      "seq": 4,
+      "session_id": "sess-1",
+      "session_title": "Deep_review - review the timer change",
+      "snapshot_id": "",
+      "verdict": "accepted",
+      "workspace": "<root>/wfexample/ws/lead"
+     },
+     {
+      "artifacts_dir": "<root>/wfexample/attempts/05-probe",
+      "assignment": {
+       "effort": "xhigh",
+       "model": "claude-opus-5-5",
+       "tool": "claude"
+      },
+      "branch": "",
+      "candidate_commit": "<head>",
+      "dispatch_state": "transport_accepted",
+      "exec_state": "finished",
+      "findings": null,
+      "id": "wfexample-05",
+      "independence": "",
+      "phase": "probe",
+      "reason": "",
+      "receipts": null,
+      "role": "probe",
+      "seq": 5,
+      "session_id": "sess-4",
+      "session_title": "wfexample-05-check-opus",
+      "snapshot_id": "",
+      "verdict": "accepted",
+      "workspace": "<root>/wfexample/ws/05-probe"
+     },
+     {
+      "artifacts_dir": "<root>/wfexample/attempts/06-lead",
+      "assignment": {
+       "effort": "xhigh",
+       "model": "gpt-6.2-astra",
+       "tool": "codex"
+      },
+      "branch": "",
+      "candidate_commit": "<head>",
+      "dispatch_state": "transport_accepted",
+      "exec_state": "blocked",
+      "findings": null,
+      "id": "wfexample-06",
+      "independence": "",
+      "phase": "report",
+      "reason": "the lead asks: is the retry part of this change?; answer in its session, then retry",
+      "receipts": null,
+      "role": "lead",
+      "seq": 6,
+      "session_id": "sess-1",
+      "session_title": "Deep_review - review the timer change",
+      "snapshot_id": "",
+      "verdict": "pending",
+      "workspace": "<root>/wfexample/ws/lead"
+     }
+    ],
+    "base_commit": "<head>",
+    "base_ref": "main",
+    "created_at": "<timestamp>",
+    "driver": {
+     "running": false,
+     "started": false,
+     "state": "not running"
+    },
+    "fix_limit": 0,
+    "head": "<head>",
+    "id": "wfexample",
+    "kind": "review-deep",
+    "paused": false,
+    "phase": "report",
+    "profile": "",
+    "profile_digest": "sha256:c12ec30a52430b2924def40e308da81667ffa78c98ded74c1161dba0a2e1f925",
+    "reason": "the lead asks: is the retry part of this change?; answer in its session, then retry",
+    "repo": "<repo>",
+    "result": "<root>/wfexample/result.md",
+    "result_branch": "",
+    "result_commit": "",
+    "roles": {
+     "code": {
+      "tool": ""
+     },
+     "review": {
+      "tool": ""
+     }
+    },
+    "state": "blocked",
+    "target": "topic",
+    "task": {
+     "acceptance": "pending",
+     "exec_state": "running",
+     "fix_iterations": 0,
+     "id": "wfexample-t1",
+     "phase": "report"
+    },
+    "title": "review the timer change",
+    "updated_at": "<timestamp>",
+    "verification": ""
+   },
+   "status text": "wfexample  review the timer change\n  repo     <repo>  (target topic since its base main, merge base <head>)\n  state    blocked, phase report\n  driver   not running\n  reason   the lead asks: is the retry part of this change?; answer in its session, then retry\n  kind     review-deep\n  result   <root>/wfexample/result.md\n\n  #  ROLE   PHASE      STATE     VERDICT   WHO                             COMMIT        SESSION\n  1  lead   riskmap    finished  accepted  codex/default/gpt-6.2-astra     <head>  Deep_review - review the timer change\n  2  peer   review     finished  accepted  codex/default/gpt-6.2-sol       <head>  wfexample-02-review-sol\n  3  peer   review     finished  accepted  claude/default/claude-opus-5-5  <head>  wfexample-03-review-opus\n  4  lead   arbitrate  finished  accepted  codex/default/gpt-6.2-astra     <head>  Deep_review - review the timer change\n  5  probe  probe      finished  accepted  claude/default/claude-opus-5-5  <head>  wfexample-05-check-opus\n  6  lead   report     blocked   pending   codex/default/gpt-6.2-astra     <head>  Deep_review - review the timer change\n"
+  },
+  "cancelled": {
+   "list": {
+    "base_commit": "<head>",
+    "created_at": "<timestamp>",
+    "fix_limit": 0,
+    "id": "wfexample",
+    "paused": false,
+    "phase": "probe",
+    "profile": "",
+    "profile_digest": "sha256:c12ec30a52430b2924def40e308da81667ffa78c98ded74c1161dba0a2e1f925",
+    "reason": "cancelled by the user",
+    "repo": "<repo>",
+    "result_branch": "",
+    "result_commit": "",
+    "roles": {
+     "code": {
+      "tool": ""
+     },
+     "review": {
+      "tool": ""
+     }
+    },
+    "state": "cancelled",
+    "target": "topic",
+    "title": "review the timer change",
+    "updated_at": "<timestamp>",
+    "verification": ""
+   },
+   "report": {
+    "attempts": [
+     {
+      "artifacts_dir": "<root>/wfexample/attempts/01-lead",
+      "assignment": {
+       "effort": "xhigh",
+       "model": "gpt-6.2-astra",
+       "tool": "codex"
+      },
+      "candidate_commit": "<head>",
+      "exec_state": "finished",
+      "finished_at": "<timestamp>",
+      "id": "wfexample-01",
+      "phase": "riskmap",
+      "role": "lead",
+      "session_id": "sess-1",
+      "session_title": "Deep_review - review the timer change",
+      "started_at": "<timestamp>",
+      "verdict": "accepted"
+     },
+     {
+      "artifacts_dir": "<root>/wfexample/attempts/02-peer",
+      "assignment": {
+       "effort": "xhigh",
+       "model": "gpt-6.2-sol",
+       "tool": "codex"
+      },
+      "candidate_commit": "<head>",
+      "exec_state": "finished",
+      "finished_at": "<timestamp>",
+      "id": "wfexample-02",
+      "phase": "review",
+      "role": "peer",
+      "session_id": "sess-2",
+      "session_title": "wfexample-02-review-sol",
+      "started_at": "<timestamp>",
+      "verdict": "accepted"
+     },
+     {
+      "artifacts_dir": "<root>/wfexample/attempts/03-peer",
+      "assignment": {
+       "effort": "xhigh",
+       "model": "claude-opus-5-5",
+       "tool": "claude"
+      },
+      "candidate_commit": "<head>",
+      "exec_state": "finished",
+      "finished_at": "<timestamp>",
+      "id": "wfexample-03",
+      "phase": "review",
+      "role": "peer",
+      "session_id": "sess-3",
+      "session_title": "wfexample-03-review-opus",
+      "started_at": "<timestamp>",
+      "verdict": "accepted"
+     },
+     {
+      "artifacts_dir": "<root>/wfexample/attempts/04-lead",
+      "assignment": {
+       "effort": "xhigh",
+       "model": "gpt-6.2-astra",
+       "tool": "codex"
+      },
+      "candidate_commit": "<head>",
+      "exec_state": "finished",
+      "finished_at": "<timestamp>",
+      "id": "wfexample-04",
+      "phase": "arbitrate",
+      "role": "lead",
+      "session_id": "sess-1",
+      "session_title": "Deep_review - review the timer change",
+      "started_at": "<timestamp>",
+      "verdict": "accepted"
+     },
+     {
+      "artifacts_dir": "<root>/wfexample/attempts/05-probe",
+      "assignment": {
+       "effort": "xhigh",
+       "model": "claude-opus-5-5",
+       "tool": "claude"
+      },
+      "candidate_commit": "<head>",
+      "exec_state": "cancelled",
+      "finished_at": "<timestamp>",
+      "id": "wfexample-05",
+      "phase": "probe",
+      "reason": "cancelled by the user",
+      "role": "probe",
+      "session_id": "sess-4",
+      "session_title": "wfexample-05-check-opus",
+      "started_at": "<timestamp>",
+      "verdict": "pending"
+     }
+    ],
+    "base_commit": "<head>",
+    "done_when": "every significant finding has a status",
+    "events": [
+     {
+      "detail": {
+       "against": "main",
+       "agents": "lead Astra 6.2 (xhigh), review Sol 6.2 (xhigh), review Opus 5.5 (xhigh), checks Opus 5.5 (xhigh)",
+       "base": "<head>",
+       "head": "<head>",
+       "head_ref": "topic",
+       "kind": "review-deep",
+       "prompt_version": 3,
+       "repo": "<repo>",
+       "scope": "change"
+      },
+      "id": 1,
+      "kind": "created",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-01",
+      "detail": {
+       "account": "",
+       "adopted": false,
+       "delivery": "transport_accepted",
+       "effort": "xhigh",
+       "model": "gpt-6.2-astra",
+       "session_id": "sess-1",
+       "title": "Deep_review - review the timer change",
+       "tool": "codex"
+      },
+      "id": 2,
+      "kind": "dispatched",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-02",
+      "detail": {
+       "account": "",
+       "adopted": false,
+       "delivery": "transport_accepted",
+       "effort": "xhigh",
+       "model": "gpt-6.2-sol",
+       "session_id": "sess-2",
+       "title": "wfexample-02-review-sol",
+       "tool": "codex"
+      },
+      "id": 3,
+      "kind": "dispatched",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-03",
+      "detail": {
+       "account": "",
+       "adopted": false,
+       "delivery": "transport_accepted",
+       "effort": "xhigh",
+       "model": "claude-opus-5-5",
+       "session_id": "sess-3",
+       "title": "wfexample-03-review-opus",
+       "tool": "claude"
+      },
+      "id": 4,
+      "kind": "dispatched",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-01",
+      "detail": {
+       "phase": "riskmap",
+       "role": "lead",
+       "status": "done",
+       "summary": ""
+      },
+      "id": 5,
+      "kind": "finished",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-02",
+      "detail": {
+       "phase": "review",
+       "role": "peer",
+       "status": "done",
+       "summary": "reviewed"
+      },
+      "id": 6,
+      "kind": "finished",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-03",
+      "detail": {
+       "phase": "review",
+       "role": "peer",
+       "status": "done",
+       "summary": "reviewed"
+      },
+      "id": 7,
+      "kind": "finished",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-04",
+      "detail": {
+       "phase": "arbitrate"
+      },
+      "id": 8,
+      "kind": "phase",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-04",
+      "detail": {
+       "F1": {
+        "attempt": "wfexample-03",
+        "label": "opus",
+        "model": "claude-opus-5-5",
+        "reviewer": "R2"
+       },
+       "F2": {
+        "attempt": "wfexample-02",
+        "label": "sol",
+        "model": "gpt-6.2-sol",
+        "reviewer": "R1"
+       },
+       "R1": {
+        "attempt": "wfexample-02",
+        "label": "sol",
+        "model": "gpt-6.2-sol",
+        "reviewer": "R1"
+       },
+       "R2": {
+        "attempt": "wfexample-03",
+        "label": "opus",
+        "model": "claude-opus-5-5",
+        "reviewer": "R2"
+       }
+      },
+      "id": 9,
+      "kind": "register",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-04",
+      "detail": {
+       "effort": "xhigh",
+       "model": "gpt-6.2-astra",
+       "session_id": "sess-1",
+       "title": "Deep_review - review the timer change",
+       "tool": "codex",
+       "via": "send"
+      },
+      "id": 10,
+      "kind": "dispatched",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-04",
+      "detail": {
+       "phase": "arbitrate",
+       "role": "lead",
+       "status": "done",
+       "summary": "ruled"
+      },
+      "id": 11,
+      "kind": "finished",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-05",
+      "detail": {
+       "phase": "probe"
+      },
+      "id": 12,
+      "kind": "phase",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-05",
+      "detail": {
+       "account": "",
+       "adopted": false,
+       "delivery": "transport_accepted",
+       "effort": "xhigh",
+       "model": "claude-opus-5-5",
+       "session_id": "sess-4",
+       "title": "wfexample-05-check-opus",
+       "tool": "claude"
+      },
+      "id": 13,
+      "kind": "dispatched",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "detail": {
+       "released_leases": null,
+       "stopped_sessions": [
+        "sess-4",
+        "sess-1",
+        "sess-2",
+        "sess-3"
+       ]
+      },
+      "id": 14,
+      "kind": "cancelled",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     }
+    ],
+    "fix_iterations": 0,
+    "generated_at": "<timestamp>",
+    "goal": "review the timer change",
+    "kind": "review-deep",
+    "phase": "probe",
+    "profile_digest": "sha256:c12ec30a52430b2924def40e308da81667ffa78c98ded74c1161dba0a2e1f925",
+    "reason": "cancelled by the user",
+    "repo": "<repo>",
+    "report_type": "workflow",
+    "result_file": "<root>/wfexample/result.md",
+    "roles": {
+     "code": {
+      "tool": ""
+     },
+     "review": {
+      "tool": ""
+     }
+    },
+    "schema_version": 1,
+    "state": "cancelled",
+    "target": "topic",
+    "title": "review the timer change",
+    "workflow_id": "wfexample"
+   },
+   "report text": "# Workflow wfexample — review the timer change\n\n- Repository: `<repo>`, target `topic`, base `<head>`\n- State: **cancelled** (phase probe)\n- Reason: cancelled by the user\n- Workflow: Deep review (review-deep); result: `<root>/wfexample/result.md`\n\n## Goal\n\nreview the timer change\n\n## Done when\n\nevery significant finding has a status\n\n## Agents\n\nlead Astra 6.2 (xhigh), review Sol 6.2 (xhigh), review Opus 5.5 (xhigh), checks Opus 5.5 (xhigh)\n\n## Attempts\n\n| # | Role | Phase | State | Verdict | Who | Candidate | Evidence |\n|---|---|---|---|---|---|---|---|\n| 1 | lead | riskmap | finished | accepted | codex / account default / gpt-6.2-astra / effort xhigh | `<head>` | `<root>/wfexample/attempts/01-lead` |\n| 2 | peer | review | finished | accepted | codex / account default / gpt-6.2-sol / effort xhigh | `<head>` | `<root>/wfexample/attempts/02-peer` |\n| 3 | peer | review | finished | accepted | claude / account default / claude-opus-5-5 / effort xhigh | `<head>` | `<root>/wfexample/attempts/03-peer` |\n| 4 | lead | arbitrate | finished | accepted | codex / account default / gpt-6.2-astra / effort xhigh | `<head>` | `<root>/wfexample/attempts/04-lead` |\n| 5 | probe | probe | cancelled | pending | claude / account default / claude-opus-5-5 / effort xhigh | `<head>` | `<root>/wfexample/attempts/05-probe` |\n\n### wfexample-05 (probe, probe)\n\nReason: cancelled by the user\n\n\n## Limits\n\n- The reviewers' independence and the neutral register are kept by the prompts and by what each agent is given, not by a sandbox.\n- No finding is not proof of the absence of defects; an incomplete review is marked as such.\n",
+   "status": {
+    "attempts": [
+     {
+      "artifacts_dir": "<root>/wfexample/attempts/01-lead",
+      "assignment": {
+       "effort": "xhigh",
+       "model": "gpt-6.2-astra",
+       "tool": "codex"
+      },
+      "branch": "",
+      "candidate_commit": "<head>",
+      "dispatch_state": "transport_accepted",
+      "exec_state": "finished",
+      "findings": null,
+      "id": "wfexample-01",
+      "independence": "",
+      "phase": "riskmap",
+      "reason": "",
+      "receipts": null,
+      "role": "lead",
+      "seq": 1,
+      "session_id": "sess-1",
+      "session_title": "Deep_review - review the timer change",
+      "snapshot_id": "",
+      "verdict": "accepted",
+      "workspace": "<root>/wfexample/ws/lead"
+     },
+     {
+      "artifacts_dir": "<root>/wfexample/attempts/02-peer",
+      "assignment": {
+       "effort": "xhigh",
+       "model": "gpt-6.2-sol",
+       "tool": "codex"
+      },
+      "branch": "",
+      "candidate_commit": "<head>",
+      "dispatch_state": "transport_accepted",
+      "exec_state": "finished",
+      "findings": null,
+      "id": "wfexample-02",
+      "independence": "",
+      "phase": "review",
+      "reason": "",
+      "receipts": null,
+      "role": "peer",
+      "seq": 2,
+      "session_id": "sess-2",
+      "session_title": "wfexample-02-review-sol",
+      "snapshot_id": "",
+      "verdict": "accepted",
+      "workspace": "<root>/wfexample/ws/02-peer"
+     },
+     {
+      "artifacts_dir": "<root>/wfexample/attempts/03-peer",
+      "assignment": {
+       "effort": "xhigh",
+       "model": "claude-opus-5-5",
+       "tool": "claude"
+      },
+      "branch": "",
+      "candidate_commit": "<head>",
+      "dispatch_state": "transport_accepted",
+      "exec_state": "finished",
+      "findings": null,
+      "id": "wfexample-03",
+      "independence": "",
+      "phase": "review",
+      "reason": "",
+      "receipts": null,
+      "role": "peer",
+      "seq": 3,
+      "session_id": "sess-3",
+      "session_title": "wfexample-03-review-opus",
+      "snapshot_id": "",
+      "verdict": "accepted",
+      "workspace": "<root>/wfexample/ws/03-peer"
+     },
+     {
+      "artifacts_dir": "<root>/wfexample/attempts/04-lead",
+      "assignment": {
+       "effort": "xhigh",
+       "model": "gpt-6.2-astra",
+       "tool": "codex"
+      },
+      "branch": "",
+      "candidate_commit": "<head>",
+      "dispatch_state": "transport_accepted",
+      "exec_state": "finished",
+      "findings": null,
+      "id": "wfexample-04",
+      "independence": "",
+      "phase": "arbitrate",
+      "reason": "",
+      "receipts": null,
+      "role": "lead",
+      "seq": 4,
+      "session_id": "sess-1",
+      "session_title": "Deep_review - review the timer change",
+      "snapshot_id": "",
+      "verdict": "accepted",
+      "workspace": "<root>/wfexample/ws/lead"
+     },
+     {
+      "artifacts_dir": "<root>/wfexample/attempts/05-probe",
+      "assignment": {
+       "effort": "xhigh",
+       "model": "claude-opus-5-5",
+       "tool": "claude"
+      },
+      "branch": "",
+      "candidate_commit": "<head>",
+      "dispatch_state": "transport_accepted",
+      "exec_state": "cancelled",
+      "findings": null,
+      "id": "wfexample-05",
+      "independence": "",
+      "phase": "probe",
+      "reason": "cancelled by the user",
+      "receipts": null,
+      "role": "probe",
+      "seq": 5,
+      "session_id": "sess-4",
+      "session_title": "wfexample-05-check-opus",
+      "snapshot_id": "",
+      "verdict": "pending",
+      "workspace": "<root>/wfexample/ws/05-probe"
+     }
+    ],
+    "base_commit": "<head>",
+    "base_ref": "main",
+    "created_at": "<timestamp>",
+    "driver": {
+     "finished": true,
+     "running": false,
+     "started": false,
+     "state": "not needed: the workflow is finished"
+    },
+    "fix_limit": 0,
+    "head": "<head>",
+    "id": "wfexample",
+    "kind": "review-deep",
+    "paused": false,
+    "phase": "probe",
+    "profile": "",
+    "profile_digest": "sha256:c12ec30a52430b2924def40e308da81667ffa78c98ded74c1161dba0a2e1f925",
+    "reason": "cancelled by the user",
+    "repo": "<repo>",
+    "result": "<root>/wfexample/result.md",
+    "result_branch": "",
+    "result_commit": "",
+    "roles": {
+     "code": {
+      "tool": ""
+     },
+     "review": {
+      "tool": ""
+     }
+    },
+    "state": "cancelled",
+    "target": "topic",
+    "task": {
+     "acceptance": "pending",
+     "exec_state": "cancelled",
+     "fix_iterations": 0,
+     "id": "wfexample-t1",
+     "phase": "probe"
+    },
+    "title": "review the timer change",
+    "updated_at": "<timestamp>",
+    "verification": ""
+   },
+   "status text": "wfexample  review the timer change\n  repo     <repo>  (target topic since its base main, merge base <head>)\n  state    cancelled, phase probe\n  driver   not needed: the workflow is finished\n  reason   cancelled by the user\n  kind     review-deep\n  result   <root>/wfexample/result.md\n\n  #  ROLE   PHASE      STATE      VERDICT   WHO                             COMMIT        SESSION\n  1  lead   riskmap    finished   accepted  codex/default/gpt-6.2-astra     <head>  Deep_review - review the timer change\n  2  peer   review     finished   accepted  codex/default/gpt-6.2-sol       <head>  wfexample-02-review-sol\n  3  peer   review     finished   accepted  claude/default/claude-opus-5-5  <head>  wfexample-03-review-opus\n  4  lead   arbitrate  finished   accepted  codex/default/gpt-6.2-astra     <head>  Deep_review - review the timer change\n  5  probe  probe      cancelled  pending   claude/default/claude-opus-5-5  <head>  wfexample-05-check-opus\n"
+  },
+  "paused": {
+   "list": {
+    "base_commit": "<head>",
+    "created_at": "<timestamp>",
+    "fix_limit": 0,
+    "id": "wfexample",
+    "paused": true,
+    "phase": "review",
+    "profile": "",
+    "profile_digest": "sha256:c12ec30a52430b2924def40e308da81667ffa78c98ded74c1161dba0a2e1f925",
+    "reason": "",
+    "repo": "<repo>",
+    "result_branch": "",
+    "result_commit": "",
+    "roles": {
+     "code": {
+      "tool": ""
+     },
+     "review": {
+      "tool": ""
+     }
+    },
+    "state": "active",
+    "target": "topic",
+    "title": "review the timer change",
+    "updated_at": "<timestamp>",
+    "verification": ""
+   },
+   "report": {
+    "attempts": [
+     {
+      "artifacts_dir": "<root>/wfexample/attempts/01-lead",
+      "assignment": {
+       "effort": "xhigh",
+       "model": "gpt-6.2-astra",
+       "tool": "codex"
+      },
+      "candidate_commit": "<head>",
+      "exec_state": "running",
+      "finished_at": "0001-01-01T00:00:00Z",
+      "id": "wfexample-01",
+      "phase": "riskmap",
+      "role": "lead",
+      "session_id": "sess-1",
+      "session_title": "Deep_review - review the timer change",
+      "started_at": "<timestamp>",
+      "verdict": "pending"
+     },
+     {
+      "artifacts_dir": "<root>/wfexample/attempts/02-peer",
+      "assignment": {
+       "effort": "xhigh",
+       "model": "gpt-6.2-sol",
+       "tool": "codex"
+      },
+      "candidate_commit": "<head>",
+      "exec_state": "running",
+      "finished_at": "0001-01-01T00:00:00Z",
+      "id": "wfexample-02",
+      "phase": "review",
+      "role": "peer",
+      "session_id": "sess-2",
+      "session_title": "wfexample-02-review-sol",
+      "started_at": "<timestamp>",
+      "verdict": "pending"
+     },
+     {
+      "artifacts_dir": "<root>/wfexample/attempts/03-peer",
+      "assignment": {
+       "effort": "xhigh",
+       "model": "claude-opus-5-5",
+       "tool": "claude"
+      },
+      "candidate_commit": "<head>",
+      "exec_state": "running",
+      "finished_at": "0001-01-01T00:00:00Z",
+      "id": "wfexample-03",
+      "phase": "review",
+      "role": "peer",
+      "session_id": "sess-3",
+      "session_title": "wfexample-03-review-opus",
+      "started_at": "<timestamp>",
+      "verdict": "pending"
+     }
+    ],
+    "base_commit": "<head>",
+    "done_when": "every significant finding has a status",
+    "events": [
+     {
+      "detail": {
+       "against": "main",
+       "agents": "lead Astra 6.2 (xhigh), review Sol 6.2 (xhigh), review Opus 5.5 (xhigh), checks Opus 5.5 (xhigh)",
+       "base": "<head>",
+       "head": "<head>",
+       "head_ref": "topic",
+       "kind": "review-deep",
+       "prompt_version": 3,
+       "repo": "<repo>",
+       "scope": "change"
+      },
+      "id": 1,
+      "kind": "created",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-01",
+      "detail": {
+       "account": "",
+       "adopted": false,
+       "delivery": "transport_accepted",
+       "effort": "xhigh",
+       "model": "gpt-6.2-astra",
+       "session_id": "sess-1",
+       "title": "Deep_review - review the timer change",
+       "tool": "codex"
+      },
+      "id": 2,
+      "kind": "dispatched",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-02",
+      "detail": {
+       "account": "",
+       "adopted": false,
+       "delivery": "transport_accepted",
+       "effort": "xhigh",
+       "model": "gpt-6.2-sol",
+       "session_id": "sess-2",
+       "title": "wfexample-02-review-sol",
+       "tool": "codex"
+      },
+      "id": 3,
+      "kind": "dispatched",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-03",
+      "detail": {
+       "account": "",
+       "adopted": false,
+       "delivery": "transport_accepted",
+       "effort": "xhigh",
+       "model": "claude-opus-5-5",
+       "session_id": "sess-3",
+       "title": "wfexample-03-review-opus",
+       "tool": "claude"
+      },
+      "id": 4,
+      "kind": "dispatched",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "id": 5,
+      "kind": "paused",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     }
+    ],
+    "fix_iterations": 0,
+    "generated_at": "<timestamp>",
+    "goal": "review the timer change",
+    "kind": "review-deep",
+    "phase": "review",
+    "profile_digest": "sha256:c12ec30a52430b2924def40e308da81667ffa78c98ded74c1161dba0a2e1f925",
+    "repo": "<repo>",
+    "report_type": "workflow",
+    "result_file": "<root>/wfexample/result.md",
+    "roles": {
+     "code": {
+      "tool": ""
+     },
+     "review": {
+      "tool": ""
+     }
+    },
+    "schema_version": 1,
+    "state": "active",
+    "target": "topic",
+    "title": "review the timer change",
+    "workflow_id": "wfexample"
+   },
+   "report text": "# Workflow wfexample — review the timer change\n\n- Repository: `<repo>`, target `topic`, base `<head>`\n- State: **active** (phase review)\n- Workflow: Deep review (review-deep); result: `<root>/wfexample/result.md`\n\n## Goal\n\nreview the timer change\n\n## Done when\n\nevery significant finding has a status\n\n## Agents\n\nlead Astra 6.2 (xhigh), review Sol 6.2 (xhigh), review Opus 5.5 (xhigh), checks Opus 5.5 (xhigh)\n\n## Attempts\n\n| # | Role | Phase | State | Verdict | Who | Candidate | Evidence |\n|---|---|---|---|---|---|---|---|\n| 1 | lead | riskmap | running | pending | codex / account default / gpt-6.2-astra / effort xhigh | `<head>` | `<root>/wfexample/attempts/01-lead` |\n| 2 | peer | review | running | pending | codex / account default / gpt-6.2-sol / effort xhigh | `<head>` | `<root>/wfexample/attempts/02-peer` |\n| 3 | peer | review | running | pending | claude / account default / claude-opus-5-5 / effort xhigh | `<head>` | `<root>/wfexample/attempts/03-peer` |\n\n## Limits\n\n- The reviewers' independence and the neutral register are kept by the prompts and by what each agent is given, not by a sandbox.\n- No finding is not proof of the absence of defects; an incomplete review is marked as such.\n",
+   "status": {
+    "attempts": [
+     {
+      "artifacts_dir": "<root>/wfexample/attempts/01-lead",
+      "assignment": {
+       "effort": "xhigh",
+       "model": "gpt-6.2-astra",
+       "tool": "codex"
+      },
+      "branch": "",
+      "candidate_commit": "<head>",
+      "dispatch_state": "transport_accepted",
+      "exec_state": "running",
+      "findings": null,
+      "id": "wfexample-01",
+      "independence": "",
+      "phase": "riskmap",
+      "reason": "",
+      "receipts": null,
+      "role": "lead",
+      "seq": 1,
+      "session_id": "sess-1",
+      "session_title": "Deep_review - review the timer change",
+      "snapshot_id": "",
+      "verdict": "pending",
+      "workspace": "<root>/wfexample/ws/lead"
+     },
+     {
+      "artifacts_dir": "<root>/wfexample/attempts/02-peer",
+      "assignment": {
+       "effort": "xhigh",
+       "model": "gpt-6.2-sol",
+       "tool": "codex"
+      },
+      "branch": "",
+      "candidate_commit": "<head>",
+      "dispatch_state": "transport_accepted",
+      "exec_state": "running",
+      "findings": null,
+      "id": "wfexample-02",
+      "independence": "",
+      "phase": "review",
+      "reason": "",
+      "receipts": null,
+      "role": "peer",
+      "seq": 2,
+      "session_id": "sess-2",
+      "session_title": "wfexample-02-review-sol",
+      "snapshot_id": "",
+      "verdict": "pending",
+      "workspace": "<root>/wfexample/ws/02-peer"
+     },
+     {
+      "artifacts_dir": "<root>/wfexample/attempts/03-peer",
+      "assignment": {
+       "effort": "xhigh",
+       "model": "claude-opus-5-5",
+       "tool": "claude"
+      },
+      "branch": "",
+      "candidate_commit": "<head>",
+      "dispatch_state": "transport_accepted",
+      "exec_state": "running",
+      "findings": null,
+      "id": "wfexample-03",
+      "independence": "",
+      "phase": "review",
+      "reason": "",
+      "receipts": null,
+      "role": "peer",
+      "seq": 3,
+      "session_id": "sess-3",
+      "session_title": "wfexample-03-review-opus",
+      "snapshot_id": "",
+      "verdict": "pending",
+      "workspace": "<root>/wfexample/ws/03-peer"
+     }
+    ],
+    "base_commit": "<head>",
+    "base_ref": "main",
+    "created_at": "<timestamp>",
+    "driver": {
+     "running": false,
+     "started": false,
+     "state": "not running"
+    },
+    "fix_limit": 0,
+    "head": "<head>",
+    "id": "wfexample",
+    "kind": "review-deep",
+    "paused": true,
+    "phase": "review",
+    "profile": "",
+    "profile_digest": "sha256:c12ec30a52430b2924def40e308da81667ffa78c98ded74c1161dba0a2e1f925",
+    "reason": "",
+    "repo": "<repo>",
+    "result": "<root>/wfexample/result.md",
+    "result_branch": "",
+    "result_commit": "",
+    "roles": {
+     "code": {
+      "tool": ""
+     },
+     "review": {
+      "tool": ""
+     }
+    },
+    "state": "active",
+    "target": "topic",
+    "task": {
+     "acceptance": "pending",
+     "exec_state": "running",
+     "fix_iterations": 0,
+     "id": "wfexample-t1",
+     "phase": "review"
+    },
+    "title": "review the timer change",
+    "updated_at": "<timestamp>",
+    "verification": ""
+   },
+   "status text": "wfexample  review the timer change\n  repo     <repo>  (target topic since its base main, merge base <head>)\n  state    active, paused, phase review\n  driver   not running\n  kind     review-deep\n  result   <root>/wfexample/result.md\n\n  #  ROLE  PHASE    STATE    VERDICT  WHO                             COMMIT        SESSION\n  1  lead  riskmap  running  pending  codex/default/gpt-6.2-astra     <head>  Deep_review - review the timer change\n  2  peer  review   running  pending  codex/default/gpt-6.2-sol       <head>  wfexample-02-review-sol\n  3  peer  review   running  pending  claude/default/claude-opus-5-5  <head>  wfexample-03-review-opus\n"
+  },
+  "ready_for_user": {
    "list": {
     "base_commit": "<head>",
     "created_at": "<timestamp>",
@@ -1261,7 +4655,7 @@
       "tool": ""
      }
     },
-    "state": "<state>",
+    "state": "ready_for_user",
     "target": "topic",
     "title": "review the timer change",
     "updated_at": "<timestamp>",
@@ -1667,12 +5061,12 @@
      }
     },
     "schema_version": 1,
-    "state": "<state>",
+    "state": "ready_for_user",
     "target": "topic",
     "title": "review the timer change",
     "workflow_id": "wfexample"
    },
-   "report text": "# Workflow wfexample — review the timer change\n\n- Repository: `<repo>`, target `topic`, base `<head>`\n- State: **<state>** (phase done)\n- Reason: result: <root>/wfexample/result.md\n- Workflow: Deep review (review-deep); result: `<root>/wfexample/result.md`\n\n## Goal\n\nreview the timer change\n\n## Done when\n\nevery significant finding has a status\n\n## Agents\n\nlead Astra 6.2 (xhigh), review Sol 6.2 (xhigh), review Opus 5.5 (xhigh), checks Opus 5.5 (xhigh)\n\n## Attempts\n\n| # | Role | Phase | State | Verdict | Who | Candidate | Evidence |\n|---|---|---|---|---|---|---|---|\n| 1 | lead | riskmap | finished | accepted | codex / account default / gpt-6.2-astra / effort xhigh | `<head>` | `<root>/wfexample/attempts/01-lead` |\n| 2 | peer | review | finished | accepted | codex / account default / gpt-6.2-sol / effort xhigh | `<head>` | `<root>/wfexample/attempts/02-peer` |\n| 3 | peer | review | finished | accepted | claude / account default / claude-opus-5-5 / effort xhigh | `<head>` | `<root>/wfexample/attempts/03-peer` |\n| 4 | lead | arbitrate | finished | accepted | codex / account default / gpt-6.2-astra / effort xhigh | `<head>` | `<root>/wfexample/attempts/04-lead` |\n| 5 | probe | probe | finished | accepted | claude / account default / claude-opus-5-5 / effort xhigh | `<head>` | `<root>/wfexample/attempts/05-probe` |\n| 6 | lead | report | finished | accepted | codex / account default / gpt-6.2-astra / effort xhigh | `<head>` | `<root>/wfexample/attempts/06-lead` |\n\n## Limits\n\n- The reviewers' independence and the neutral register are kept by the prompts and by what each agent is given, not by a sandbox.\n- No finding is not proof of the absence of defects; an incomplete review is marked as such.\n",
+   "report text": "# Workflow wfexample — review the timer change\n\n- Repository: `<repo>`, target `topic`, base `<head>`\n- State: **ready_for_user** (phase done)\n- Reason: result: <root>/wfexample/result.md\n- Workflow: Deep review (review-deep); result: `<root>/wfexample/result.md`\n\n## Goal\n\nreview the timer change\n\n## Done when\n\nevery significant finding has a status\n\n## Agents\n\nlead Astra 6.2 (xhigh), review Sol 6.2 (xhigh), review Opus 5.5 (xhigh), checks Opus 5.5 (xhigh)\n\n## Attempts\n\n| # | Role | Phase | State | Verdict | Who | Candidate | Evidence |\n|---|---|---|---|---|---|---|---|\n| 1 | lead | riskmap | finished | accepted | codex / account default / gpt-6.2-astra / effort xhigh | `<head>` | `<root>/wfexample/attempts/01-lead` |\n| 2 | peer | review | finished | accepted | codex / account default / gpt-6.2-sol / effort xhigh | `<head>` | `<root>/wfexample/attempts/02-peer` |\n| 3 | peer | review | finished | accepted | claude / account default / claude-opus-5-5 / effort xhigh | `<head>` | `<root>/wfexample/attempts/03-peer` |\n| 4 | lead | arbitrate | finished | accepted | codex / account default / gpt-6.2-astra / effort xhigh | `<head>` | `<root>/wfexample/attempts/04-lead` |\n| 5 | probe | probe | finished | accepted | claude / account default / claude-opus-5-5 / effort xhigh | `<head>` | `<root>/wfexample/attempts/05-probe` |\n| 6 | lead | report | finished | accepted | codex / account default / gpt-6.2-astra / effort xhigh | `<head>` | `<root>/wfexample/attempts/06-lead` |\n\n## Limits\n\n- The reviewers' independence and the neutral register are kept by the prompts and by what each agent is given, not by a sandbox.\n- No finding is not proof of the absence of defects; an incomplete review is marked as such.\n",
    "status": {
     "attempts": [
      {
@@ -1830,9 +5224,10 @@
     "base_ref": "main",
     "created_at": "<timestamp>",
     "driver": {
+     "finished": true,
      "running": false,
      "started": false,
-     "state": "<driver>"
+     "state": "not needed: the workflow is finished"
     },
     "fix_limit": 0,
     "head": "<head>",
@@ -1855,7 +5250,7 @@
       "tool": ""
      }
     },
-    "state": "<state>",
+    "state": "ready_for_user",
     "target": "topic",
     "task": {
      "acceptance": "accepted",
@@ -1868,7 +5263,460 @@
     "updated_at": "<timestamp>",
     "verification": ""
    },
-   "status text": "wfexample  review the timer change\n  repo     <repo>  (target topic since its base main, merge base <head>)\n  state    <shown state>, phase done\n  driver   <driver>\n  reason   result: <root>/wfexample/result.md\n  kind     review-deep\n  result   <root>/wfexample/result.md\n\n  #  ROLE   PHASE      STATE     VERDICT   WHO                             COMMIT        SESSION\n  1  lead   riskmap    finished  accepted  codex/default/gpt-6.2-astra     <head>  Deep_review - review the timer change\n  2  peer   review     finished  accepted  codex/default/gpt-6.2-sol       <head>  wfexample-02-review-sol\n  3  peer   review     finished  accepted  claude/default/claude-opus-5-5  <head>  wfexample-03-review-opus\n  4  lead   arbitrate  finished  accepted  codex/default/gpt-6.2-astra     <head>  Deep_review - review the timer change\n  5  probe  probe      finished  accepted  claude/default/claude-opus-5-5  <head>  wfexample-05-check-opus\n  6  lead   report     finished  accepted  codex/default/gpt-6.2-astra     <head>  Deep_review - review the timer change\n"
+   "status text": "wfexample  review the timer change\n  repo     <repo>  (target topic since its base main, merge base <head>)\n  state    ready_for_user, phase done\n  driver   not needed: the workflow is finished\n  reason   result: <root>/wfexample/result.md\n  kind     review-deep\n  result   <root>/wfexample/result.md\n\n  #  ROLE   PHASE      STATE     VERDICT   WHO                             COMMIT        SESSION\n  1  lead   riskmap    finished  accepted  codex/default/gpt-6.2-astra     <head>  Deep_review - review the timer change\n  2  peer   review     finished  accepted  codex/default/gpt-6.2-sol       <head>  wfexample-02-review-sol\n  3  peer   review     finished  accepted  claude/default/claude-opus-5-5  <head>  wfexample-03-review-opus\n  4  lead   arbitrate  finished  accepted  codex/default/gpt-6.2-astra     <head>  Deep_review - review the timer change\n  5  probe  probe      finished  accepted  claude/default/claude-opus-5-5  <head>  wfexample-05-check-opus\n  6  lead   report     finished  accepted  codex/default/gpt-6.2-astra     <head>  Deep_review - review the timer change\n"
+  },
+  "waiting_input": {
+   "list": {
+    "base_commit": "<head>",
+    "created_at": "<timestamp>",
+    "fix_limit": 0,
+    "id": "wfexample",
+    "paused": false,
+    "phase": "arbitrate",
+    "profile": "",
+    "profile_digest": "sha256:c12ec30a52430b2924def40e308da81667ffa78c98ded74c1161dba0a2e1f925",
+    "reason": "the arbitration has no ruling on F2",
+    "repo": "<repo>",
+    "result_branch": "",
+    "result_commit": "",
+    "roles": {
+     "code": {
+      "tool": ""
+     },
+     "review": {
+      "tool": ""
+     }
+    },
+    "state": "waiting_input",
+    "target": "topic",
+    "title": "review the timer change",
+    "updated_at": "<timestamp>",
+    "verification": ""
+   },
+   "report": {
+    "attempts": [
+     {
+      "artifacts_dir": "<root>/wfexample/attempts/01-lead",
+      "assignment": {
+       "effort": "xhigh",
+       "model": "gpt-6.2-astra",
+       "tool": "codex"
+      },
+      "candidate_commit": "<head>",
+      "exec_state": "finished",
+      "finished_at": "<timestamp>",
+      "id": "wfexample-01",
+      "phase": "riskmap",
+      "role": "lead",
+      "session_id": "sess-1",
+      "session_title": "Deep_review - review the timer change",
+      "started_at": "<timestamp>",
+      "verdict": "accepted"
+     },
+     {
+      "artifacts_dir": "<root>/wfexample/attempts/02-peer",
+      "assignment": {
+       "effort": "xhigh",
+       "model": "gpt-6.2-sol",
+       "tool": "codex"
+      },
+      "candidate_commit": "<head>",
+      "exec_state": "finished",
+      "finished_at": "<timestamp>",
+      "id": "wfexample-02",
+      "phase": "review",
+      "role": "peer",
+      "session_id": "sess-2",
+      "session_title": "wfexample-02-review-sol",
+      "started_at": "<timestamp>",
+      "verdict": "accepted"
+     },
+     {
+      "artifacts_dir": "<root>/wfexample/attempts/03-peer",
+      "assignment": {
+       "effort": "xhigh",
+       "model": "claude-opus-5-5",
+       "tool": "claude"
+      },
+      "candidate_commit": "<head>",
+      "exec_state": "finished",
+      "finished_at": "<timestamp>",
+      "id": "wfexample-03",
+      "phase": "review",
+      "role": "peer",
+      "session_id": "sess-3",
+      "session_title": "wfexample-03-review-opus",
+      "started_at": "<timestamp>",
+      "verdict": "accepted"
+     },
+     {
+      "artifacts_dir": "<root>/wfexample/attempts/04-lead",
+      "assignment": {
+       "effort": "xhigh",
+       "model": "gpt-6.2-astra",
+       "tool": "codex"
+      },
+      "candidate_commit": "<head>",
+      "exec_state": "waiting_input",
+      "finished_at": "0001-01-01T00:00:00Z",
+      "id": "wfexample-04",
+      "phase": "arbitrate",
+      "reason": "the arbitration has no ruling on F2",
+      "role": "lead",
+      "session_id": "sess-1",
+      "session_title": "Deep_review - review the timer change",
+      "started_at": "<timestamp>",
+      "verdict": "pending"
+     }
+    ],
+    "base_commit": "<head>",
+    "done_when": "every significant finding has a status",
+    "events": [
+     {
+      "detail": {
+       "against": "main",
+       "agents": "lead Astra 6.2 (xhigh), review Sol 6.2 (xhigh), review Opus 5.5 (xhigh), checks Opus 5.5 (xhigh)",
+       "base": "<head>",
+       "head": "<head>",
+       "head_ref": "topic",
+       "kind": "review-deep",
+       "prompt_version": 3,
+       "repo": "<repo>",
+       "scope": "change"
+      },
+      "id": 1,
+      "kind": "created",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-01",
+      "detail": {
+       "account": "",
+       "adopted": false,
+       "delivery": "transport_accepted",
+       "effort": "xhigh",
+       "model": "gpt-6.2-astra",
+       "session_id": "sess-1",
+       "title": "Deep_review - review the timer change",
+       "tool": "codex"
+      },
+      "id": 2,
+      "kind": "dispatched",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-02",
+      "detail": {
+       "account": "",
+       "adopted": false,
+       "delivery": "transport_accepted",
+       "effort": "xhigh",
+       "model": "gpt-6.2-sol",
+       "session_id": "sess-2",
+       "title": "wfexample-02-review-sol",
+       "tool": "codex"
+      },
+      "id": 3,
+      "kind": "dispatched",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-03",
+      "detail": {
+       "account": "",
+       "adopted": false,
+       "delivery": "transport_accepted",
+       "effort": "xhigh",
+       "model": "claude-opus-5-5",
+       "session_id": "sess-3",
+       "title": "wfexample-03-review-opus",
+       "tool": "claude"
+      },
+      "id": 4,
+      "kind": "dispatched",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-01",
+      "detail": {
+       "phase": "riskmap",
+       "role": "lead",
+       "status": "done",
+       "summary": ""
+      },
+      "id": 5,
+      "kind": "finished",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-02",
+      "detail": {
+       "phase": "review",
+       "role": "peer",
+       "status": "done",
+       "summary": "reviewed"
+      },
+      "id": 6,
+      "kind": "finished",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-03",
+      "detail": {
+       "phase": "review",
+       "role": "peer",
+       "status": "done",
+       "summary": "reviewed"
+      },
+      "id": 7,
+      "kind": "finished",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-04",
+      "detail": {
+       "phase": "arbitrate"
+      },
+      "id": 8,
+      "kind": "phase",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-04",
+      "detail": {
+       "F1": {
+        "attempt": "wfexample-03",
+        "label": "opus",
+        "model": "claude-opus-5-5",
+        "reviewer": "R2"
+       },
+       "F2": {
+        "attempt": "wfexample-02",
+        "label": "sol",
+        "model": "gpt-6.2-sol",
+        "reviewer": "R1"
+       },
+       "R1": {
+        "attempt": "wfexample-02",
+        "label": "sol",
+        "model": "gpt-6.2-sol",
+        "reviewer": "R1"
+       },
+       "R2": {
+        "attempt": "wfexample-03",
+        "label": "opus",
+        "model": "claude-opus-5-5",
+        "reviewer": "R2"
+       }
+      },
+      "id": 9,
+      "kind": "register",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-04",
+      "detail": {
+       "effort": "xhigh",
+       "model": "gpt-6.2-astra",
+       "session_id": "sess-1",
+       "title": "Deep_review - review the timer change",
+       "tool": "codex",
+       "via": "send"
+      },
+      "id": 10,
+      "kind": "dispatched",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     },
+     {
+      "attempt_id": "wfexample-04",
+      "detail": "the arbitration has no ruling on F2",
+      "id": 11,
+      "kind": "waiting_input",
+      "ts": "<timestamp>",
+      "workflow_id": "wfexample"
+     }
+    ],
+    "fix_iterations": 0,
+    "generated_at": "<timestamp>",
+    "goal": "review the timer change",
+    "kind": "review-deep",
+    "phase": "arbitrate",
+    "profile_digest": "sha256:c12ec30a52430b2924def40e308da81667ffa78c98ded74c1161dba0a2e1f925",
+    "reason": "the arbitration has no ruling on F2",
+    "repo": "<repo>",
+    "report_type": "workflow",
+    "result_file": "<root>/wfexample/result.md",
+    "roles": {
+     "code": {
+      "tool": ""
+     },
+     "review": {
+      "tool": ""
+     }
+    },
+    "schema_version": 1,
+    "state": "waiting_input",
+    "target": "topic",
+    "title": "review the timer change",
+    "workflow_id": "wfexample"
+   },
+   "report text": "# Workflow wfexample — review the timer change\n\n- Repository: `<repo>`, target `topic`, base `<head>`\n- State: **waiting_input** (phase arbitrate)\n- Reason: the arbitration has no ruling on F2\n- Workflow: Deep review (review-deep); result: `<root>/wfexample/result.md`\n\n## Goal\n\nreview the timer change\n\n## Done when\n\nevery significant finding has a status\n\n## Agents\n\nlead Astra 6.2 (xhigh), review Sol 6.2 (xhigh), review Opus 5.5 (xhigh), checks Opus 5.5 (xhigh)\n\n## Attempts\n\n| # | Role | Phase | State | Verdict | Who | Candidate | Evidence |\n|---|---|---|---|---|---|---|---|\n| 1 | lead | riskmap | finished | accepted | codex / account default / gpt-6.2-astra / effort xhigh | `<head>` | `<root>/wfexample/attempts/01-lead` |\n| 2 | peer | review | finished | accepted | codex / account default / gpt-6.2-sol / effort xhigh | `<head>` | `<root>/wfexample/attempts/02-peer` |\n| 3 | peer | review | finished | accepted | claude / account default / claude-opus-5-5 / effort xhigh | `<head>` | `<root>/wfexample/attempts/03-peer` |\n| 4 | lead | arbitrate | waiting_input | pending | codex / account default / gpt-6.2-astra / effort xhigh | `<head>` | `<root>/wfexample/attempts/04-lead` |\n\n### wfexample-04 (lead, arbitrate)\n\nReason: the arbitration has no ruling on F2\n\n\n## Limits\n\n- The reviewers' independence and the neutral register are kept by the prompts and by what each agent is given, not by a sandbox.\n- No finding is not proof of the absence of defects; an incomplete review is marked as such.\n",
+   "status": {
+    "attempts": [
+     {
+      "artifacts_dir": "<root>/wfexample/attempts/01-lead",
+      "assignment": {
+       "effort": "xhigh",
+       "model": "gpt-6.2-astra",
+       "tool": "codex"
+      },
+      "branch": "",
+      "candidate_commit": "<head>",
+      "dispatch_state": "transport_accepted",
+      "exec_state": "finished",
+      "findings": null,
+      "id": "wfexample-01",
+      "independence": "",
+      "phase": "riskmap",
+      "reason": "",
+      "receipts": null,
+      "role": "lead",
+      "seq": 1,
+      "session_id": "sess-1",
+      "session_title": "Deep_review - review the timer change",
+      "snapshot_id": "",
+      "verdict": "accepted",
+      "workspace": "<root>/wfexample/ws/lead"
+     },
+     {
+      "artifacts_dir": "<root>/wfexample/attempts/02-peer",
+      "assignment": {
+       "effort": "xhigh",
+       "model": "gpt-6.2-sol",
+       "tool": "codex"
+      },
+      "branch": "",
+      "candidate_commit": "<head>",
+      "dispatch_state": "transport_accepted",
+      "exec_state": "finished",
+      "findings": null,
+      "id": "wfexample-02",
+      "independence": "",
+      "phase": "review",
+      "reason": "",
+      "receipts": null,
+      "role": "peer",
+      "seq": 2,
+      "session_id": "sess-2",
+      "session_title": "wfexample-02-review-sol",
+      "snapshot_id": "",
+      "verdict": "accepted",
+      "workspace": "<root>/wfexample/ws/02-peer"
+     },
+     {
+      "artifacts_dir": "<root>/wfexample/attempts/03-peer",
+      "assignment": {
+       "effort": "xhigh",
+       "model": "claude-opus-5-5",
+       "tool": "claude"
+      },
+      "branch": "",
+      "candidate_commit": "<head>",
+      "dispatch_state": "transport_accepted",
+      "exec_state": "finished",
+      "findings": null,
+      "id": "wfexample-03",
+      "independence": "",
+      "phase": "review",
+      "reason": "",
+      "receipts": null,
+      "role": "peer",
+      "seq": 3,
+      "session_id": "sess-3",
+      "session_title": "wfexample-03-review-opus",
+      "snapshot_id": "",
+      "verdict": "accepted",
+      "workspace": "<root>/wfexample/ws/03-peer"
+     },
+     {
+      "artifacts_dir": "<root>/wfexample/attempts/04-lead",
+      "assignment": {
+       "effort": "xhigh",
+       "model": "gpt-6.2-astra",
+       "tool": "codex"
+      },
+      "branch": "",
+      "candidate_commit": "<head>",
+      "dispatch_state": "transport_accepted",
+      "exec_state": "waiting_input",
+      "findings": null,
+      "id": "wfexample-04",
+      "independence": "",
+      "phase": "arbitrate",
+      "reason": "the arbitration has no ruling on F2",
+      "receipts": null,
+      "role": "lead",
+      "seq": 4,
+      "session_id": "sess-1",
+      "session_title": "Deep_review - review the timer change",
+      "snapshot_id": "",
+      "verdict": "pending",
+      "workspace": "<root>/wfexample/ws/lead"
+     }
+    ],
+    "base_commit": "<head>",
+    "base_ref": "main",
+    "created_at": "<timestamp>",
+    "driver": {
+     "running": false,
+     "started": false,
+     "state": "not running"
+    },
+    "fix_limit": 0,
+    "head": "<head>",
+    "id": "wfexample",
+    "kind": "review-deep",
+    "paused": false,
+    "phase": "arbitrate",
+    "profile": "",
+    "profile_digest": "sha256:c12ec30a52430b2924def40e308da81667ffa78c98ded74c1161dba0a2e1f925",
+    "reason": "the arbitration has no ruling on F2",
+    "repo": "<repo>",
+    "result": "<root>/wfexample/result.md",
+    "result_branch": "",
+    "result_commit": "",
+    "roles": {
+     "code": {
+      "tool": ""
+     },
+     "review": {
+      "tool": ""
+     }
+    },
+    "state": "waiting_input",
+    "target": "topic",
+    "task": {
+     "acceptance": "pending",
+     "exec_state": "running",
+     "fix_iterations": 0,
+     "id": "wfexample-t1",
+     "phase": "arbitrate"
+    },
+    "title": "review the timer change",
+    "updated_at": "<timestamp>",
+    "verification": ""
+   },
+   "status text": "wfexample  review the timer change\n  repo     <repo>  (target topic since its base main, merge base <head>)\n  state    waiting_input, phase arbitrate\n  driver   not running\n  reason   the arbitration has no ruling on F2\n  kind     review-deep\n  result   <root>/wfexample/result.md\n\n  #  ROLE  PHASE      STATE          VERDICT   WHO                             COMMIT        SESSION\n  1  lead  riskmap    finished       accepted  codex/default/gpt-6.2-astra     <head>  Deep_review - review the timer change\n  2  peer  review     finished       accepted  codex/default/gpt-6.2-sol       <head>  wfexample-02-review-sol\n  3  peer  review     finished       accepted  claude/default/claude-opus-5-5  <head>  wfexample-03-review-opus\n  4  lead  arbitrate  waiting_input  pending   codex/default/gpt-6.2-astra     <head>  Deep_review - review the timer change\n"
   }
  }
 }
