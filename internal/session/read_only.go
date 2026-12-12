@@ -2,6 +2,7 @@ package session
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -13,24 +14,47 @@ var (
 	claudeReadOnlyBypassFlags = []string{"--dangerously-skip-permissions", "--allow-dangerously-skip-permissions", "--permission-mode",
 		"--settings", "--setting-sources", "--tools", "--allowedTools", "--allowed-tools"}
 	codexReadOnlyBypassFlags = []string{"--dangerously-bypass-approvals-and-sandbox", "--yolo", "--full-auto", "--approve-for-me",
-		"--sandbox", "-s", "--ask-for-approval", "-a"}
+		"--sandbox", "-s", "--ask-for-approval", "-a", "--add-dir", "--cd", "-C"}
+	// codexReadOnlySettings are the settings, by their first key, that a
+	// read-only session's -c may not set either.
+	codexReadOnlySettings = []string{"sandbox_mode", "sandbox_permissions", "sandbox_workspace_write", "approval_policy", "default_permissions", "permissions"}
 )
 
 // ReadOnlyBypassFlag returns the first of words that would undo tool's
 // read-only mode, or "".
 func ReadOnlyBypassFlag(tool string, words []string) string {
 	var flags []string
+	codex := false
 	switch {
 	case IsClaudeCompatible(tool):
 		flags = claudeReadOnlyBypassFlags
 	case IsCodexCompatible(tool):
-		flags = codexReadOnlyBypassFlags
+		flags, codex = codexReadOnlyBypassFlags, true
 	}
-	for _, w := range words {
+	for i, w := range words {
+		w = strings.Trim(w, `"'`)
 		for _, f := range flags {
-			if w == f || strings.HasPrefix(w, f+"=") {
+			// Codex also takes a short option's value in the same word.
+			if w == f || strings.HasPrefix(w, f+"=") || codex && len(f) == 2 && strings.HasPrefix(w, f) {
 				return f
 			}
+		}
+		if !codex {
+			continue
+		}
+		setting := ""
+		switch {
+		case (w == "-c" || w == "--config") && i+1 < len(words):
+			setting = words[i+1]
+		case strings.HasPrefix(w, "--config="):
+			setting = w[len("--config="):]
+		case strings.HasPrefix(w, "-c"):
+			setting = strings.TrimPrefix(w[len("-c"):], "=")
+		}
+		key, _, _ := strings.Cut(strings.Trim(setting, `"'`), "=")
+		key, _, _ = strings.Cut(strings.TrimSpace(key), ".")
+		if key != "" && slices.Contains(codexReadOnlySettings, strings.Trim(key, `"'`)) {
+			return "-c " + key
 		}
 	}
 	return ""

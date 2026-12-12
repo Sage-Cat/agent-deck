@@ -193,7 +193,8 @@ func (o *ClaudeOptions) allowedToolsArg(writeDir string) string {
 func (o *ClaudeOptions) permissionArgs(writeDir string) []string {
 	var args []string
 	if o.Restricted {
-		args = append(args, "--restricted")
+		// --restricted alone keeps the configured MCP servers.
+		args = append(args, "--restricted", "--strict-mcp-config")
 	}
 	if len(o.Tools) > 0 {
 		args = append(args, "--tools="+strings.Join(o.Tools, ","))
@@ -253,12 +254,16 @@ type CodexOptions struct {
 	// writable roots in Codex's own configuration. It opens the network
 	// unless that configuration decides the network itself.
 	Sandbox string `json:"sandbox,omitempty"`
+	// Profile narrows Sandbox to a permission profile, which then stands
+	// in its place: Codex takes one or the other.
+	Profile *CodexProfile `json:"profile,omitempty"`
 }
 
-// sandboxArgs are the flags of the session's sandbox; none under --yolo.
+// sandboxArgs are the flags of the session's sandbox; none under --yolo,
+// and none with a Profile (resolveCodexSandboxFlag).
 // network opens the sandbox's network.
 func (o *CodexOptions) sandboxArgs(yolo, network bool) []string {
-	if o == nil || yolo || o.Sandbox == "" {
+	if o == nil || yolo || o.Sandbox == "" || o.Profile != nil {
 		return nil
 	}
 	args := []string{"--sandbox", o.Sandbox, "--ask-for-approval", "never", "--config", "sandbox_workspace_write.writable_roots=[]"}

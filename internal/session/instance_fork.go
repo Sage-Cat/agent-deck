@@ -692,7 +692,7 @@ func (i *Instance) CreateForkedCodexInstanceWithOptions(
 		if parentOpts.Sandbox != "" {
 			// A fork of a read-only session goes on in the same sandbox.
 			no := false
-			forkOpts.Sandbox, forkOpts.YoloMode = parentOpts.Sandbox, &no
+			forkOpts.Sandbox, forkOpts.Profile, forkOpts.YoloMode = parentOpts.Sandbox, parentOpts.Profile, &no
 		}
 		if err := forked.SetCodexOptions(forkOpts); err != nil {
 			return nil, "", fmt.Errorf("persist fork options: %w", err)

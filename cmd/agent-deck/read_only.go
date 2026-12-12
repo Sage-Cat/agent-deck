@@ -17,8 +17,8 @@ func readOnlyConflict(fs *flag.FlagSet, readOnly bool) error {
 	if !readOnly {
 		var err error
 		fs.Visit(func(f *flag.Flag) {
-			if f.Name == "read-dir" {
-				err = fmt.Errorf("--read-dir needs --read-only")
+			if f.Name == "read-dir" || f.Name == "sandbox-spec" {
+				err = fmt.Errorf("--%s needs --read-only", f.Name)
 			}
 		})
 		return err
@@ -38,12 +38,16 @@ func readOnlyConflict(fs *flag.FlagSet, readOnly bool) error {
 // with only the reading, web and file-writing tools, in --permission-mode
 // dontAsk: it reads its directory and readDirs, writes only in its
 // directory and refuses everything else without asking. Codex runs in the
-// workspace-write sandbox and never asks for more. Other tools have no
-// such mode. A wrapper, the session's or its tool's, must keep the
+// workspace-write sandbox, or under the narrower permission profile in
+// the file sandboxSpec, and never asks for more. Other tools have no such
+// mode. A wrapper, the session's or its tool's, must keep the
 // command as {command} and pass no bypass, or the session does not start.
-func applyCLIReadOnly(inst *session.Instance, readOnly bool, readDirs []string) error {
+func applyCLIReadOnly(inst *session.Instance, readOnly bool, readDirs []string, sandboxSpec string) error {
 	if inst == nil || !readOnly {
 		return nil
+	}
+	if sandboxSpec != "" && !session.IsCodexCompatible(inst.Tool) {
+		return fmt.Errorf("--sandbox-spec works with Codex sessions (tool is %q)", inst.Tool)
 	}
 	if f := readOnlyBypass(inst); f != "" {
 		return fmt.Errorf("--read-only cannot hold: the session's command or extra arguments pass %s", f)
@@ -83,6 +87,13 @@ func applyCLIReadOnly(inst *session.Instance, readOnly bool, readDirs []string) 
 		}
 		off := false
 		opts.YoloMode, opts.Sandbox = &off, session.CodexSandboxWorkspaceWrite
+		if sandboxSpec != "" {
+			profile, err := session.ReadCodexProfile(sandboxSpec)
+			if err != nil {
+				return fmt.Errorf("--sandbox-spec: %w", err)
+			}
+			opts.Profile = profile
+		}
 		return inst.SetCodexOptions(opts)
 	}
 	return fmt.Errorf("--read-only works with Claude or Codex sessions (tool is %q)", inst.Tool)

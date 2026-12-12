@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -23,17 +24,31 @@ import (
 const codexNetworkKey = "sandbox_workspace_write.network_access"
 
 // resolveCodexSandboxFlag returns the flags of the session's own sandbox
-// (CodexOptions.Sandbox), or "" when it has none or runs with --yolo. It
-// opens the network only when no Codex configuration the command reads
-// decides that itself (codexNetworkConfigured).
+// (CodexOptions.Sandbox, or the Profile in its place), or "" when it has
+// none or runs with --yolo. Without a profile it opens the network only
+// when no Codex configuration the command reads decides that itself
+// (codexNetworkConfigured).
 func (i *Instance) resolveCodexSandboxFlag(command string) string {
 	opts := i.GetCodexOptions()
 	if opts == nil || opts.Sandbox == "" {
 		return ""
 	}
-	network := !codexNetworkConfigured(i.codexHomeForCommand(command), i.EffectiveWorkingDir(), command)
+	yolo := i.resolveCodexYoloFlag() != ""
+	var args []string
+	if opts.Profile != nil && !yolo {
+		dir := i.EffectiveWorkingDir()
+		if err := os.MkdirAll(codexTempDir(dir), 0o700); err != nil {
+			sessionLog.Warn("codex_profile_tmp_mkdir_failed", slog.String("error", err.Error()))
+		}
+		args = []string{"--ask-for-approval", "never"}
+		for _, c := range i.codexProfileConfig(opts.Profile, command, dir) {
+			args = append(args, "--config", c)
+		}
+	} else {
+		args = opts.sandboxArgs(yolo, !codexNetworkConfigured(i.codexHomeForCommand(command), i.EffectiveWorkingDir(), command))
+	}
 	var out string
-	for _, a := range opts.sandboxArgs(i.resolveCodexYoloFlag() != "", network) {
+	for _, a := range args {
 		out += " " + shellescape.Quote(a)
 	}
 	return out
@@ -76,13 +91,20 @@ func codexNetworkConfigured(home, workdir, command string) bool {
 // codexSandboxProbeTimeout bounds CodexSandboxProblem's run of codex.
 const codexSandboxProbeTimeout = 15 * time.Second
 
-// CodexSandboxProblem says why Codex cannot start its workspace-write
-// sandbox for a session of inst in dir, or "" when it can. It runs nothing
-// but true in that sandbox. A host that denies bubblewrap its user
-// namespace (Ubuntu's AppArmor does by default) fails every command of such
-// a session. Anything else that goes wrong here is not the sandbox's answer
-// and reads as "": the session itself then shows it.
-func CodexSandboxProblem(ctx context.Context, inst *Instance, dir string) string {
+// codexProbeWaitDelay bounds the wait for a killed probe's output.
+const codexProbeWaitDelay = 100 * time.Millisecond
+
+// CodexSandboxProblem says why Codex cannot start its sandbox for a session
+// of inst in dir, or "" when it can. With a profile it also says when Codex
+// would not keep to it (codexProfileProblem). Without one it runs nothing
+// but true in the workspace-write sandbox: a host that denies bubblewrap
+// its user namespace (Ubuntu's AppArmor does by default) fails every
+// command of such a session. Anything else that goes wrong then is not the
+// sandbox's answer and reads as "": the session itself shows it.
+func CodexSandboxProblem(ctx context.Context, inst *Instance, profile *CodexProfile, dir string) string {
+	if profile != nil {
+		return codexProfileProblem(ctx, inst, profile, dir)
+	}
 	command := inst.resolveCodexCommand(inst.Command)
 	args := []string{"sandbox", "-c", "sandbox_mode=" + CodexSandboxWorkspaceWrite}
 	if !codexNetworkConfigured(inst.codexHomeForCommand(command), dir, command) {
@@ -100,7 +122,7 @@ func CodexSandboxProblem(ctx context.Context, inst *Instance, dir string) string
 	cmd.Env = append(cmd.Env, probeEnvFromCommand(command)...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
-	cmd.WaitDelay = 100 * time.Millisecond
+	cmd.WaitDelay = codexProbeWaitDelay
 	if cmd.Run() == nil {
 		return ""
 	}

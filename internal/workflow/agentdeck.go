@@ -92,6 +92,9 @@ func LaunchArgs(spec LaunchSpec) []string {
 					args = append(args, "--read-dir", d)
 				}
 			}
+			if session.IsCodexCompatible(spec.Tool) && spec.ProfileFile != "" {
+				args = append(args, "--sandbox-spec", spec.ProfileFile)
+			}
 			args = append(args, "--read-only")
 		}
 		if spec.MessageFile != "" {
@@ -104,7 +107,8 @@ func LaunchArgs(spec LaunchSpec) []string {
 // Launch starts a session. Two kinds are not started, since their step could
 // only fail and would not say why: one that would stop at Claude's question
 // whether to trust a directory it reads, which nobody answers there, and a
-// read-only one whose Codex cannot start its sandbox on this machine.
+// read-only one whose Codex cannot start its sandbox on this machine or
+// would not keep to its permission profile.
 func (s *AgentDeckSessions) Launch(ctx context.Context, spec LaunchSpec) (LaunchResult, error) {
 	if session.IsClaudeCompatible(spec.Tool) {
 		if ask := session.UntrustedClaudeDirs(&session.Instance{Tool: spec.Tool, Account: spec.Account, GroupPath: spec.Group}, spec.ReadDirs); len(ask) > 0 {
@@ -113,7 +117,11 @@ func (s *AgentDeckSessions) Launch(ctx context.Context, spec LaunchSpec) (Launch
 		}
 	}
 	if spec.ReadOnly && session.IsCodexCompatible(spec.Tool) {
-		if why := session.CodexSandboxProblem(ctx, &session.Instance{Tool: spec.Tool, Account: spec.Account, GroupPath: spec.Group}, spec.Path); why != "" {
+		why := session.CodexSandboxProblem(ctx, &session.Instance{Tool: spec.Tool, Account: spec.Account, GroupPath: spec.Group}, spec.Profile, spec.Path)
+		if why != "" && spec.Profile != nil && !strings.HasPrefix(why, "bwrap: ") {
+			return LaunchResult{}, fmt.Errorf("launch %s: Codex would not keep this step to reading: %s; fix that in its configuration, or update Codex, then retry", spec.Title, why)
+		}
+		if why != "" {
 			return LaunchResult{}, fmt.Errorf("launch %s: Codex cannot start its sandbox on this machine, so a read-only step could run no command (%s): let bubblewrap create user namespaces (on Ubuntu, an AppArmor profile for bwrap), then retry",
 				spec.Title, why)
 		}

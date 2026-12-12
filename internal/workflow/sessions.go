@@ -3,6 +3,8 @@ package workflow
 import (
 	"context"
 	"errors"
+
+	"github.com/asheshgoplani/agent-deck/internal/session"
 )
 
 // LaunchSpec is one session the controller asks for. Every agent field is
@@ -28,8 +30,13 @@ type LaunchSpec struct {
 	// --read-only).
 	ReadOnly bool
 	// ReadDirs are the directories a read-only Claude session may read
-	// besides Path (launch --read-dir); Codex reads everywhere.
+	// besides Path (launch --read-dir); Codex reads everywhere but what its
+	// Profile hides.
 	ReadDirs []string
+	// Profile is the permission profile of a read-only Codex session, and
+	// ProfileFile the file that holds it (launch --sandbox-spec).
+	Profile     *session.CodexProfile
+	ProfileFile string
 }
 
 // LaunchResult is what a launch observed.
