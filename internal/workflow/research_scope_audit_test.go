@@ -132,7 +132,7 @@ func TestResearch_AnAuditPassThatReopensOneOfTwoSupportsIsRefused(t *testing.T) 
 	h.f.agent = func(f *fakeSessions, s *fakeSession) {
 		crew.act(f, s)
 		if a := attemptForSession(t, h.c, s); a.Role == RoleSynthesizer {
-			writeT(t, draftPath(a), quoteBlock(researchQuestion)+"\n\nC1: The switch resets the link (E1.1), and this happens in 79% of switches (E2.1).\n")
+			writeT(t, draftPath(a), quoteBlock(researchQuestion)+"\n\nC1: The switch resets the link (E1.1), and this happens in 79% of switches (E2.1).\n\n## References\n\n- E1.1, E2.1: the driver and the field report.\n")
 		}
 	}
 	w := h.run(h.createResearch(&ResearchOptions{Depth: DepthQuick, MaxRevisions: -1}).ID, 100)

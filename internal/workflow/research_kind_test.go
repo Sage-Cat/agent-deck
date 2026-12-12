@@ -31,6 +31,8 @@ type researchCrew struct {
 	findings func(job *ResearchJob, a *Attempt, n int) *FindingsReport
 	// synth edits the synthesis before it is written.
 	synth func(r *SynthesisReport, n int)
+	// draft is the answer a synthesis writes; nil writes the default.
+	draft func(a *Attempt) string
 	// audit edits an audit before it is written; n counts the audits.
 	audit func(r *AuditReport, n int)
 	// silent makes the agent of "role/label" write nothing this many times.
@@ -169,7 +171,11 @@ func (r *researchCrew) act(f *fakeSessions, s *fakeSession) {
 			Summary: "no significant gap", Gaps: []ResearchGap{}, Contradictions: []Contradiction{},
 			Coverage: []QuestionCoverage{{Subquestion: "Q1", Status: "answered"}}})
 	case a.Role == RoleSynthesizer:
-		writeT(t, draftPath(a), "# Backhaul loss\n\n"+quoteBlock(researchQuestion)+"\n\n## Direct answer\n\nThe driver resets it ("+a.ID+").\n")
+		body := "# Backhaul loss\n\n" + quoteBlock(researchQuestion) + "\n\n## Direct answer\n\nThe driver resets it (" + a.ID + ").\n"
+		if r.draft != nil {
+			body = r.draft(a)
+		}
+		writeT(t, draftPath(a), body)
 		s := SynthesisReport{SchemaVersion: 1, ReportType: "research_synthesis", WorkflowID: a.WorkflowID, AttemptID: a.ID, Status: "done",
 			Summary: "answered", Outcome: OutcomeAnswered, Language: "en",
 			Claims:   []Claim{{ID: "C1", Statement: "the driver resets the backhaul", Class: ClassConfirmed, Supports: []string{"E1.1"}, Basis: "observed directly", Subquestions: []string{"Q1"}}},
