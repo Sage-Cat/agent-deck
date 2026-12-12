@@ -108,7 +108,7 @@ func LaunchArgs(spec LaunchSpec) []string {
 func (s *AgentDeckSessions) Launch(ctx context.Context, spec LaunchSpec) (LaunchResult, error) {
 	if session.IsClaudeCompatible(spec.Tool) {
 		if ask := session.UntrustedClaudeDirs(&session.Instance{Tool: spec.Tool, Account: spec.Account, GroupPath: spec.Group}, spec.ReadDirs); len(ask) > 0 {
-			return LaunchResult{}, fmt.Errorf("launch %s: Claude does not trust %s yet and would stop to ask: start claude there once and accept, or add it to [security] trusted_folders in config.toml, then retry",
+			return LaunchResult{}, fmt.Errorf("launch %s: Claude does not trust %s yet and would stop to ask: add it to [security] trusted_folders in config.toml, or start claude there once and accept (your home directory takes only the first), then retry",
 				spec.Title, strings.Join(ask, ", "))
 		}
 	}

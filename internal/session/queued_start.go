@@ -306,7 +306,7 @@ func PreAcceptLaunchTrust(inst *Instance) *LaunchWarning {
 	dirs := []string{inst.EffectiveWorkingDir()}
 	if opts := inst.GetClaudeOptions(); opts != nil {
 		for _, dir := range opts.ReadDirs {
-			if !claudeTrusts(inst, dir) {
+			if !claudeTrusts(claudeTrustFiles(inst, false), dir) {
 				dirs = append(dirs, dir)
 			}
 		}
