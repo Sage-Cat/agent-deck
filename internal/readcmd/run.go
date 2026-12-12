@@ -9,11 +9,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/asheshgoplani/agent-deck/internal/childenv"
+	"github.com/asheshgoplani/agent-deck/internal/procowner"
 	"github.com/asheshgoplani/agent-deck/internal/session"
 )
 
@@ -25,8 +27,8 @@ type Spec struct {
 	// its home, "" for the default.
 	Codex     string `json:"codex"`
 	CodexHome string `json:"codex_home,omitempty"`
-	// Dir is the step's own directory: the commands start in it and may
-	// write there, so that what one fetches stays for the step.
+	// Dir is the step's own directory. The commands may write there, so
+	// that what one fetches stays for the step, but do not start there.
 	Dir string `json:"dir"`
 	// Hide are the files and directories the step cannot read either.
 	Hide []string `json:"hide,omitempty"`
@@ -69,10 +71,9 @@ func (s *Spec) Run(ctx context.Context, argv []string) (Result, error) {
 	defer cancel()
 	// #nosec G204 -- the user's own list decides what runs (Match).
 	cmd := exec.CommandContext(ctx, s.Codex, append(s.sandboxArgs(tmp), run...)...)
-	cmd.Dir, cmd.Env = s.Dir, s.env(tmp)
-	// The command's children end with it.
+	cmd.Dir, cmd.Env = tmp, s.env(tmp)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.Cancel = func() error { return killTree(cmd.Process.Pid) }
 	cmd.WaitDelay = time.Second
 	stdout, stderr := &capped{}, &capped{}
 	cmd.Stdout, cmd.Stderr = stdout, stderr
@@ -92,6 +93,23 @@ func (s *Spec) Run(ctx context.Context, argv []string) (Result, error) {
 	return res, nil
 }
 
+// killTree ends a command and everything it started. The sandbox puts the
+// command in a session of its own, so its process group is not enough.
+func killTree(pid int) error {
+	p := procowner.NewProber()
+	var tree []procowner.ProcInfo
+	if root, err := p.Inspect(pid); err == nil {
+		tree, _ = p.Descendants(root)
+	}
+	err := syscall.Kill(-pid, syscall.SIGKILL)
+	for _, c := range tree {
+		if now, ierr := p.Inspect(c.PID); ierr == nil && now.StartID == c.StartID {
+			_ = syscall.Kill(c.PID, syscall.SIGKILL)
+		}
+	}
+	return err
+}
+
 // sandboxArgs are codex's arguments before the command: a sandbox with
 // network in which the command writes tmp, the step's directory and the
 // cache directories only.
@@ -105,23 +123,23 @@ func (s *Spec) sandboxArgs(tmp string) []string {
 		rules[d] = "write"
 	}
 	return []string{"sandbox", "-c", "permissions." + profileName + ".filesystem=" + session.CodexFilesystemRules(rules),
-		"-c", "permissions." + profileName + ".network.enabled=true", "-P", profileName, "-C", s.Dir, "--"}
+		"-c", "permissions." + profileName + ".network.enabled=true", "-P", profileName, "-C", tmp, "--"}
 }
 
-// env is the commands' environment: the server's, with their directories
-// first in PATH.
+// env is the commands' environment: the server's and the configured one,
+// with their directories first in PATH.
 func (s *Spec) env(tmp string) []string {
 	var out []string
 	path := os.Getenv("PATH")
 	for _, kv := range childenv.ForLaunch("") {
-		if name, _, _ := strings.Cut(kv, "="); name != "PATH" && name != "TMPDIR" && name != "CODEX_HOME" {
+		if name, _, _ := strings.Cut(kv, "="); !slices.Contains(reservedEnv, name) {
 			out = append(out, kv)
 		}
 	}
 	if len(s.Path) > 0 {
 		path = strings.Join(append(append([]string{}, s.Path...), path), string(filepath.ListSeparator))
 	}
-	out = append(out, "PATH="+path, "TMPDIR="+tmp)
+	out = append(append(out, s.Env...), "PATH="+path, "TMPDIR="+tmp)
 	if s.CodexHome != "" {
 		out = append(out, "CODEX_HOME="+s.CodexHome)
 	}

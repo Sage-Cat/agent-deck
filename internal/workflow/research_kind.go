@@ -226,7 +226,7 @@ func (c *Controller) createResearch(ctx context.Context, o CreateOptions, k Kind
 	}
 	if cfg != nil {
 		r := cfg.Workflow.Research
-		if spec.ReadAccess, err = readcmd.Resolve(r.ReadCommands, r.ReadPath, r.ReadWriteDirs, session.ExpandPath); err != nil {
+		if spec.ReadAccess, err = readcmd.Resolve(readcmd.Settings{Commands: r.ReadCommands, Path: r.ReadPath, WriteDirs: r.ReadWriteDirs, Env: r.ReadEnv}, session.ExpandPath); err != nil {
 			return nil, fmt.Errorf("[workflow.research] %w", err)
 		}
 	}

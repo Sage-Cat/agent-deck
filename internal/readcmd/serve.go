@@ -13,16 +13,44 @@ import (
 const ToolName = "read_command"
 
 // Serve answers one client over stdio (Model Context Protocol,
-// newline-delimited JSON-RPC 2.0) until in ends. It runs one command at a
-// time, in the caller's goroutine.
+// newline-delimited JSON-RPC 2.0) until in ends or ctx does: the client is
+// gone then, so a command that still runs is stopped and what waits is
+// dropped. It runs one command at a time. The goroutine that reads in
+// outlives Serve only while a read of in blocks.
 func Serve(ctx context.Context, s *Spec, version string, in io.Reader, out io.Writer) error {
-	sc := bufio.NewScanner(in)
-	sc.Buffer(make([]byte, 64<<10), 4<<20)
-	for sc.Scan() {
-		if ctx.Err() != nil {
-			return ctx.Err()
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	// Wide enough that the reader sees the end of in while a command runs.
+	lines := make(chan string, 1024)
+	ended := make(chan error, 1)
+	go func() {
+		defer cancel() // the client is gone
+		sc := bufio.NewScanner(in)
+		sc.Buffer(make([]byte, 64<<10), 4<<20)
+		for sc.Scan() {
+			select {
+			case lines <- sc.Text():
+			case <-ctx.Done():
+				return
+			}
 		}
-		line := strings.TrimSpace(sc.Text())
+		ended <- sc.Err()
+	}()
+	for {
+		var line string
+		select {
+		case line = <-lines:
+		case <-ctx.Done():
+		}
+		if ctx.Err() != nil {
+			select {
+			case err := <-ended:
+				return err
+			default:
+				return nil
+			}
+		}
+		line = strings.TrimSpace(line)
 		if line == "" {
 			continue
 		}
@@ -52,7 +80,6 @@ func Serve(ctx context.Context, s *Spec, version string, in io.Reader, out io.Wr
 			return fmt.Errorf("writing a reply: %w", err)
 		}
 	}
-	return sc.Err()
 }
 
 func (s *Spec) answer(ctx context.Context, version, method string, params json.RawMessage) (any, int, error) {

@@ -154,15 +154,15 @@ func (c *Controller) accessRules(w *Workflow, spec TaskSpec, run *researchRun, a
 	if a.Role == RoleResearcher {
 		b.WriteString(", and this workflow's own files with the plan and the other jobs,")
 	}
-	b.WriteString(" are hidden from your commands (permission denied or no such file). Do not look for a way around that.\n")
+	b.WriteString(" are hidden from your commands (permission denied or no such file). Do not look for a way around that, and do not use Codex's tools for other conversations (codex_tui: list_threads, read_thread and the like).\n")
 	if len(left) > 0 {
 		fmt.Fprintf(&b, "- The source %s lies in what is hidden: work from the other sources, and name it among your limitations.\n", strings.Join(left, ", "))
 	}
 	switch {
 	case readsRemote(run, a):
-		fmt.Fprintf(&b, "- Remote sources (issue trackers, code forges, CI, machines) are read with the tool %s of the MCP server agentdeck, which takes one command as a list of words. It runs a call that begins with exactly the words of one of these, in your step directory and without a shell: %s.\n",
-			readcmd.ToolName, commandList(run.spec.ReadAccess.Names()))
-		b.WriteString("- Only read with it. The program checks how a call begins, not what it does on the remote side: never create, edit, comment, approve, trigger, restart or delete anything, and on a machine run only commands that read its state. What it returns is internal material.\n")
+		fmt.Fprintf(&b, "- Remote sources (issue trackers, code forges, CI, machines) are read with the tool %s of the MCP server agentdeck, which takes one command as a list of words. It runs a call that begins with exactly the words of one of these, without a shell: %s. A call starts in an empty temporary directory that is deleted after it; to keep a file it writes, name a path in your step directory %s.\n",
+			readcmd.ToolName, commandList(run.spec.ReadAccess.Names()), a.ArtifactsDir)
+		b.WriteString("- Only read with it. The program checks how a call begins, not what it does on the remote side: never create, edit, comment, approve, trigger, restart or delete anything, never use an option that runs another program, and on a machine run only commands that read its state. What it returns is internal material.\n")
 	case a.Role == RoleResearcher && job != nil && job.Role != ResearchWeb:
 		b.WriteString("- The user configured no commands for reading remote sources. A tracker, a forge, a CI server, a remote repository or a machine you would need has the access \"not_configured\".\n")
 	}

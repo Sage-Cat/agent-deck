@@ -7173,7 +7173,8 @@ type WorkflowResearchSettings struct {
 	// with none (the default) they reach no tracker, CI server or machine.
 	// List only commands that read: Agent Deck does not check what one does
 	// on the remote side, and "ssh testbed" runs any command there. The
-	// commands' credentials must be in files, not in environment variables.
+	// commands' credentials must be in files: of the environment they get only
+	// the basic variables, the SSH agent's and ReadEnv.
 	ReadCommands []string `toml:"read_commands,omitempty"`
 
 	// ReadPath are directories the read commands are found in, before PATH.
@@ -7182,6 +7183,11 @@ type WorkflowResearchSettings struct {
 	// ReadWriteDirs are directories the read commands may write, such as
 	// their caches; the rest of the disk is read-only to them.
 	ReadWriteDirs []string `toml:"read_write_dirs,omitempty"`
+
+	// ReadEnv are variables the read commands get, such as one that names
+	// their configuration; values may begin with ~. Put no secret here: the
+	// workflow keeps the values in its files.
+	ReadEnv map[string]string `toml:"read_env,omitempty"`
 }
 
 // WorkflowPreset assigns the agent roles of a workflow. The verifier is not
