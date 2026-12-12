@@ -619,39 +619,61 @@ func TestRefactoring_AFailureOnAnotherBuildIsNoFinding(t *testing.T) {
 }
 
 // A baseline whose own runs differ does not ask more of each candidate run
-// than it showed itself; a case no run shows any more is still lost.
+// than it showed itself; a case that passes in no run any more is still
+// lost, and a baseline run that shows no case relaxes nothing.
 func TestClassifyGate_ABaselineWhoseRunsDiffer(t *testing.T) {
 	checks := []PlanCheck{{Name: "unit", Cases: casesGoTestJSON}}
-	classify := func(gate string, base *Baseline, runs ...[]string) gateVerdict {
-		sum := VerificationSummary{Verdict: VerdictPass, Checks: []CheckOutcome{{Name: "unit", Required: len(runs), PassRule: "all", Outcome: OutcomePass}}}
+	// A run is its cases, "!" before a failing one; "crash" failed without
+	// showing any, "hang" gave no verdict.
+	classify := func(gate, rule string, base *Baseline, runs ...string) gateVerdict {
+		o := CheckOutcome{Name: "unit", Required: len(runs), PassRule: rule, Outcome: OutcomePass}
+		if rule == "any" {
+			o.Required = 1
+		}
 		var rs []Receipt
-		for i, ids := range runs {
+		for i, run := range runs {
 			r := Receipt{Run: i + 1, Outcome: OutcomePass}
-			for _, id := range ids {
-				r.Cases = append(r.Cases, CaseResult{ID: id, Outcome: CasePass})
+			switch run {
+			case "crash":
+				r.Outcome, r.Signature = OutcomeFail, "crash"
+			case "hang":
+				r.Outcome = OutcomeTimeout
+			default:
+				for _, id := range strings.Fields(run) {
+					cr := CaseResult{ID: strings.TrimPrefix(id, "!"), Outcome: CasePass}
+					if cr.ID != id {
+						cr.Outcome, cr.Signature, r.Outcome = CaseFail, "boom", OutcomeFail
+					}
+					r.Cases = append(r.Cases, cr)
+				}
 			}
 			rs = append(rs, r)
-			sum.Checks[0].Runs = append(sum.Checks[0].Runs, RunRef{Run: i + 1, Outcome: OutcomePass})
+			o.Runs = append(o.Runs, RunRef{Run: i + 1, Outcome: r.Outcome})
 		}
-		return classifyGate(gate, checks, base, sum, map[string][]Receipt{"unit": rs}, "")
+		return classifyGate(gate, checks, base, VerificationSummary{Verdict: VerdictPass, Checks: []CheckOutcome{o}}, map[string][]Receipt{"unit": rs}, "")
 	}
-	first := classify(GateBaseline, nil, []string{"q.A", "q.B"}, []string{"q.A"})
-	if first.Verdict != VerdictPass || !strings.Contains(first.Checks[0].Note, "q.B") {
-		t.Fatalf("baseline %s, note %q: want a pass that names the case not every run showed", first.Verdict, first.Checks[0].Note)
-	}
-	base := &Baseline{Checks: first.Checks}
 	for _, tt := range []struct {
-		name string
-		runs [][]string
-		want string
+		name, rule string
+		base, runs []string
+		want, note string
 	}{
-		{"as the baseline", [][]string{{"q.A", "q.B"}, {"q.A"}}, ClassPassed},
-		{"every run shows both", [][]string{{"q.A", "q.B"}, {"q.A", "q.B"}}, ClassPassed},
-		{"a run loses the steady case", [][]string{{"q.B"}, {"q.A", "q.B"}}, ClassRegression},
-		{"no run shows the other one", [][]string{{"q.A"}, {"q.A"}}, ClassRegression},
+		{"as the baseline", "all", []string{"A B", "A"}, []string{"A B", "A"}, ClassPassed, ""},
+		{"every run shows both", "all", []string{"A B", "A"}, []string{"A B", "A B"}, ClassPassed, ""},
+		{"a run loses the steady case", "all", []string{"A B", "A"}, []string{"B", "A B"}, ClassRegression, "no longer run: A"},
+		{"no run shows the other one", "all", []string{"A B", "A"}, []string{"A", "A"}, ClassRegression, "no longer run: B"},
+		{"the other one only fails", "any", []string{"A B", "A"}, []string{"A", "A !B"}, ClassRegression, "new failures: B"},
+		{"the other one fails once and passes once", "any", []string{"A B", "A"}, []string{"A B", "A !B"}, ClassFlaky, ""},
+		{"the run that could show it hangs", "any", []string{"A B", "A"}, []string{"A", "hang"}, ClassInfra, ""},
+		{"a baseline run that crashed", "any", []string{"A B", "crash"}, []string{"A", "A B"}, ClassFlaky, ""},
+		{"a baseline run that crashed, the only pass loses a case", "any", []string{"A B", "crash"}, []string{"A", "crash"}, ClassRegression, "no longer run: B"},
 	} {
-		if g := classify(GateFinal, base, tt.runs...).Checks[0]; g.Class != tt.want {
-			t.Errorf("%s: %s (%s), want %s", tt.name, g.Class, g.Note, tt.want)
+		first := classify(GateBaseline, tt.rule, nil, tt.base...)
+		if uneven := tt.base[1] == "A"; first.Verdict != VerdictPass || strings.Contains(first.Checks[0].Note, "not every run showed B") != uneven {
+			t.Errorf("%s: baseline %s, note %q", tt.name, first.Verdict, first.Checks[0].Note)
+		}
+		g := classify(GateFinal, tt.rule, &Baseline{Checks: first.Checks}, tt.runs...).Checks[0]
+		if g.Class != tt.want || !strings.Contains(g.Note, tt.note) {
+			t.Errorf("%s: %s (%s), want %s (%s)", tt.name, g.Class, g.Note, tt.want, tt.note)
 		}
 	}
 }
@@ -665,7 +687,7 @@ func TestRefactoring_AHangBehindANewDeviceFailureKeepsTheDevice(t *testing.T) {
 		p.Checks[1].Repeat, p.Checks[1].Timeout = 2, "1s"
 	})
 	mustState(t, w, StateBlocked)
-	reasonHas(t, w, "the devices' state is unknown", "release-lease")
+	reasonHas(t, w, "the devices' state is unknown", "release-lease", "dut.TestLink")
 	if leases, _ := h.c.Store.View().Leases(); len(leases) != 1 {
 		t.Fatalf("leases %+v, want the device kept", leases)
 	}
