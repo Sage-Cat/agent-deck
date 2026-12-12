@@ -2,9 +2,12 @@ package session
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/asheshgoplani/agent-deck/internal/agentpaths"
 )
 
 // newInstallWithConfig makes a new install (the config is written by this
@@ -290,5 +293,88 @@ func TestAddTrustedFolder_KeepsComments(t *testing.T) {
 				t.Errorf("second add changed the file:\n%s", again)
 			}
 		})
+	}
+}
+
+// Claude asks about each directory added to a session unless it trusts the
+// directory, one above it up to the root of its repository, or the main
+// checkout of its worktree. The rule was read off Claude Code 2.1.346.
+func TestUntrustedClaudeDirs(t *testing.T) {
+	home := newInstallWithConfig(t, nil)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	if real, err := filepath.EvalSymlinks(home); err == nil {
+		home = real
+	}
+	mk := func(parts ...string) string {
+		dir := filepath.Join(append([]string{home}, parts...)...)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	run := func(args ...string) {
+		t.Helper()
+		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	plain, sub, repo, in := mk("docs"), mk("docs", "sub"), mk("code", "repo"), mk("code", "repo", "in")
+	run("-C", repo, "init", "-q")
+	run("-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "x")
+	linked := filepath.Join(home, "linked")
+	run("-C", repo, "worktree", "add", "-q", linked)
+	inst := &Instance{Tool: "claude"}
+	for _, tt := range []struct {
+		name, trusted, dir string
+		asks               bool
+	}{
+		{"nothing trusted", "", plain, true},
+		{"itself", plain, plain, false},
+		{"above, outside a repository", plain, sub, false},
+		{"the root of its repository", repo, in, false},
+		{"itself, inside an untrusted repository", in, in, false},
+		{"above its repository", filepath.Dir(repo), repo, true},
+		{"the main checkout of its worktree", repo, linked, false},
+	} {
+		file := GetUserMCPRootPath()
+		writeTestFile(t, file, "{}")
+		if tt.trusted != "" {
+			if err := PreAcceptClaudeTrust(file, tt.trusted); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := len(UntrustedClaudeDirs(inst, []string{tt.dir})) > 0; got != tt.asks {
+			t.Errorf("%s: asks %v, want %v", tt.name, got, tt.asks)
+		}
+	}
+}
+
+// A launch marks the directories it adds to a session trusted under the
+// same rule as the folder it starts in: agent-deck's own, not the user's.
+func TestPreAcceptLaunchTrust_ReadDirs(t *testing.T) {
+	home := newInstallWithConfig(t, nil)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	data, err := agentpaths.DataDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	own, step := filepath.Join(data, "workflows", "wf1"), filepath.Join(data, "workflows", "wf1", "attempts")
+	if err := os.MkdirAll(step, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	user := projectDir(t, home)
+	inst := &Instance{Tool: "claude", ProjectPath: step}
+	if err := inst.SetClaudeOptions(&ClaudeOptions{Restricted: true, ReadDirs: []string{own, user}}); err != nil {
+		t.Fatal(err)
+	}
+	w := PreAcceptLaunchTrust(inst)
+	if real, _ := filepath.EvalSymlinks(user); w == nil || w.Folder != real {
+		t.Errorf("warning %+v, want one about %s", w, user)
+	}
+	if ask := UntrustedClaudeDirs(inst, []string{own, user}); len(ask) != 1 || ask[0] != user {
+		t.Errorf("Claude would ask about %v, want only %s", ask, user)
+	}
+	if body := readTestFile(t, GetUserMCPRootPath()); !strings.Contains(body, `wf1"`) || strings.Contains(body, filepath.Base(user)+`"`) {
+		t.Errorf("trust entries: %s", body)
 	}
 }
