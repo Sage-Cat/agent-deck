@@ -668,3 +668,14 @@ func TestWorkflowPanel_KeepsTheHighlightAcrossReads(t *testing.T) {
 		t.Errorf("highlight = %q after its workflow vanished", p.SelectedID())
 	}
 }
+
+func TestWorkflowPanel_ShortCatalogKeepsTheCursorInView(t *testing.T) {
+	p, _ := panelWith(t, nil, nil)
+	p.SetSize(80, 1) // the least rows a list gets
+	for i, k := range p.catalog {
+		p.catCursor = i
+		if got := stripAnsi(p.View()); !strings.Contains(got, "› "+k.Title) {
+			t.Errorf("kind %d: the highlighted %q is not in view:\n%s", i, k.Title, got)
+		}
+	}
+}
