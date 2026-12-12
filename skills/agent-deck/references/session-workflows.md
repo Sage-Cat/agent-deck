@@ -363,10 +363,11 @@ dir blocks instead. The workflow never switches account, model or effort on its 
    leases every device the plan names in `hardware.targets` before any device command runs,
    and runs each preflight first. Every target of a device suite gives its address
    (`access`), an `identity` command and an end state:
-   - The program runs the `identity` command itself after the device checks, outside the
-     checkout. It names the `access` address, asks the device and prints a line
+   - The program runs the `identity` command itself after the device checks, in an empty
+     directory; the approval request shows it. It names the `access` address, asks the device and prints a line
      `RUNNING_BUILD=<commit id>` with the build the device reports (12 hex digits at least); a
-     missing line or another build makes it inconclusive. It may not use the checkout or the
+     missing line or another build makes it inconclusive, and what the suite found on another
+     build, a failure too, goes to no repair. It may not use the checkout or the
      candidate's id, so the build has to record that id on the device.
    - `restore` is a command the program runs after the suite, whatever its result; it exits 0
      only once it has seen the device restored. `leave` gives instead the reason the
@@ -376,7 +377,7 @@ dir blocks instead. The workflow never switches account, model or effort on its 
    the candidate does not report it, or a device check ends without a product verdict (a lost
    link, a timeout, a voided or cancelled run), the workflow blocks with its leases kept, and
    `workflow retry` is refused until you have checked the device and freed it with `workflow
-   release-lease`. A device failure goes back to the lead and through full revalidation. A
+   release-lease`; `workflow cancel` keeps such a lease too. A device failure goes back to the lead and through full revalidation. A
    required device that is unavailable blocks the workflow; when the frozen plan has no
    device commands, create another workflow once the device is there. A task without hardware
    records `not_applicable` with its reason; a criterion the contract places on a device
@@ -398,7 +399,9 @@ it: on a device by a device check, in Docker by a Docker check of the final gate
 baseline failure is the same check, case, failure signature and environment (image); a
 signature keeps every value of the output but times, durations, addresses, temporary paths,
 goroutine and process ids and local ports, so a test failing with 403 where it failed with
-503 is a regression. Every failure of every run counts: a known one hides no other. A run the verifier voided (the checkout changed under a check, a
+503 is a regression. With `repeat`, every run is judged by itself: it passes only when it shows enough cases, none
+failing, and every case that passed on the baseline; a known failure hides no other one and
+no hang in another run. A run the verifier voided (the checkout changed under a check, a
 process outlived it) is never accepted. The final gate checks again the receipts of the
 baseline, of the run each cycle passed on, of the audit, the full suite and the device
 suite. A verifier that ends without a summary blocks the workflow and keeps its device
