@@ -408,7 +408,10 @@ in another run. A run the verifier voided (the checkout changed under a check, a
 process outlived it) is never accepted. The final gate checks again the receipts of the
 baseline, of the run each cycle passed on, of the audit, the full suite and the device
 suite. A verifier that ends without a summary blocks the workflow and keeps its device
-leases; `workflow release-lease <resource>` frees one once you have checked it.
+leases; `workflow release-lease <resource>` frees one once you have checked it. A lease holds
+across profiles: a check or an active research job whose resource a workflow of another
+profile holds waits and names that profile. Leases are compared by name, so give one device
+the same name everywhere (a research job leases `device:<host>`).
 
 **Docker checks:** every check of the plan outside the device gate names a pinned image
 (`"environment": "docker", "image": "<name>@sha256:<digest>"` or `sha256:<image id>`) and runs
