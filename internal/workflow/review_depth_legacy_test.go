@@ -257,28 +257,38 @@ func TestReviewDepthStoredActions(t *testing.T) {
 			}
 		})
 		for _, role := range []Role{RoleLead, RolePeer, RoleProbe} {
-			t.Run(kind+"/retry-"+string(role), func(t *testing.T) { retryStoredReview(t, kind, role, ExecBlocked, StateBlocked) })
+			phase := "running"
+			if role == RoleProbe {
+				phase = "probe"
+			}
+			t.Run(kind+"/retry-"+string(role), func(t *testing.T) { retryStoredReview(t, kind, phase, role, ExecBlocked, StateBlocked) })
 			t.Run(kind+"/retry-"+string(role)+"-waiting", func(t *testing.T) {
-				retryStoredReview(t, kind, role, ExecWaitingInput, StateWaitingInput)
+				retryStoredReview(t, kind, phase, role, ExecWaitingInput, StateWaitingInput)
 			})
 		}
+		// The lead's later steps, stopped the way the older build stored it.
+		t.Run(kind+"/retry-stored-arbitrate", func(t *testing.T) {
+			retryStoredReview(t, kind, "waiting_input", RoleLead, ExecWaitingInput, StateWaitingInput)
+		})
+		t.Run(kind+"/retry-stored-report", func(t *testing.T) {
+			retryStoredReview(t, kind, "blocked", RoleLead, ExecBlocked, StateBlocked)
+		})
 	}
 }
 
 // retryStoredReview retries a stored step that stopped and runs the review
-// on: the new attempt is the same step, and its session starts once.
-func retryStoredReview(t *testing.T, kind string, role Role, exec ExecState, state WorkflowState) {
-	phase := "running"
-	if role == RoleProbe {
-		phase = "probe"
-	}
+// on: the new attempt is the same step, and its session starts once. A step
+// that the checkpoint left running is stopped first.
+func retryStoredReview(t *testing.T, kind, phase string, role Role, exec ExecState, state WorkflowState) {
 	h, _, v := storedReview(t, kind, phase)
 	var old *Attempt
 	for _, a := range v.Attempts {
-		if a.Role == role {
+		if a.Role == role && (old == nil || a.ExecState == exec) {
 			old = a
-			break
 		}
+	}
+	if phase == string(state) && (old.ExecState != exec || v.Workflow.State != state) {
+		t.Fatalf("stored %s: %+v", phase, old)
 	}
 	if old.SessionID == "" {
 		// The step stopped in a session of its own.
@@ -292,15 +302,17 @@ func retryStoredReview(t *testing.T, kind string, role Role, exec ExecState, sta
 		}
 	}
 	before := len(h.f.launches)
-	old.ExecState, old.Reason, v.Workflow.State, v.Workflow.Reason = exec, "it stopped", state, "it stopped"
-	err := h.c.Store.Update(func(tx *Tx) error {
-		if err := tx.UpdateWorkflow(v.Workflow); err != nil {
-			return err
+	if old.ExecState != exec {
+		old.ExecState, old.Reason, v.Workflow.State, v.Workflow.Reason = exec, "it stopped", state, "it stopped"
+		err := h.c.Store.Update(func(tx *Tx) error {
+			if err := tx.UpdateWorkflow(v.Workflow); err != nil {
+				return err
+			}
+			return tx.UpdateAttempt(old)
+		})
+		if err != nil {
+			t.Fatal(err)
 		}
-		return tx.UpdateAttempt(old)
-	})
-	if err != nil {
-		t.Fatal(err)
 	}
 	if err := h.c.Assign(v.Workflow.ID, role, Assignment{Tool: "other"}); err == nil || !strings.Contains(err.Error(), "fixed") {
 		t.Errorf("reassignment error = %v", err)
@@ -353,9 +365,9 @@ func TestReviewDepthStoredRefusals(t *testing.T) {
 			}
 		})
 		t.Run(kind+"/cancelled", func(t *testing.T) {
-			h, _, v := storedReview(t, kind, "running")
-			if _, err := h.c.Cancel(context.Background(), v.Workflow.ID); err != nil {
-				t.Fatal(err)
+			h, _, v := storedReview(t, kind, "cancelled")
+			if v.Workflow.State != StateCancelled {
+				t.Fatalf("fixture is %s", v.Workflow.State)
 			}
 			if res, err := h.c.Cancel(context.Background(), v.Workflow.ID); err != nil || len(res.Stopped) != 0 {
 				t.Errorf("second cancel: %+v, %v", res, err)

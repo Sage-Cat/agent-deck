@@ -90,5 +90,56 @@
     "files": {
       "attempts/06-lead/report.json": "{\"schema_version\":1,\"report_type\":\"final\",\"workflow_id\":\"@ID@\",\"attempt_id\":\"@ID@-06\",\"status\":\"done\",\"summary\":\"\"}"
     }
+  },
+  {
+    "phase": "paused",
+    "after": "running",
+    "sql": [
+      "UPDATE wf_workflows SET paused = 1, rev = 1 WHERE id = '@ID@';",
+      "INSERT INTO wf_events (attempt_id, detail, kind, ts, workflow_id) VALUES ('', '', 'paused', 1700000000000, '@ID@');"
+    ],
+    "files": {}
+  },
+  {
+    "phase": "waiting_input",
+    "after": "arbitrate",
+    "sql": [
+      "UPDATE wf_workflows SET reason = 'the arbitration has no ruling on F2', rev = 2, state = 'waiting_input' WHERE id = '@ID@';",
+      "UPDATE wf_attempts SET dispatch_at = 1700000000000, dispatch_state = 'transport_accepted', exec_state = 'waiting_input', reason = 'the arbitration has no ruling on F2', rev = 3, session_id = 'sess-1', started_at = 1700000000000 WHERE id = '@ID@-04';",
+      "INSERT INTO wf_events (attempt_id, detail, kind, ts, workflow_id) VALUES ('@ID@-04', '{\"F1\":{\"reviewer\":\"R2\",\"attempt\":\"@ID@-03\",\"label\":\"sonnet\",\"model\":\"claude-sonnet-5-5\"},\"F2\":{\"reviewer\":\"R1\",\"attempt\":\"@ID@-02\",\"label\":\"sol\",\"model\":\"gpt-6.2-sol\"},\"R1\":{\"reviewer\":\"R1\",\"attempt\":\"@ID@-02\",\"label\":\"sol\",\"model\":\"gpt-6.2-sol\"},\"R2\":{\"reviewer\":\"R2\",\"attempt\":\"@ID@-03\",\"label\":\"sonnet\",\"model\":\"claude-sonnet-5-5\"}}', 'register', 1700000000000, '@ID@');",
+      "INSERT INTO wf_events (attempt_id, detail, kind, ts, workflow_id) VALUES ('@ID@-04', '{\"effort\":\"xhigh\",\"model\":\"claude-opus-5-5\",\"session_id\":\"sess-1\",\"title\":\"Review - review the timer change\",\"tool\":\"claude\",\"via\":\"send\"}', 'dispatched', 1700000000000, '@ID@');",
+      "INSERT INTO wf_events (attempt_id, detail, kind, ts, workflow_id) VALUES ('@ID@-04', 'the arbitration has no ruling on F2', 'waiting_input', 1700000000000, '@ID@');"
+    ],
+    "files": {
+      "attempts/04-lead/register.json": "{\n  \"schema_version\": 1,\n  \"findings\": [\n    {\n      \"id\": \"F1\",\n      \"claim\": \"arm() ignores the clear request\",\n      \"location\": \"timer.c:1\"\n    },\n    {\n      \"id\": \"F2\",\n      \"claim\": \"the timer is armed twice on retry\",\n      \"location\": \"timer.c:1\",\n      \"trigger\": \"retry after failure\"\n    }\n  ],\n  \"coverage\": [\n    {\n      \"reviewer\": \"R1\",\n      \"complete\": true,\n      \"checked\": \"timer.c\"\n    },\n    {\n      \"reviewer\": \"R2\",\n      \"complete\": true,\n      \"checked\": \"timer.c\"\n    }\n  ]\n}",
+      "attempts/04-lead/report.json": "{\"schema_version\":1,\"report_type\":\"arbitration\",\"workflow_id\":\"@ID@\",\"attempt_id\":\"@ID@-04\",\"status\":\"done\",\"summary\":\"ruled\",\"findings\":[{\"id\":\"F1\",\"status\":\"confirmed\",\"significant\":true,\"reason\":\"seen in code\"}],\"gaps\":null,\"probes\":[{\"id\":\"P1\",\"question\":\"what happens on retry?\",\"finding_ids\":[\"F1\"]}]}"
+    }
+  },
+  {
+    "phase": "cancelled",
+    "after": "probe",
+    "sql": [
+      "UPDATE wf_workflows SET reason = 'cancelled by the user', rev = 3, state = 'cancelled' WHERE id = '@ID@';",
+      "UPDATE wf_tasks SET exec_state = 'cancelled', reason = 'cancelled by the user', rev = 3 WHERE id = '@ID@-t1';",
+      "UPDATE wf_attempts SET dispatch_at = 1700000000000, dispatch_state = 'transport_accepted', exec_state = 'cancelled', finished_at = 1700000000000, reason = 'cancelled by the user', rev = 2, session_id = 'sess-4', started_at = 1700000000000 WHERE id = '@ID@-05';",
+      "INSERT INTO wf_events (attempt_id, detail, kind, ts, workflow_id) VALUES ('@ID@-05', '{\"account\":\"\",\"adopted\":false,\"delivery\":\"transport_accepted\",\"effort\":\"xhigh\",\"model\":\"gpt-6.2-astra\",\"session_id\":\"sess-4\",\"title\":\"@ID@-05-check-astra\",\"tool\":\"codex\"}', 'dispatched', 1700000000000, '@ID@');",
+      "INSERT INTO wf_events (attempt_id, detail, kind, ts, workflow_id) VALUES ('', '{\"stopped_sessions\":[\"sess-4\",\"sess-1\",\"sess-2\",\"sess-3\"],\"released_leases\":null}', 'cancelled', 1700000000000, '@ID@');"
+    ],
+    "files": {
+      "attempts/05-probe/probes.json": "{\n  \"probes\": [\n    {\n      \"id\": \"P1\",\n      \"question\": \"what happens on retry?\",\n      \"finding_ids\": [\n        \"F1\"\n      ]\n    }\n  ]\n}"
+    }
+  },
+  {
+    "phase": "blocked",
+    "after": "report",
+    "sql": [
+      "UPDATE wf_workflows SET reason = 'the lead asks: is the retry part of this change?; answer in its session, then retry', rev = 4, state = 'blocked' WHERE id = '@ID@';",
+      "UPDATE wf_attempts SET dispatch_at = 1700000000000, dispatch_state = 'transport_accepted', exec_state = 'blocked', reason = 'the lead asks: is the retry part of this change?; answer in its session, then retry', rev = 3, session_id = 'sess-1', started_at = 1700000000000 WHERE id = '@ID@-06';",
+      "INSERT INTO wf_events (attempt_id, detail, kind, ts, workflow_id) VALUES ('@ID@-06', '{\"effort\":\"xhigh\",\"model\":\"claude-opus-5-5\",\"session_id\":\"sess-1\",\"title\":\"Review - review the timer change\",\"tool\":\"claude\",\"via\":\"send\"}', 'dispatched', 1700000000000, '@ID@');",
+      "INSERT INTO wf_events (attempt_id, detail, kind, ts, workflow_id) VALUES ('@ID@-06', 'the lead asks: is the retry part of this change?; answer in its session, then retry', 'blocked', 1700000000000, '@ID@');"
+    ],
+    "files": {
+      "attempts/06-lead/report.json": "{\"schema_version\":1,\"report_type\":\"final\",\"workflow_id\":\"@ID@\",\"attempt_id\":\"@ID@-06\",\"status\":\"blocked\",\"summary\":\"is the retry part of this change?\"}"
+    }
   }
 ]

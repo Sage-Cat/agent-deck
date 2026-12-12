@@ -130,7 +130,7 @@ func TestReviewDepthChangeCreate(t *testing.T) {
 var addTestReviewDepth func(t *testing.T, name string, configuration Kind)
 
 func TestReviewDepthChangeConfiguredCourse(t *testing.T) {
-	for _, name := range []string{"single", "three", "no-checks", "same-model"} {
+	for _, name := range []string{"single", "three", "no-checks", "no-checks-asked", "same-model"} {
 		t.Run(name, func(t *testing.T) {
 			k, _ := LookupKind("review")
 			k.Peers = slices.Clone(k.Peers)
@@ -141,7 +141,7 @@ func TestReviewDepthChangeConfiguredCourse(t *testing.T) {
 				extra := k.Peers[0]
 				extra.Label, extra.Focus, extra.Assignment = "extra", "check ordering", k.Lead.Assignment
 				k.Peers = append(k.Peers, extra)
-			case "no-checks":
+			case "no-checks", "no-checks-asked":
 				k.Probe = Slot{}
 			case "same-model":
 				k.Peers[1].Assignment = k.Peers[0].Assignment
@@ -164,9 +164,12 @@ func TestReviewDepthChangeConfiguredCourse(t *testing.T) {
 			if name == "single" {
 				crew.blockPeer = k.Peers[0].Label
 			}
-			// A configuration without a checks agent gets the same request:
-			// the workflow must not start one or lose the review over it.
-			crew.probes = []Probe{{ID: "P1", Question: "which order?", FindingIDs: []string{"F1"}}}
+			// Without a checks agent the review ends with the rulings. A lead
+			// that asks for checks all the same must not get one started, or
+			// lose the review over it.
+			if name != "no-checks" {
+				crew.probes = []Probe{{ID: "P1", Question: "which order?", FindingIDs: []string{"F1"}}}
+			}
 			h.f.agent = func(f *fakeSessions, s *fakeSession) {
 				a := attemptForSession(t, h.c, s)
 				crew.act(f, s)
@@ -200,7 +203,7 @@ func TestReviewDepthChangeConfiguredCourse(t *testing.T) {
 				}
 				result = h.run(w.ID, 40)
 			}
-			if name == "no-checks" {
+			if name == "no-checks-asked" {
 				if result.State != StateWaitingInput || !strings.Contains(result.Reason, "asks for checks this workflow cannot run") {
 					t.Fatalf("checks nobody can run: %s %s", result.State, result.Reason)
 				}
@@ -220,6 +223,9 @@ func TestReviewDepthChangeConfiguredCourse(t *testing.T) {
 			arb := lastFinished(v.Attempts, RoleLead, PhaseArbitrate)
 			if arb == nil {
 				t.Fatal("missing rulings")
+			}
+			if name == "no-checks" && len(v.Attempts) != len(k.Peers)+2 {
+				t.Errorf("%d steps, want the risk map, %d reviews and the rulings", len(v.Attempts), len(k.Peers))
 			}
 			var reg Register
 			if err := readJSONLoose(filepath.Join(arb.ArtifactsDir, "register.json"), &reg); err != nil {
@@ -248,7 +254,7 @@ func TestReviewDepthChangeConfiguredCourse(t *testing.T) {
 						}
 					}
 				}
-				if name == "no-checks" && (a.Role == RoleProbe || a.Role == RoleLead && len(offeredReviewChecks(string(prompt))) > 0) {
+				if k.Probe.Label == "" && (a.Role == RoleProbe || a.Role == RoleLead && len(offeredReviewChecks(string(prompt))) > 0) {
 					t.Errorf("checks offered or started at %s: %q", a.ID, offeredReviewChecks(string(prompt)))
 				}
 			}
@@ -321,8 +327,9 @@ var reviewCheckWords = regexp.MustCompile(`(?i)\bprobes?\b|"question"|targeted|\
 // checks by another agent.
 func offeredReviewChecks(prompt string) []string { return reviewCheckWords.FindAllString(prompt, -1) }
 
-// Without a checks agent the lead is told to rule and to write the result,
-// and nothing else is added to what it is told anyway.
+// Without a checks agent the lead's prompts lose what they say about checks
+// and tell it to write the result with the rulings. All else they say, the
+// rules and the statuses of a finding among them, stays word for word.
 func TestReviewDepthChangeNoCheckPrompt(t *testing.T) {
 	k, _ := LookupKind("review")
 	render := func(phase Phase) string {
@@ -334,49 +341,34 @@ func TestReviewDepthChangeNoCheckPrompt(t *testing.T) {
 		}
 		return string(b)
 	}
-	with := render(PhaseRiskmap) + render(PhaseArbitrate)
+	want := map[Phase]string{PhaseRiskmap: render(PhaseRiskmap), PhaseArbitrate: render(PhaseArbitrate)}
+	for _, r := range []struct {
+		phase   Phase
+		old, to string
+	}{
+		{PhaseRiskmap, `against your risk map\.\n3\. Only if you ask for targeted checks in step 2: [^\n]*\n`, "against your risk map, and write the final result.\n"},
+		{PhaseArbitrate, `Ask for targeted checks only when [^\n]*\n\n`, ""},
+		{PhaseArbitrate, `("gaps": [^\n]*\]),\n *"probes": [^\n]*\]\}\n`, "$1}\n"},
+		{PhaseArbitrate, `If "probes" is empty, also write the final result to (\S+) now\. If you ask for checks, [^\n]*\n`, "Then write the final result to $1.\n"},
+	} {
+		re := regexp.MustCompile(r.old)
+		if n := len(re.FindAllString(want[r.phase], -1)); n != 1 {
+			t.Fatalf("the %s prompt with checks has %d of %s", r.phase, n, r.old)
+		}
+		want[r.phase] = re.ReplaceAllString(want[r.phase], r.to)
+	}
 	k.Probe = Slot{}
 	for _, phase := range []Phase{PhaseRiskmap, PhaseArbitrate} {
-		prompt := render(phase)
-		if got := offeredReviewChecks(prompt); len(got) > 0 {
-			t.Errorf("%s offers checks with no checks agent: %q", phase, got)
+		got, expected := strings.Split(render(phase), "\n"), strings.Split(want[phase], "\n")
+		if found := offeredReviewChecks(want[phase]); len(found) > 0 {
+			t.Fatalf("the expected %s prompt still speaks of checks: %q", phase, found)
 		}
-		for _, line := range strings.Split(prompt, "\n") {
-			known := strings.Contains(with, line+"\n")
-			if !known && !strings.Contains(line, "final result") && !strings.HasPrefix(strings.TrimSpace(line), `"gaps": `) {
-				t.Errorf("%s adds %q", phase, line)
+		for i := range max(len(got), len(expected)) {
+			if i >= len(got) || i >= len(expected) || got[i] != expected[i] {
+				t.Errorf("the %s prompt without a checks agent differs at line %d: %q, want %q", phase, i+1, got[min(i, len(got)-1)], expected[min(i, len(expected)-1)])
+				break
 			}
 		}
-	}
-	prompt := render(PhaseArbitrate)
-	told := false
-	for _, sentence := range regexp.MustCompile(`\.\s`).Split(prompt, -1) {
-		if strings.Contains(sentence, "/out/result.md") && strings.Contains(strings.ToLower(sentence), "write the final result to") {
-			told = true
-			if regexp.MustCompile(`(?i)\b(if|unless|when|once)\b`).MatchString(sentence) {
-				t.Errorf("the result depends on a condition: %q", sentence)
-			}
-		}
-	}
-	if !told {
-		t.Error("the lead is not told to write the final result")
-	}
-	// The example of its report is a whole object without checks.
-	start := strings.Index(prompt, `{"schema_version"`)
-	if start < 0 {
-		t.Fatal("the report has no example")
-	}
-	var example map[string]any
-	if err := json.NewDecoder(strings.NewReader(prompt[start:])).Decode(&example); err != nil {
-		t.Fatalf("the example of the report: %v", err)
-	}
-	var fields []string
-	for f := range example {
-		fields = append(fields, f)
-	}
-	slices.Sort(fields)
-	if want := []string{"attempt_id", "findings", "gaps", "report_type", "schema_version", "status", "summary", "workflow_id"}; !slices.Equal(fields, want) {
-		t.Errorf("the example has the fields %v, want %v", fields, want)
 	}
 }
 
@@ -397,33 +389,60 @@ func TestReviewDepthChangePeerIdentity(t *testing.T) {
 	}
 }
 
-// The report delivered by this build says which review it was, although the
-// workflow ended without a driver.
+// The report of a new review says which one it was once the review is over:
+// the one exported and the one delivered, after the result and after a
+// cancel without a driver.
 func TestReviewDepthChangeDelivery(t *testing.T) {
 	for _, tc := range []struct{ name, kind, depth, want string }{
 		{"regular", "review", "", "regular"}, {"deep", "review", "deep", "deep"}, {"alias", "review-deep", "", "deep"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			h, _ := newReviewHarness(t)
-			w, err := h.c.Create(context.Background(), depthOptions(t, h.repo, tc.kind, tc.depth))
-			if err != nil {
-				t.Fatal(err)
-			}
-			out := filepath.Join(t.TempDir(), "delivered.json")
-			h.c.ReportCommand = []string{"/bin/sh", "-c", `cat > "$1"`, "report", out}
-			if _, err := h.c.Cancel(context.Background(), w.ID); err != nil {
-				t.Fatal(err)
-			}
-			b, err := os.ReadFile(out)
-			if err != nil {
-				t.Fatal(err)
-			}
-			var r map[string]any
-			if err := json.Unmarshal(b, &r); err != nil {
-				t.Fatal(err)
-			}
-			if r["kind"] != "review" || r["depth"] != tc.want {
-				t.Errorf("delivered kind %v depth %v, want review %s", r["kind"], r["depth"], tc.want)
+			for _, state := range []WorkflowState{StateCancelled, StateReady} {
+				h, crew := newReviewHarness(t)
+				crew.findings["opus"] = crew.findings["sonnet"]
+				w, err := h.c.Create(context.Background(), depthOptions(t, h.repo, tc.kind, tc.depth))
+				if err != nil {
+					t.Fatal(err)
+				}
+				out := filepath.Join(t.TempDir(), "delivered.json")
+				h.c.ReportCommand = []string{"/bin/sh", "-c", `cat > "$1"`, "report", out}
+				if state == StateCancelled {
+					_, err = h.c.Cancel(context.Background(), w.ID)
+				} else {
+					err = h.c.deliverReport(context.Background(), h.run(w.ID, 40))
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				delivered, err := os.ReadFile(out)
+				if err != nil {
+					t.Fatal(err)
+				}
+				report, err := h.c.BuildReport(w.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				exported, err := json.Marshal(report)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for name, b := range map[string][]byte{"delivered": delivered, "exported": exported} {
+					var r map[string]any
+					if err := json.Unmarshal(b, &r); err != nil {
+						t.Fatal(err)
+					}
+					if r["state"] != string(state) || r["kind"] != "review" || r["depth"] != tc.want {
+						t.Errorf("%s as %v: kind %v depth %v, want %s: review %s", name, r["state"], r["kind"], r["depth"], state, tc.want)
+					}
+				}
+				id := "review"
+				if tc.want == "deep" {
+					id = "review-deep"
+				}
+				k, _ := LookupKind(id)
+				if md := report.Markdown(); !regexp.MustCompile(`(?i)\bdepth\b[:\s]+`+tc.want+`\b`).MatchString(md) || !strings.Contains(md, k.Agents()) {
+					t.Errorf("Markdown of the %s review lacks depth %s or its agents:\n%s", state, tc.want, md)
+				}
 			}
 		})
 	}

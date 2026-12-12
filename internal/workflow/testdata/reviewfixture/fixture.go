@@ -17,7 +17,14 @@ import (
 //go:embed review*.json
 var fixtures embed.FS
 
-// Load installs the old rows and step reports up to the requested phase.
+// States names the checkpoint of each state a stored review is shown in.
+var States = map[string]string{"active": "running", "paused": "paused", "waiting_input": "waiting_input", "blocked": "blocked",
+	"ready_for_user": "done", "cancelled": "cancelled"}
+
+// Load installs the old rows and step reports up to the requested phase, or
+// to one of the states a review left its course in: paused, waiting_input (a
+// finding without a ruling), blocked (the lead asks in its final step) and
+// cancelled (during the checks).
 // Locations, revisions of the temporary Git repo, and the workflow id vary
 // per test. The stored spec digest must describe those substituted bytes.
 func Load(t *testing.T, db *sql.DB, kind, phase, id, root, repo, base, head string) {
@@ -28,15 +35,27 @@ func Load(t *testing.T, db *sql.DB, kind, phase, id, root, repo, base, head stri
 	}
 	var checkpoints []struct {
 		Phase string
+		After string // the phase this state was reached from
 		SQL   []string
 		Files map[string]string
 	}
 	if err := json.Unmarshal(raw, &checkpoints); err != nil {
 		t.Fatal(err)
 	}
+	last := phase
+	for _, cp := range checkpoints {
+		if cp.Phase == phase && cp.After != "" {
+			last = cp.After
+		}
+	}
 	quote := func(s string) string { return strings.ReplaceAll(s, "'", "''") }
 	replace := strings.NewReplacer("@ID@", quote(id), "@ROOT@", quote(root), "@REPO@", quote(repo), "@BASE@", quote(base), "@HEAD@", quote(head))
+	reached := false
 	for _, cp := range checkpoints {
+		if cp.Phase != phase && (reached || cp.After != "") {
+			continue
+		}
+		reached = reached || cp.Phase == last
 		for _, q := range cp.SQL {
 			if _, err := db.Exec(replace.Replace(q)); err != nil {
 				t.Fatalf("%s/%s: %v", kind, cp.Phase, err)
