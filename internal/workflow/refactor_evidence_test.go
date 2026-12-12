@@ -624,7 +624,7 @@ func TestRefactoring_AFailureOnAnotherBuildIsNoFinding(t *testing.T) {
 func TestClassifyGate_ABaselineWhoseRunsDiffer(t *testing.T) {
 	checks := []PlanCheck{{Name: "unit", Cases: casesGoTestJSON}}
 	// A run is its cases, "!" before a failing one; "crash" failed without
-	// showing any, "hang" gave no verdict.
+	// showing any, "hang" gave no verdict, with cases it showed before.
 	classify := func(gate, rule string, base *Baseline, runs ...string) gateVerdict {
 		o := CheckOutcome{Name: "unit", Required: len(runs), PassRule: rule, Outcome: OutcomePass}
 		if rule == "any" {
@@ -633,13 +633,13 @@ func TestClassifyGate_ABaselineWhoseRunsDiffer(t *testing.T) {
 		var rs []Receipt
 		for i, run := range runs {
 			r := Receipt{Run: i + 1, Outcome: OutcomePass}
-			switch run {
-			case "crash":
-				r.Outcome, r.Signature = OutcomeFail, "crash"
-			case "hang":
-				r.Outcome = OutcomeTimeout
-			default:
-				for _, id := range strings.Fields(run) {
+			for _, id := range strings.Fields(run) {
+				switch id {
+				case "crash", "crash2":
+					r.Outcome, r.Signature = OutcomeFail, id
+				case "hang":
+					r.Outcome = OutcomeTimeout
+				default:
 					cr := CaseResult{ID: strings.TrimPrefix(id, "!"), Outcome: CasePass}
 					if cr.ID != id {
 						cr.Outcome, cr.Signature, r.Outcome = CaseFail, "boom", OutcomeFail
@@ -666,12 +666,16 @@ func TestClassifyGate_ABaselineWhoseRunsDiffer(t *testing.T) {
 		{"the run that could show it hangs", "any", []string{"A B", "A"}, []string{"A", "hang"}, ClassInfra, ""},
 		{"a baseline run that crashed", "any", []string{"A B", "crash"}, []string{"A", "A B"}, ClassFlaky, ""},
 		{"a baseline run that crashed, the only pass loses a case", "any", []string{"A B", "crash"}, []string{"A", "crash"}, ClassRegression, "no longer run: B"},
+		{"the approved crash of the baseline", "all", []string{"A B", "crash"}, []string{"A B", "crash"}, ClassKnown, ""},
+		{"another crash than the approved one", "all", []string{"A B", "crash"}, []string{"A B", "crash2"}, ClassRegression, "new failures: the whole run"},
+		{"a lost case next to the approved crash", "all", []string{"A B", "crash"}, []string{"A", "crash"}, ClassRegression, "no longer run: B"},
+		{"a case only the baseline's hung run showed", "any", []string{"A", "B hang"}, []string{"A", "B hang"}, ClassFlaky, ""},
 	} {
 		first := classify(GateBaseline, tt.rule, nil, tt.base...)
-		if uneven := tt.base[1] == "A"; first.Verdict != VerdictPass || strings.Contains(first.Checks[0].Note, "not every run showed B") != uneven {
+		if uneven := tt.base[1] == "A"; first.Verdict != VerdictPass || uneven && !strings.Contains(first.Checks[0].Note, "not every run showed B") {
 			t.Errorf("%s: baseline %s, note %q", tt.name, first.Verdict, first.Checks[0].Note)
 		}
-		g := classify(GateFinal, tt.rule, &Baseline{Checks: first.Checks}, tt.runs...).Checks[0]
+		g := classify(GateFinal, tt.rule, &Baseline{Checks: first.Checks, Exceptions: first.Unexpected}, tt.runs...).Checks[0]
 		if g.Class != tt.want || !strings.Contains(g.Note, tt.note) {
 			t.Errorf("%s: %s (%s), want %s (%s)", tt.name, g.Class, g.Note, tt.want, tt.note)
 		}
