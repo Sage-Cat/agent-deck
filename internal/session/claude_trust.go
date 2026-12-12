@@ -84,22 +84,40 @@ func ClaudeTrustJSONPaths(inst *Instance) []string {
 // would stop and ask whether to trust them when they are added to it
 // (--add-dir): Claude does not trust them yet, and agent-deck may not mark
 // them trusted (folderTrustAllowed). Nobody answers that question in a
-// session a program started.
+// session a program started. The caller's own CLAUDE_CONFIG_DIR does not
+// count: a workflow's launches do not pass it on.
 func UntrustedClaudeDirs(inst *Instance, dirs []string) []string {
 	var out []string
 	for _, dir := range dirs {
-		if folderTrustAllowed(inst, dir) == "" && !claudeTrusts(inst, dir) {
+		if folderTrustAllowed(inst, dir) == "" && !claudeTrusts(claudeTrustFiles(inst, true), dir) {
 			out = append(out, dir)
 		}
 	}
 	return out
 }
 
-// claudeTrusts reports whether Claude already trusts dir for inst: dir
-// itself is marked trusted, or a directory above it up to the root of its
-// git repository (outside a repository, any), or the main checkout of the
-// repository a linked worktree belongs to.
-func claudeTrusts(inst *Instance, dir string) bool {
+// claudeTrustFiles are the .claude.json files whose trust a session of inst
+// goes by: the one of its config dir, or the home root's when none is set.
+// A launcher may run the standard profile without naming it, so there both
+// count. ignoreEnv leaves out the calling process's CLAUDE_CONFIG_DIR.
+func claudeTrustFiles(inst *Instance, ignoreEnv bool) []string {
+	root := GetUserMCPRootPath()
+	dir, source := resolveClaudeConfigDir(resolveOpts{inst: inst, ignoreEnv: ignoreEnv})
+	if source == "default" || dir == "" {
+		return []string{root}
+	}
+	own := filepath.Join(dir, ".claude.json")
+	if dir == strings.TrimSuffix(root, ".json") && !PlainClaudeCommand(GetClaudeCommandForInstance(inst)) {
+		return []string{root, own}
+	}
+	return []string{own}
+}
+
+// claudeTrusts reports whether one of files, each a .claude.json, trusts
+// dir: dir itself is marked trusted, or a directory above it up to the root
+// of its git repository (outside a repository, any), or the main checkout
+// of the repository a linked worktree belongs to.
+func claudeTrusts(files []string, dir string) bool {
 	if real, err := filepath.EvalSymlinks(dir); err == nil {
 		dir = real
 	}
@@ -116,11 +134,6 @@ func claudeTrusts(inst *Instance, dir string) bool {
 		if main, err := git.GetMainWorktreePath(dir); err == nil && main != "" {
 			places = append(places, main)
 		}
-	}
-	files := ClaudeTrustJSONPaths(inst)
-	if n := len(files); n > 1 && filepath.Base(filepath.Dir(files[n-1])) != ".claude" {
-		// A session on an account of its own reads only that account's file.
-		files = files[n-1:]
 	}
 	for _, file := range files {
 		var cfg struct {
