@@ -1147,15 +1147,20 @@ func (c *Controller) closeResearchStep(ctx context.Context, k Kind, w *Workflow,
 // endBlockPastBudget ends a blocked step that the budget has no room to
 // run again: a retry would be refused, so the research does not wait for
 // one, whatever blocked it (a usage limit, a moved account, a question).
-// A researcher's job fails and its wave goes on; any other step ends as
-// finishWithin says.
+// A step whose agent ended its turn without a report waits for a retry
+// the same way, and ends the same way. A researcher's job fails and its
+// wave goes on; any other step ends as finishWithin says.
 func (c *Controller) endBlockPastBudget(ctx context.Context, k Kind, w *Workflow, t *Task, run *researchRun, atts []*Attempt) (bool, error) {
 	b := run.spec.Budget
 	for _, a := range atts {
-		if a.ExecState != ExecBlocked || waveBlocked(a) || rerunFits(b, atts, a) {
+		silent := a.ExecState == ExecWaitingInput && a.Reason == reasonNoReport
+		if (a.ExecState != ExecBlocked && !silent) || waveBlocked(a) || rerunFits(b, atts, a) {
 			continue
 		}
 		reason := "it was blocked (" + a.Reason + ")"
+		if silent {
+			reason = "it waited for a retry (" + a.Reason + ")"
+		}
 		if a.Role == RoleLead {
 			return true, c.finishWithin(ctx, k, w, t, atts, a, reason+fmt.Sprintf("; the budget's %d steps leave no room to run it again", b.MaxSteps), nil)
 		}

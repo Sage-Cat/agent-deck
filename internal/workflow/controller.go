@@ -537,7 +537,7 @@ func (c *Controller) watchAgent(ctx context.Context, w *Workflow, a *Attempt) (b
 	case info.Substate == "interactive-menu":
 		return c.setWaiting(w, a, "the agent asks for an action in its session")
 	case sessionTurnOver(info) && c.now().Sub(a.DispatchAt) > c.turnGrace():
-		return c.setWaiting(w, a, "the agent stopped without writing its report")
+		return c.setWaiting(w, a, reasonNoReport)
 	}
 	if a.ExecState == ExecWaitingInput {
 		return true, c.Store.Update(func(tx *Tx) error {
@@ -551,6 +551,10 @@ func (c *Controller) watchAgent(ctx context.Context, w *Workflow, a *Attempt) (b
 	}
 	return false, nil
 }
+
+// reasonNoReport is why a step waits when its agent's turn ended without
+// a report.
+const reasonNoReport = "the agent stopped without writing its report"
 
 func (c *Controller) turnGrace() time.Duration {
 	if c.TurnGrace > 0 {
