@@ -262,7 +262,7 @@ func TestWorkflowReviewDepthChangeAddedDepth(t *testing.T) {
 		}
 		created := depthObject(t, out)
 		if created["kind"] != "review" || created["depth"] != "extra" {
-			t.Errorf("created %v", created)
+			t.Errorf("created as kind %v depth %v", created["kind"], created["depth"])
 		}
 		out, rc = run(t, home, "status", created["id"].(string), "--json")
 		if status := depthObject(t, out); rc != 0 || status["kind"] != "review" || status["depth"] != "extra" {
@@ -289,7 +289,7 @@ func TestWorkflowReviewDepthChangeAddedDepth(t *testing.T) {
 			t.Fatal(out)
 		}
 		if created := depthObject(t, out); created["kind"] != "review" || created["depth"] != "deep" {
-			t.Errorf("created %v", created)
+			t.Errorf("created as kind %v depth %v", created["kind"], created["depth"])
 		}
 	})
 	t.Run("named-in-the-refusal", func(t *testing.T) {
