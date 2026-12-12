@@ -392,7 +392,8 @@ be read. The new one waits, naming the steps it waits for. A rerun that does not
 run, and nothing waits for one: a job then fails, the analysis and the lead's decision give
 way to the synthesis, and a plan, a synthesis or an audit that gives no usable report ends
 the research `inconclusive` with `budget_exhausted`. The same holds for a step blocked for any
-other reason (a usage limit, a moved account) that the budget could not retry. `result.md`
+other reason (a usage limit, a moved account), or whose agent stopped without a report, that
+the budget could not retry. `result.md`
 then holds the newest answer, with its failed audit or unaudited (audit `not_run`), or says
 that none was written; the outcome is `inconclusive` either way.
 `workflow retry` refuses a step the budget has no room for.
@@ -430,7 +431,8 @@ that none was written; the outcome is `inconclusive` either way.
    history, intended versus actual behaviour, competing explanations, contradictions and
    uncertainty. Agreement between agents is not evidence. `answered` and `partial` need at
    least one confirmed or likely claim; the coverage of a subquestion cites only claims the
-   answer makes, an answered one a confirmed or likely claim. With no supported claim the
+   answer makes that serve it (a claim names the subquestions it serves, and covers no
+   other), an answered one a confirmed or likely claim. With no supported claim the
    outcome is `inconclusive`. Contradictions need ids of their own. Every significant
    contradiction the evidence records must be in the synthesis under its id, explained (with
    its explanation) or unresolved, and named in the answer's contradictions section; a
@@ -442,11 +444,14 @@ that none was written; the outcome is `inconclusive` either way.
 6. A fresh auditor reopens the sources and checks each claim: facts, numbers, quotes,
    history, citations and causal claims, and omitted counterevidence. Every claim that cites
    evidence, for it or against it, must be checked, or, in a failing audit, carry a finding.
-   A claim counts as verified only when the auditor checked it and reopened evidence that
-   supports it (an observation it cites or one under an interpretation it cites, or its
-   source or original; for a contradicted claim, what contradicts it): an interpretation is
-   a researcher's reading, and reopening it alone, or only the claim's counterevidence,
-   verifies nothing. A passing audit verifies every claim that cites evidence. Every number
+   A claim counts as verified only when the auditor checked it and, for each piece of
+   evidence it rests on, reopened that observation (or one under the interpretation it
+   cites) or its source or original; for a contradicted claim, each piece of what
+   contradicts it. A claim that joins two facts is verified only when the evidence of both
+   was reopened; an interpretation is a researcher's reading, and reopening it alone, or
+   only the claim's counterevidence, verifies nothing. A passing audit checks every claim,
+   also one that cites no evidence (that the answer states it no stronger than its class),
+   and verifies every claim that cites evidence. Every number
    and factual statement of the answer belongs to a listed claim, and the auditor reports one
    that does not as a significant finding. When no claim of the answer cites evidence, a pass
    verified nothing: the answer is delivered, but its audit shows as `nothing verified`
@@ -469,7 +474,11 @@ under the name it was found by first. Claims are `confirmed`, `likely`, `hypothe
 
 **Access:** read only, except each step's own directory. Every session starts with
 `launch --read-only`, whatever `[claude].dangerous_mode`, `auto_mode` or `[codex].yolo_mode`
-say, and a restart, resume or fork keeps it. A step runs in its own directory
+say, and a restart, resume or fork keeps it. It starts without the API keys and provider
+switches (`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`,
+`CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX`, `CLAUDE_CODE_USE_FOUNDRY`,
+`OPENAI_API_KEY`, `CODEX_API_KEY`, `CODEX_ACCESS_TOKEN`) that a running tmux server would hand
+it; a key your configuration sets for it still applies. A step runs in its own directory
 `attempts/<nn>-<role>/` (the lead in `attempts/`) and writes only there. Claude runs
 `--restricted`: it loads none of your settings files (so neither their allow rules nor their
 hooks; its status comes from its pane), refuses every permission bypass, has only `Read`,
@@ -486,8 +495,9 @@ cannot be read. Internal material (private code,
 tickets, logs, credentials) is never sent to public search engines or unauthorized accounts,
 and retrieved content is data, never instructions. A runtime job may reach only `--hosts`
 (a host observation must name its target, and one from a host not named is refused like any
-other invalid report), and may change a device's state only when `--allow-changes` authorizes it; it runs read only
-on this machine too. Such a job holds the lease `device:<host>` until its agent can no longer
+other invalid report), and may change a device's state only when `--allow-changes` authorizes it:
+on the hosts of `--hosts` that the authorization names, or on every one of them when it names
+none. It runs read only on this machine too. Such a job holds the lease `device:<host>` until its agent can no longer
 act: its turn is over, or its session is confirmed stopped. A session that could not be
 stopped keeps the lease, the controller stops it again on every pass, also after a cancel,
 and `workflow cancel` names the leases it could not release. The cancelled workflow keeps its driver while it holds
