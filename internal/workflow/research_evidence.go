@@ -1214,9 +1214,9 @@ func mandatory(l Ledger, id string) bool {
 // class: a contradicted claim rests on what contradicts it) was checked
 // or has a finding, it checked only claims the answer makes and reopened
 // only sources and evidence of the ledger, and a pass has no significant
-// finding and verified every such claim (auditVerified). A pass of an
-// answer without such a claim holds here too, and verified nothing
-// (ResearchAudit.nothingVerified).
+// finding, verified every such claim (auditVerified) and checked every
+// other claim of the answer. A pass of an answer without such a claim
+// holds here too, and verified nothing (ResearchAudit.nothingVerified).
 func checkAudit(r AuditReport, version string, claims []Claim, l Ledger) error {
 	if r.ReportSHA256 != version {
 		return fmt.Errorf("it audited version %q, not the version it was given (%s)", r.ReportSHA256, version)
@@ -1269,6 +1269,11 @@ func checkAudit(r AuditReport, version string, claims []Claim, l Ledger) error {
 	var missing, unchecked, unopened []string
 	for _, c := range claims {
 		if len(citedEvidence(c)) == 0 {
+			// Nothing to reopen, yet a pass reads it too: an unknown or a
+			// hypothesis the answer words as a fact is a finding.
+			if r.Verdict == AuditPass && !checked[c.ID] {
+				unchecked = append(unchecked, c.ID)
+			}
 			continue
 		}
 		if !checked[c.ID] && !found[c.ID] {
@@ -1280,7 +1285,7 @@ func checkAudit(r AuditReport, version string, claims []Claim, l Ledger) error {
 		switch {
 		case !checked[c.ID]:
 			unchecked = append(unchecked, c.ID)
-		case !reopensAny(reopened, claimGrounds(l, claimBasis(c))):
+		case !reopensEach(reopened, l, c):
 			unopened = append(unopened, c.ID)
 		}
 	}
@@ -1288,19 +1293,20 @@ func checkAudit(r AuditReport, version string, claims []Claim, l Ledger) error {
 		return fmt.Errorf("it did not check claims %s", strings.Join(missing, ", "))
 	}
 	if len(unchecked) > 0 {
-		return fmt.Errorf("the verdict is pass, yet it did not check claims %s itself: a pass verifies every claim that cites evidence", strings.Join(unchecked, ", "))
+		return fmt.Errorf("the verdict is pass, yet it did not check claims %s itself: a pass checks every claim of the answer, one that cites no evidence too, and verifies every claim that cites evidence", strings.Join(unchecked, ", "))
 	}
 	if len(unopened) > 0 {
-		return fmt.Errorf("the verdict is pass, yet for claims %s it reopened no source or observation that supports them: open an observation a claim rests on (for an interpretation, one under it) or its source; an interpretation alone, what contradicts a claim, or evidence it does not rest on does not verify it", strings.Join(unopened, ", "))
+		return fmt.Errorf("the verdict is pass, yet for claims %s it did not reopen the support of each piece of evidence they rest on: for every one, open the observation (for an interpretation, one under it) or its source; an interpretation alone, what contradicts a claim, or evidence it does not rest on does not verify it", strings.Join(unopened, ", "))
 	}
 	return nil
 }
 
 // auditVerified reports whether an audit verified claim c: it checked the
-// claim itself and reopened an observation that supports it (one it cites,
-// or one under an interpretation it cites) or the source or original of
-// one. Reopening only an interpretation, what contradicts the claim, or
-// evidence it does not rest on verifies nothing.
+// claim itself and, for every piece of evidence the claim rests on,
+// reopened that observation (or one under the interpretation it cites) or
+// its source or original (reopensEach). Reopening only an interpretation,
+// what contradicts the claim, or evidence it does not rest on verifies
+// nothing.
 func auditVerified(r AuditReport, c Claim, l Ledger) bool {
 	if !slices.Contains(r.Checked, c.ID) {
 		return false
@@ -1309,7 +1315,24 @@ func auditVerified(r AuditReport, c Claim, l Ledger) bool {
 	for _, id := range r.Reopened {
 		reopened[id] = true
 	}
-	return reopensAny(reopened, claimGrounds(l, claimBasis(c)))
+	return reopensEach(reopened, l, c)
+}
+
+// reopensEach reports whether reopened holds a ground (claimGrounds) of
+// every piece of evidence c rests on (claimBasis): a claim that joins two
+// observations is verified only when what each of them rests on was
+// reopened.
+func reopensEach(reopened map[string]bool, l Ledger, c Claim) bool {
+	basis := claimBasis(c)
+	if len(basis.Supports) == 0 {
+		return false
+	}
+	for _, id := range basis.Supports {
+		if !reopensAny(reopened, claimGrounds(l, Claim{ID: c.ID, Supports: []string{id}})) {
+			return false
+		}
+	}
+	return true
 }
 
 // claimBasis is the claim reduced to the evidence its class rests on: a
