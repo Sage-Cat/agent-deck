@@ -266,6 +266,45 @@ func TestDriver_EndsWithItsWorkflow(t *testing.T) {
 	waitDriver(t, h.c, w.ID, false)
 }
 
+// A finished workflow leaves its agents' sessions open: the user reads and
+// continues them, and neither its driver nor a later look at it stops them.
+func TestDriver_LeavesTheSessionsOfAFinishedWorkflowOpen(t *testing.T) {
+	h := newHarness(t)
+	h.f.code = implementer(t, h.c, "good\n")
+	h.f.review = reviewer(t, h.c, 0)
+	w := h.run(h.create(goodCheck).ID, 20)
+	if w.State != StateReady {
+		t.Fatalf("state %s reason %q, want ready_for_user", w.State, w.Reason)
+	}
+	if err := h.c.RunWorkflow(context.Background(), w.ID, time.Millisecond, true); err != nil {
+		t.Fatal(err)
+	}
+	var starts recordStarts
+	if _, err := h.c.EnsureDriver(w.ID, starts.start); err != nil {
+		t.Fatal(err)
+	}
+	if got := starts.started(); len(got) != 0 {
+		t.Errorf("a finished workflow got a driver: %v", got)
+	}
+	_, _, atts, err := h.c.load(w.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agents := 0
+	for _, a := range atts {
+		if a.Role == RoleVerify || a.SessionID == "" {
+			continue // the verifier is a program: its session ends with its checks
+		}
+		agents++
+		if s := h.f.sessions[a.SessionID]; s.info.Status == "stopped" {
+			t.Errorf("the session %s of a finished workflow was stopped", s.title)
+		}
+	}
+	if agents == 0 {
+		t.Fatal("the workflow has no agent sessions")
+	}
+}
+
 // Looking at a driver must not turn away one that is starting.
 func TestDriver_ProbeDoesNotTurnAwayADriver(t *testing.T) {
 	h := newHarness(t)
