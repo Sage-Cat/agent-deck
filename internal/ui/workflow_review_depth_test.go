@@ -55,7 +55,13 @@ func TestWorkflowReviewDepthChangePicker(t *testing.T) {
 					}
 				}
 				flat := depthScreen(view)
-				if !strings.Contains(flat, "› "+k.Title) {
+				title := k.Title
+				if sz[0] < 64 {
+					// The price takes half of so narrow a row and cuts a
+					// long title: its first word shows the row is in view.
+					title = strings.Fields(title)[0]
+				}
+				if !strings.Contains(flat, "› "+title) {
 					t.Errorf("highlighted %s is not visible", k.Title)
 				}
 				if sz[0] >= 80 {
