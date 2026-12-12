@@ -50,6 +50,9 @@ type CreateOptions struct {
 	// that runs on its own account, by the agent's label
 	// ([workflow.accounts.<kind>] in config.toml).
 	Accounts map[string]string
+	// Research is the optional input of a research workflow; its Goal is
+	// the question. Nil is every default.
+	Research *ResearchOptions
 }
 
 // TaskSpec is the frozen requirement of a task; its digest is part of every
@@ -70,6 +73,22 @@ type TaskSpec struct {
 	// Accounts is the account slot of each agent that runs on its own
 	// account, by label, frozen at creation so reruns use the same one.
 	Accounts map[string]string `json:"accounts,omitempty"`
+	// Launch is what decided each agent's account, config dir, provider
+	// and billing at creation (session.NewSessionLaunchIdentity), by
+	// accountKey(tool, account), the account "" for an agent without one:
+	// the agent runs only while a launch still resolves the same.
+	Launch map[string]map[string]string `json:"launch,omitempty"`
+	// ClaudeConfigDir, AccountDirs and ClaudeCommand are what a workflow
+	// created before Launch recorded; they are checked only for one
+	// without Launch. ClaudeConfigDir is the Claude config dir a new
+	// session of the group got without an account, AccountDirs the config
+	// dir of each account by accountKey, ClaudeCommand the Claude command.
+	ClaudeConfigDir string            `json:"claude_config_dir,omitempty"`
+	AccountDirs     map[string]string `json:"account_dirs,omitempty"`
+	ClaudeCommand   string            `json:"claude_command,omitempty"`
+	// Research is a research workflow's frozen input: the question
+	// verbatim, the depth and budget, and the sources it may use.
+	Research *ResearchSpec `json:"research,omitempty"`
 }
 
 // sourceDirectory preserves a project subdirectory for report routing.
@@ -118,20 +137,32 @@ func SessionTitle(a *Attempt) string { return fmt.Sprintf("%s-%s", a.ID, a.Role)
 // Create validates the options and stores a new workflow with its task and
 // first attempt, queued. It touches nothing in the user's checkout.
 func (c *Controller) Create(ctx context.Context, o CreateOptions) (*Workflow, error) {
-	if k, ok := LookupKind(o.Kind); ok && k.Writing {
-		return c.createWriting(ctx, o, k)
-	} else if ok && !k.Code {
-		return c.createReview(ctx, o, k)
-	} else if ok {
-		if o.Roles.Code.Tool != "" || o.Roles.Review.Tool != "" || o.Roles.Think != nil || o.Preset != "" {
-			return nil, fmt.Errorf("workflow %s has fixed agents; for chosen roles use kind feature, bugfix, refactor or docs", k.ID)
+	if k, ok := LookupKind(o.Kind); ok {
+		if o.Research != nil && k.Family != FamilyResearch {
+			return nil, fmt.Errorf("research options are for kind %s, not %s", KindResearch, k.ID)
 		}
-		o.Roles = k.roles()
+		switch k.Family {
+		case FamilyWriting:
+			return c.createWriting(ctx, o, k)
+		case FamilyReview:
+			return c.createReview(ctx, o, k)
+		case FamilyResearch:
+			return c.createResearch(ctx, o, k)
+		case FamilyCode:
+			if o.Roles.Code.Tool != "" || o.Roles.Review.Tool != "" || o.Roles.Think != nil || o.Preset != "" {
+				return nil, fmt.Errorf("workflow %s has fixed agents; for chosen roles use kind feature, bugfix, refactor or docs", k.ID)
+			}
+			o.Roles = k.roles()
+		default:
+			return nil, fmt.Errorf("workflow kind %s has no family this build can run", k.ID)
+		}
+	} else if o.Research != nil {
+		return nil, fmt.Errorf("research options are for kind %s", KindResearch)
 	}
 	switch o.Kind {
 	case "", KindCode, "feature", "bugfix", "refactor", "docs":
 	default:
-		return nil, fmt.Errorf("unknown workflow kind %q: want code, review, review-deep, feature, bugfix, refactor or docs", o.Kind)
+		return nil, fmt.Errorf("unknown workflow kind %q: want code, review, review-deep, scientific-writing, research, feature, bugfix, refactor or docs", o.Kind)
 	}
 	if strings.TrimSpace(o.Goal) == "" {
 		return nil, fmt.Errorf("a workflow needs a goal")

@@ -253,7 +253,7 @@ func claudeSpawnAuthUnknown(cfg *UserConfig) bool {
 	if cfg == nil {
 		return false
 	}
-	customCmd := func(c string) bool { c = strings.TrimSpace(c); return c != "" && c != "claude" }
+	customCmd := func(c string) bool { c = strings.TrimSpace(c); return c != "" && !PlainClaudeCommand(c) }
 	if customCmd(cfg.Claude.Command) || strings.TrimSpace(cfg.Claude.EnvFile) != "" ||
 		len(cfg.Shell.EnvFiles) > 0 || strings.TrimSpace(cfg.Shell.InitScript) != "" {
 		return true
@@ -285,6 +285,17 @@ func claudeSpawnAuthUnknown(cfg *UserConfig) bool {
 // brings its own env and auth. It also leaves the session alone whenever the
 // auth could come from something it cannot see (see claudeSpawnAuthUnknown).
 func ResolveNewSessionAccount(cfg *UserConfig, tool, groupPath string, parent *Instance) (string, error) {
+	return resolveNewSessionAccount(cfg, tool, groupPath, parent, false)
+}
+
+// ResolveNewSessionAccountWithoutEnv is ResolveNewSessionAccount for a
+// session launched by a process that does not pass CLAUDE_CONFIG_DIR on:
+// that variable decides nothing.
+func ResolveNewSessionAccountWithoutEnv(cfg *UserConfig, tool, groupPath string) (string, error) {
+	return resolveNewSessionAccount(cfg, tool, groupPath, nil, true)
+}
+
+func resolveNewSessionAccount(cfg *UserConfig, tool, groupPath string, parent *Instance, ignoreEnv bool) (string, error) {
 	if tool != "claude" {
 		return "", nil
 	}
@@ -296,7 +307,7 @@ func ResolveNewSessionAccount(cfg *UserConfig, tool, groupPath string, parent *I
 		probe.IsConductor = true
 		probe.ConductorName = parent.ResolveConductorNameThreadSafe()
 	}
-	dir, source := GetClaudeConfigDirSourceForInstance(probe)
+	dir, source := resolveClaudeConfigDir(resolveOpts{inst: probe, ignoreEnv: ignoreEnv})
 	if source != "default" || ClaudeConfigDirHasLogin(dir) || claudeSpawnAuthUnknown(cfg) {
 		return "", nil
 	}

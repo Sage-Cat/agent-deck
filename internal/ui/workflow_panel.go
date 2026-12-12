@@ -8,6 +8,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/asheshgoplani/agent-deck/internal/session"
 	"github.com/asheshgoplani/agent-deck/internal/workflow"
@@ -325,8 +326,25 @@ func (p *WorkflowPanel) toggleFocus() tea.Cmd {
 	return p.syncSelection()
 }
 
-// moveStep picks the next stuck step of the selected built-in workflow.
+// moveStep picks the next stuck step of the selected built-in workflow;
+// in a research workflow, the next of its steps: its jobs and every step
+// at work or waiting.
 func (p *WorkflowPanel) moveStep(v workflow.View, delta int) {
+	if workflow.IsResearchKind(v.Kind) {
+		steps := workflowResearchSteps(v, p.details[v.Workflow.ID])
+		if len(steps) == 0 {
+			return
+		}
+		cur := workflowResearchSelected(v, p.details[v.Workflow.ID], p.stepSel)
+		for i, a := range steps {
+			if a == cur {
+				p.stepSel = steps[(i+delta+len(steps))%len(steps)].ID
+				return
+			}
+		}
+		p.stepSel = steps[0].ID
+		return
+	}
 	stuck := workflowStuckSteps(v)
 	if len(stuck) < 2 {
 		return
@@ -477,7 +495,23 @@ func (p *WorkflowPanel) pauseResumeCmd(v workflow.View) tea.Cmd {
 
 func (p *WorkflowPanel) retryCmd(v workflow.View) tea.Cmd {
 	attempt := "" // a code workflow lets the controller pick the step
-	if workflowBuiltIn(v.Kind) {
+	if workflow.IsResearchKind(v.Kind) {
+		step := workflowResearchSelected(v, p.details[v.Workflow.ID], p.stepSel)
+		if step != nil && step.ID == p.stepSel && !workflowResearchRetryable(step) {
+			// The step the user chose: retry it or say why not, never
+			// another one in its place.
+			p.setStatus(fmt.Sprintf("step %s is %s; only a blocked step or a failed job can be retried", step.ID, step.ExecState), true)
+			return nil
+		}
+		if step == nil || !workflowResearchRetryable(step) {
+			step = workflowSelectedStep(v, "")
+		}
+		if step == nil {
+			p.setStatus("no step waits for you and no job failed; nothing to retry", true)
+			return nil
+		}
+		attempt = step.ID
+	} else if workflowBuiltIn(v.Kind) {
 		step := workflowSelectedStep(v, p.stepSel)
 		if step == nil {
 			p.setStatus("no step waits for you; nothing to retry", true)
@@ -514,6 +548,14 @@ func (p *WorkflowPanel) exportCmd(v workflow.View) tea.Cmd {
 }
 
 func (p *WorkflowPanel) jumpCmd(v workflow.View) tea.Cmd {
+	if workflow.IsResearchKind(v.Kind) {
+		// The selected step's own session, when it has one: a researcher,
+		// the analyst, the synthesizer or an auditor.
+		if a := workflowResearchSelected(v, p.details[v.Workflow.ID], p.stepSel); a != nil && a.SessionID != "" && a.Role != workflow.RoleLead {
+			msg := workflowJumpMsg{sessionID: a.SessionID, title: a.SessionTitle}
+			return func() tea.Msg { return msg }
+		}
+	}
 	if v.Kind != "" {
 		if v.LeadSessionID == "" {
 			p.setStatus("the lead session has not started yet", true)
@@ -546,6 +588,10 @@ func (p *WorkflowPanel) jumpCmd(v workflow.View) tea.Cmd {
 func (p *WorkflowPanel) diffCmd(v workflow.View) tea.Cmd {
 	if workflow.IsReviewKind(v.Kind) {
 		p.setStatus("a review has no diff of its own; its result lists the findings", true)
+		return nil
+	}
+	if !workflow.KindNeeds(v.Kind).Git {
+		p.setStatus("a research workflow works outside git and has no diff; its answer is result.md", true)
 		return nil
 	}
 	if !p.begin("reading diff…") {
@@ -596,7 +642,7 @@ func (p *WorkflowPanel) updateDialog(key tea.KeyMsg) tea.Cmd {
 func (p *WorkflowPanel) createCmd(o workflow.CreateOptions) tea.Cmd {
 	src, ctx, fixLimit := p.src, p.ctx(), p.fixLimit
 	return func() tea.Msg {
-		if k, ok := workflow.LookupKind(o.Kind); ok && k.Code && fixLimit != nil {
+		if k, ok := workflow.LookupKind(o.Kind); ok && k.Family == workflow.FamilyCode && fixLimit != nil {
 			n := fixLimit() // reads the config file: off the Update goroutine
 			o.FixLimit = &n
 		}
@@ -833,8 +879,11 @@ func (p *WorkflowPanel) hints(v *workflow.View, width int) string {
 			pause = "p resume"
 		}
 		kind := v != nil && workflowBuiltIn(v.Kind)
-		diff := v != nil && !workflow.IsReviewKind(v.Kind)
+		diff := v != nil && !workflow.IsReviewKind(v.Kind) && workflow.KindNeeds(v.Kind).Git
 		steps := v != nil && len(workflowStuckSteps(*v)) > 1
+		if v != nil && workflow.IsResearchKind(v.Kind) {
+			steps = len(workflowResearchSteps(*v, p.details[v.Workflow.ID])) > 1
+		}
 		have := v != nil
 		all = []hint{{"e export", have}, {"r retry", have}, {"d diff", have && diff}, {"o open", have}, {"↑/↓ move", true},
 			{pause, have}, {"x cancel", have}, {"tab catalog", true}, {"←/→ step", have && kind && steps}, {"esc close", true}}
@@ -868,7 +917,7 @@ func (p *WorkflowPanel) renderList(width int) []string {
 	rows := p.listRows(len(status))
 	out := []string{p.titleLine(width), strings.Repeat("─", width)}
 	var body []string
-	selHeader := 0
+	selHeader, selStep := 0, -1
 	switch {
 	case !p.inList:
 		// The catalog tab: the built-in workflows by name and price. The
@@ -889,14 +938,24 @@ func (p *WorkflowPanel) renderList(width int) []string {
 			}
 			body = append(body, workflowHeaderLine(v, selected, width))
 			if selected {
-				body = append(body, workflowBlockLinesFor(v, p.details[v.Workflow.ID], p.stepSel, width)...)
+				block := workflowBlockLinesFor(v, p.details[v.Workflow.ID], p.stepSel, width)
+				for j, row := range block {
+					if strings.HasPrefix(ansi.Strip(row), "  ›") {
+						selStep = len(body) + j
+						break
+					}
+				}
+				body = append(body, block...)
 			}
 		}
 	}
 	// Keep the highlighted workflow's line in view, and as much of its block
-	// as fits below it.
+	// as fits below it, down to its chosen step.
 	if len(body) > rows {
 		start := min(selHeader, len(body)-rows)
+		if selStep >= start+rows {
+			start = min(selStep-rows+1, len(body)-rows)
+		}
 		out = append(out, body[start:start+rows]...)
 	} else {
 		out = append(out, body...)

@@ -339,7 +339,7 @@ func (i *Instance) buildExactCodexResumeCommand(nativeID string) (string, error)
 
 	env := i.buildEnvSourceCommand() + exactArtifactGuard(path) + i.agentDeckEnvAssignments("codex") +
 		"CODEX_HOME=" + shellescape.Quote(home) + " "
-	flags := codexNoDaemonFlag(launcher) + i.resolveCodexYoloFlag() + i.resolveCodexModelFlag() + i.resolveCodexReasoningEffortFlag() +
+	flags := codexNoDaemonFlag(launcher) + i.resolveCodexYoloFlag() + i.resolveCodexSandboxFlag(launcher) + i.resolveCodexModelFlag() + i.resolveCodexReasoningEffortFlag() +
 		i.codexIdentityFlag(home, i.EffectiveWorkingDir())
 	return env + shellescape.Quote(launcher) + flags + " resume " + shellescape.Quote(nativeID), nil
 }

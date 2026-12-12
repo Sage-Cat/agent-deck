@@ -173,7 +173,7 @@ prompt_suggestions = "on"          # Optional override of [launch].prompt_sugges
 | `env_file` | string | `""` | A .env file sourced for Claude sessions only. Sourced after global `[shell].env_files`. See [Path Resolution](#path-resolution). |
 | `hooks_enabled` | bool | `true` | Enables Claude Code lifecycle hooks for real-time status detection. Set `false` to opt out of hook-based detection and the TUI install prompt. |
 | `statusline_feed` | bool | `true` | Lets `agent-deck hooks install` and the automatic repair wrap Claude's `statusLine` with `agent-deck usage statusline-wrap`, which records each session's model, context and 5h/7d (`usage statusline`, `usage.statusline` events) and then runs your previous command unchanged (or prints a short default line when there was none). The active Claude config is wrapped only while agent-deck's hooks are installed there; named account slots are always wrapped. Set `false` to leave every `statusLine` untouched; `hooks uninstall` still restores one that was wrapped earlier from `agent-deck-statusline-backup.json`. |
-| `command` | string | `"claude"` | Override the binary/invocation (e.g., `"cdw"` for a wrapper that sets `CLAUDE_CONFIG_DIR`). Forks use it too when its first word is an executable (an absolute path, or found on `PATH`); a fork runs under a non-interactive `bash -c` where shell aliases do not exist, so an alias forks with the literal `claude`. SSH and sandboxed forks always use `claude`. |
+| `command` | string | `"claude"` | Override the binary/invocation (e.g., `"cdw"` for a wrapper that sets `CLAUDE_CONFIG_DIR`). Forks use it too when its first word is an executable (an absolute path, or found on `PATH`); a fork runs under a non-interactive `bash -c` where shell aliases do not exist, so an alias forks with the literal `claude`. SSH and sandboxed forks always use `claude`. A value whose first word is `claude` itself (`claude --debug`) is Claude, not a launcher: sessions still get their account's `CLAUDE_CONFIG_DIR`, and forks keep the value as is. |
 
 Config resolution order for Claude config dir:
 1. `CLAUDE_CONFIG_DIR` env var
@@ -237,7 +237,7 @@ mcps       = ["memory"]              # Declarative loadout ([mcps.X] catalog nam
 |-----|------|-------------|
 | `config_dir` | string | Overrides `[claude].config_dir` for sessions in this group / this conductor. Ancestor-walking for groups: a child group inherits the nearest ancestor's value. |
 | `env_file` | string | Sourced for these sessions instead of the global `[claude].env_file`. Ancestor-walking. Missing file → pane warning at spawn. |
-| `command` | string | Claude command/wrapper for these sessions. Resolution: conductor > group (ancestor-walking) > `[claude].command` > `"claude"`. Like the global `command`, a non-`"claude"` value suppresses the `CLAUDE_CONFIG_DIR=` spawn prefix (the wrapper is assumed to handle it). |
+| `command` | string | Claude command/wrapper for these sessions. Resolution: conductor > group (ancestor-walking) > `[claude].command` > `"claude"`. Like the global `command`, a value whose first word is not `claude` suppresses the `CLAUDE_CONFIG_DIR=` spawn prefix (the wrapper is assumed to handle it). |
 | `model` | string | Model default for these sessions. Resolution: explicit per-session model (`--model`, dialog) > conductor > group (ancestor-walking) > no flag (Claude's own default). Empty falls through — the global `default_model` remains a new-session-dialog prefill only. Resolved at every start/restart, so config edits apply without re-creating sessions. |
 | `env` | inline table | Env vars exported in the spawn command AFTER the `env_file` source — an inline key deterministically wins over the same key from the file. Merge order per key: ancestor groups (root-first) → exact group → conductor. Parent-only keys persist through the merge. |
 | `skills` | array | Declarative project skills (`"<source>/<name>"` entries against the skill-source registry). Materialized at session create and re-asserted before every start/restart. Attach-only floor: config removal never detaches and foreign targets are never clobbered. Workspace trust is seeded only after an attachment succeeds. |
@@ -1637,7 +1637,7 @@ agent_reports = false   # true lets agent sessions post with --from-agent
 
 ## [workflow] Section
 
-Role presets and defaults for `agent-deck workflow`, which carries one task from an implementer through a program-run verification and a fresh reviewer to a local integration commit. A preset names who does each role; the verifier is a program and has no entry. Presets apply to the kinds with chosen roles (`--kind feature`, `bugfix`, `refactor`, `docs`); the built-in workflows listed by `workflow kinds` (`code`, `review`, `review-deep`) have fixed agents and refuse them.
+Role presets and defaults for `agent-deck workflow`, which carries one task from an implementer through a program-run verification and a fresh reviewer to a local integration commit. A preset names who does each role; the verifier is a program and has no entry. Presets apply to the kinds with chosen roles (`--kind feature`, `bugfix`, `refactor`, `docs`); the built-in workflows listed by `workflow kinds` (`code`, `review`, `review-deep`, `scientific-writing`, `research`) have fixed agents and refuse them.
 
 ```toml
 [workflow]
@@ -1654,6 +1654,8 @@ code   = { tool = "codex" }
 review = { tool = "claude", account = "personal" }
 
 [workflow.accounts.scientific-writing]  # opus = "<account>", sonnet = "<account>": agents on their own account
+
+[workflow.accounts.research]            # optional, by role: web = "<account>", lead = "<account>", ...
 ```
 
 | Key | Type | Default | Description |
@@ -1668,7 +1670,7 @@ review = { tool = "claude", account = "personal" }
 | `presets.<name>.<role>.account` | string | tool default | Account slot (`[profiles.<name>]`) the role runs on. Never taken from the environment of the process that runs the workflow. |
 | `presets.<name>.<role>.model` | string | tool default | Model of the role. |
 | `presets.<name>.<role>.effort` | string | tool default | Reasoning effort of the role. |
-| `accounts` | table | none | Per built-in workflow (`[workflow.accounts.<kind>]`), the account slot (`[profiles.<name>]`) of each agent that runs on its own account, keyed by the agent's label in `workflow kinds` (`opus` and `sonnet` of `scientific-writing`). Such a workflow refuses to start while one of its agents has no entry or names a slot that is not configured; it never falls back to a default account. |
+| `accounts` | table | none | Per built-in workflow (`[workflow.accounts.<kind>]`), the account slot (`[profiles.<name>]`) of each agent that runs on its own account, keyed by the agent's label in `workflow kinds` (`opus` and `sonnet` of `scientific-writing`). Such a workflow refuses to start while one of its agents has no entry or names a slot that is not configured; it never falls back to a default account. `research` is the exception: its entries are optional and keyed by role (`lead`, `web`, `internal`, `code`, `runtime`, `analyst`, `synthesizer`, `auditor`); a Claude role without one runs on the account a new session gets at creation (`[claude].default_account`, or the logged-in account), a Codex role on Codex's default; an unknown role or slot is refused. The accounts are fixed when the workflow is created, and with them everything else that picks a role's account, config dir, provider or billing as a new session of its tool resolves it then: the Claude or Codex command (a `CLAUDE_CONFIG_DIR=` or `CODEX_HOME=` it sets first included), the config dir (its account's `config_dir`, else the group's, the profile's or the global one), and the account variables the tool's `env_file`, a group's Claude `env`, `[shell].env_files` and `[shell].init_script` set. A default changed later moves no step, and a step whose launch settings differ later blocks instead of starting; a credential counts only by whether it is set, so a new key for the same account blocks nothing. |
 
 Flags of `workflow create` (`--think`, `--code`, `--review`, each `tool[:account[:model[:effort]]]`, `--think none`) override one role of the preset. A quota, auth or model error of a role blocks the step; the workflow never switches account, model or billing on its own.
 

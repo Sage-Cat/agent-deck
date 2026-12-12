@@ -60,6 +60,8 @@ type workflowDetail struct {
 	VerifyAttempt string
 	Checks        []workflowCheckLine
 	Reviews       []workflowReviewLine
+	// Research is a research workflow's progress.
+	Research *workflow.ResearchProgress
 	// Err is why the evidence could not be read; the block still renders.
 	Err string
 }
@@ -90,6 +92,9 @@ func (s controllerSource) Create(ctx context.Context, o workflow.CreateOptions) 
 }
 
 func (s controllerSource) Diff(ctx context.Context, v workflow.View) (string, error) {
+	if !workflow.KindNeeds(v.Kind).Git {
+		return "", errors.New("a research workflow works outside git and has no diff; its answer is " + v.ResultPath)
+	}
 	cand := workflowCandidate(v)
 	if cand == "" {
 		return "", errors.New("no candidate commit yet")
@@ -103,6 +108,15 @@ func (s controllerSource) Diff(ctx context.Context, v workflow.View) (string, er
 // indexed so far.
 func (s controllerSource) Detail(v workflow.View) workflowDetail {
 	d := workflowDetail{ID: v.Workflow.ID}
+	if workflow.IsResearchKind(v.Kind) {
+		p, err := s.c.ResearchProgress(v.Workflow.ID)
+		if err != nil {
+			d.Err = err.Error()
+			return d
+		}
+		d.Research = &p
+		return d
+	}
 	if workflowBuiltIn(v.Kind) { // built-in workflows have no checks to show
 		return d
 	}

@@ -25,10 +25,10 @@ func workflowKindTitle(id string) string {
 }
 
 // workflowBuiltIn reports whether a task kind is a built-in workflow run by a
-// lead (a review or a writing workflow): its steps are the controller's
-// unfinished attempts and a retry names one of them.
+// lead (a review, writing or research workflow): its steps are the
+// controller's unfinished attempts and a retry names one of them.
 func workflowBuiltIn(kind string) bool {
-	return workflow.IsReviewKind(kind) || workflow.IsWritingKind(kind)
+	return workflow.RunsSteps(kind)
 }
 
 // workflowStuck reports whether the step waits for the user.
@@ -99,7 +99,10 @@ func workflowLeadTitle(v workflow.View) string {
 // workflowKindRows is the block of a built-in workflow: why it waits, its
 // unfinished steps (the one a retry would act on is marked ›), and the result
 // when it is ready.
-func workflowKindRows(v workflow.View, sel string, width int) []string {
+func workflowKindRows(v workflow.View, d workflowDetail, sel string, width int) []string {
+	if workflow.IsResearchKind(v.Kind) {
+		return workflowResearchRows(v, d, sel, width)
+	}
 	w := v.Workflow
 	var out []string
 	add := func(indent, s string) {

@@ -942,6 +942,9 @@ func TestCatalog_AgentsShowModelVersionAndEffort(t *testing.T) {
 		KindCode:       "lead and code Opus 5.5 (xhigh), review Sol 6.2 (xhigh), checks by the agent-deck verifier",
 		KindWriting: "lead: writer and integrator Opus 5.5 (xhigh, own account), evidence Sol 6.2 (xhigh), science review Astra 6.2 (xhigh), " +
 			"claims review Sol 6.2 (xhigh), editing review Sonnet 5.5 (xhigh, own account), validation Astra 6.2 (xhigh)",
+		KindResearch: "lead Opus 5.5 (xhigh), web and literature research Opus 5.5 (xhigh), internal research Astra 6.2 (xhigh), " +
+			"code and history research Astra 6.2 (xhigh), runtime research Astra 6.2 (xhigh), gaps and contradictions Astra 6.2 (xhigh), " +
+			"synthesis Opus 5.5 (xhigh), evidence audit Astra 6.2 (xhigh)",
 	}
 	for _, k := range Catalog() {
 		if got := k.Agents(); got != want[k.ID] {
@@ -955,11 +958,11 @@ func TestCatalog_KindsHaveOneLeadAndAPrice(t *testing.T) {
 		if k.Lead.Assignment.Tool == "" || len(k.Peers) == 0 || k.Price == "" || k.Title == "" {
 			t.Fatalf("kind %s is incomplete: %+v", k.ID, k)
 		}
-		review := !k.Code && !k.Writing
-		if IsReviewKind(k.ID) != review || IsWritingKind(k.ID) != k.Writing || (review && k.Probe.Assignment.Tool == "") {
+		review, writing := k.Family == FamilyReview, k.Family == FamilyWriting
+		if IsReviewKind(k.ID) != review || IsWritingKind(k.ID) != writing || (review && k.Probe.Assignment.Tool == "") {
 			t.Fatalf("kind %s: a review needs a probe, code and writing are not reviews", k.ID)
 		}
-		if k.Writing && (k.Evidence.Assignment.Tool == "" || k.Validator.Assignment.Tool == "") {
+		if writing && (k.Evidence.Assignment.Tool == "" || k.Validator.Assignment.Tool == "") {
 			t.Fatalf("kind %s: writing needs an evidence builder and a validator", k.ID)
 		}
 		if !IsCatalogKind(k.ID) || IsCatalogKind("feature") {

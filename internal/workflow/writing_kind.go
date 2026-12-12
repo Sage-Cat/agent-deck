@@ -470,6 +470,17 @@ func (c *Controller) sendBack(ctx context.Context, k Kind, w *Workflow, t *Task,
 		return c.setWaiting(w, a, leadStuck+why)
 	}
 	next := c.newKindAttempt(w, t, k, len(atts)+1, RoleLead, a.Phase, k.Lead, a.CandidateCommit)
+	if k.Family == FamilyResearch {
+		run, err := c.loadResearch(t)
+		if err != nil {
+			return false, err
+		}
+		if b := run.spec.Budget; !rerunFits(b, atts, a) {
+			why += fmt.Sprintf("; the budget's %d steps leave no room to send it back", b.MaxSteps)
+			return true, c.finishWithin(ctx, k, w, t, atts, a, why, nil)
+		}
+		next = c.newResearchAttempt(w, t, k, len(atts)+1, RoleLead, a.Phase, k.Lead, researchRef(a))
+	}
 	next.Workspace, next.Branch, next.PrevAttemptID = a.Workspace, a.Branch, a.ID
 	return true, c.Store.Update(func(tx *Tx) error {
 		a.ExecState, a.Verdict, a.FinishedAt, a.Reason = ExecFailed, AccInconclusive, c.now(), sentBack+why

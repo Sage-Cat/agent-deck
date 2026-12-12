@@ -10,7 +10,8 @@ type View struct {
 	Live   *Attempt
 	Leases []Lease
 	// Kind is the catalog kind of a built-in workflow (code, review,
-	// review-deep), "" for a workflow with chosen roles.
+	// review-deep, scientific-writing, research), "" for a workflow with
+	// chosen roles.
 	Kind string
 	// Running lists every unfinished attempt, oldest first: a review runs
 	// several at once.
@@ -18,8 +19,9 @@ type View struct {
 	// LeadSessionID is the session of a built-in workflow's lead, the
 	// parent of all its other sessions; "" until it is launched.
 	LeadSessionID string
-	// ResultPath is where a built-in review writes its result; "" for code,
-	// whose result is the integration commit.
+	// ResultPath is where a built-in review, writing or research workflow
+	// writes its result; "" for code, whose result is the integration
+	// commit.
 	ResultPath string
 	// Driver says who runs the workflow's steps.
 	Driver Driver
@@ -48,7 +50,7 @@ func (c *Controller) Load(id string) (View, error) {
 		}
 	}
 	switch {
-	case IsReviewKind(t.Kind), IsWritingKind(t.Kind):
+	case RunsSteps(t.Kind):
 		v.Kind, v.LeadSessionID, v.ResultPath = t.Kind, leadSession(atts), c.ResultPath(w)
 	case codeLeadMode(t):
 		v.Kind, v.LeadSessionID = t.Kind, codeLead(atts)

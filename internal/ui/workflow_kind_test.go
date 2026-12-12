@@ -171,20 +171,24 @@ func TestWorkflowPanel_CatalogNavigation(t *testing.T) {
 	p, _ := panelWith(t, []workflow.View{run}, map[string]workflowDetail{"wfa1": rd})
 	p.inList = false // opened on the catalog
 	last := len(p.catalog) - 1
-	steps := []struct {
+	type navStep struct {
 		key      string
 		inList   bool
 		catCurs  int
 		selected string
-	}{
-		{"down", false, 1, ""},
-		{"down", false, 2, ""},
-		{"down", false, last, ""},
-		{"down", true, last, "wfa1"}, // past the last kind: into the list
-		{"up", false, last, ""},      // above the first workflow: back to the catalog
-		{"k", false, last - 1, ""},
-		{"k", false, last - 2, ""},
-		{"k", false, last - 3, ""},
+	}
+	var steps []navStep
+	for i := 1; i <= last; i++ {
+		steps = append(steps, navStep{"down", false, i, ""})
+	}
+	steps = append(steps,
+		navStep{"down", true, last, "wfa1"}, // past the last kind: into the list
+		navStep{"up", false, last, ""},      // above the first workflow: back to the catalog
+	)
+	for i := last - 1; i >= 0; i-- {
+		steps = append(steps, navStep{"k", false, i, ""})
+	}
+	steps = append(steps, []navStep{
 		{"k", false, 0, ""}, // stays on the first
 		{"tab", true, 0, "wfa1"},
 		{"tab", false, 0, ""},
@@ -194,7 +198,7 @@ func TestWorkflowPanel_CatalogNavigation(t *testing.T) {
 		{"g", true, 0, "wfa1"}, // g on the first workflow stays in the list
 		{"G", true, 0, "wfa1"},
 		{"tab", false, 0, ""},
-	}
+	}...)
 	for i, s := range steps {
 		cmd := p.Update
 		_, c := cmd(wfKey(s.key))
@@ -504,7 +508,7 @@ func TestControllerSource_CreatesBuiltInWorkflows(t *testing.T) {
 func wfCodeKind(t *testing.T) workflow.Kind {
 	t.Helper()
 	k, ok := workflow.LookupKind(workflow.KindCode)
-	if !ok || !k.Code {
+	if !ok || k.Family != workflow.FamilyCode {
 		t.Fatal("no code kind in the catalog")
 	}
 	return k
@@ -558,12 +562,12 @@ func TestWorkflowPanel_CodeFormRefusesWithoutCheckThenCreates(t *testing.T) {
 	p.Show()
 	p.SetViews(nil, nil)
 	for i, k := range p.catalog {
-		if k.Code {
+		if k.Family == workflow.FamilyCode {
 			p.catCursor = i
 		}
 	}
 	p.Update(wfKey("enter"))
-	if p.dialog == nil || !p.dialog.kind.Code {
+	if p.dialog == nil || p.dialog.kind.Family != workflow.FamilyCode {
 		t.Fatal("the code catalog row must open the code form")
 	}
 	wfTypeInto(p.dialog, wfFieldGoal, "Add retries")

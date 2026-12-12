@@ -117,6 +117,9 @@ func (f *fakeSessions) Launch(ctx context.Context, spec LaunchSpec) (LaunchResul
 	f.next++
 	s := &fakeSession{id: fmt.Sprintf("sess-%d", f.next), title: spec.Title, spec: spec}
 	s.info = SessionInfo{ID: s.id, Exists: true, Status: "running"}
+	if spec.Command == "" { // what agent-deck records for `launch -c <tool>`
+		s.info.Tool, s.info.Account, s.info.Command = spec.Tool, spec.Account, spec.Tool
+	}
 	f.byTitle[spec.Title] = s.id
 	f.sessions[s.id] = s
 	f.launches = append(f.launches, spec)

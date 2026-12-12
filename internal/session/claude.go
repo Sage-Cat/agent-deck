@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/asheshgoplani/agent-deck/internal/sandboxguard"
+	"github.com/asheshgoplani/agent-deck/internal/shellwords"
 )
 
 // claudeDirNameRegex matches any character that's not alphanumeric or hyphen
@@ -364,6 +365,9 @@ func getMCPInfoUncached(projectPath string) *MCPInfo {
 type resolveOpts struct {
 	inst      *Instance
 	groupPath string
+	// ignoreEnv skips CLAUDE_CONFIG_DIR, as for a session launched by a
+	// process that does not pass it on.
+	ignoreEnv bool
 }
 
 // resolveClaudeConfigDir is the single source of truth for the Claude
@@ -421,7 +425,7 @@ func resolveClaudeConfigDirUnguarded(opts resolveOpts) (path, source string) {
 				return groupDir, "group"
 			}
 		}
-		if envDir := envClaudeConfigDirIgnoringScratchLeak(); envDir != "" {
+		if envDir := envClaudeConfigDirIgnoringScratchLeak(); envDir != "" && !opts.ignoreEnv {
 			return envDir, "env"
 		}
 	} else {
@@ -438,7 +442,7 @@ func resolveClaudeConfigDirUnguarded(opts resolveOpts) (path, source string) {
 				return groupDir, "group"
 			}
 		}
-		if envDir := envClaudeConfigDirIgnoringScratchLeak(); envDir != "" {
+		if envDir := envClaudeConfigDirIgnoringScratchLeak(); envDir != "" && !opts.ignoreEnv {
 			return envDir, "env"
 		}
 	}
@@ -500,6 +504,33 @@ func AmbientClaudeConfigDir() string {
 func GetClaudeConfigDir() string {
 	path, _ := resolveClaudeConfigDir(resolveOpts{})
 	return path
+}
+
+// NewSessionClaudeConfigDir is the Claude config dir a new session of
+// groupPath gets when it names no account, launched by a process that does
+// not pass CLAUDE_CONFIG_DIR on (as workflow launches are): the group's
+// config_dir, else the profile's, else [claude].config_dir, else ~/.claude.
+func NewSessionClaudeConfigDir(groupPath string) string {
+	return NewSessionClaudeConfigDirForAccount(groupPath, "")
+}
+
+// NewSessionClaudeConfigDirForAccount is NewSessionClaudeConfigDir for a
+// new session on account slot account: the slot's config_dir, else what a
+// session without one gets.
+func NewSessionClaudeConfigDirForAccount(groupPath, account string) string {
+	inst := &Instance{Tool: "claude", GroupPath: groupPath, Account: strings.TrimSpace(account)}
+	path, _ := resolveClaudeConfigDir(resolveOpts{inst: inst, ignoreEnv: true})
+	return path
+}
+
+// PlainClaudeCommand reports whether a configured Claude command runs the
+// claude binary itself, perhaps with flags of its own ("claude --debug"),
+// rather than a launcher such as "cdw" or "CLAUDE_CONFIG_DIR=x claude"
+// that picks the account itself. agent-deck sets the config dir of a
+// plain one; a launcher is left to choose.
+func PlainClaudeCommand(cmd string) bool {
+	words, ok := shellwords.Split(cmd)
+	return ok && len(words) > 0 && words[0] == "claude"
 }
 
 // IsClaudeConfigDirExplicit returns true when any priority level (env,

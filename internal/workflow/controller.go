@@ -83,8 +83,21 @@ func (c *Controller) Tick(ctx context.Context) error {
 		return err
 	}
 	var errs []error
+	// A cancelled workflow is only visited while it holds a lease that its
+	// cancel kept (releaseKeptLeases).
+	var leased map[string]bool
 	for _, w := range wfs {
-		if w.State == StateCancelled || w.State == StateFailed {
+		if w.State == StateCancelled && leased == nil {
+			leased = map[string]bool{}
+			leases, err := c.Store.View().Leases()
+			if err != nil {
+				return err
+			}
+			for _, l := range leases {
+				leased[l.WorkflowID] = true
+			}
+		}
+		if w.State == StateFailed || (w.State == StateCancelled && !leased[w.ID]) {
 			continue
 		}
 		if _, err := c.tickWorkflow(ctx, w.ID); err != nil {
@@ -167,14 +180,20 @@ func (c *Controller) step(ctx context.Context, id string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	if w.State == StateCancelled && IsResearchKind(t.Kind) {
+		res, err := c.releaseKeptLeases(ctx, w, atts)
+		return len(res.Released) > 0, err
+	}
 	if w.State == StateCancelled || w.State == StateFailed {
 		return false, nil
 	}
-	if IsReviewKind(t.Kind) {
+	switch familyOf(t.Kind) {
+	case FamilyReview:
 		return c.stepReview(ctx, w, t, atts)
-	}
-	if IsWritingKind(t.Kind) {
+	case FamilyWriting:
 		return c.stepWriting(ctx, w, t, atts)
+	case FamilyResearch:
+		return c.stepResearch(ctx, w, t, atts)
 	}
 	a := live(atts)
 	if a == nil {
@@ -518,7 +537,7 @@ func (c *Controller) watchAgent(ctx context.Context, w *Workflow, a *Attempt) (b
 	case info.Substate == "interactive-menu":
 		return c.setWaiting(w, a, "the agent asks for an action in its session")
 	case sessionTurnOver(info) && c.now().Sub(a.DispatchAt) > c.turnGrace():
-		return c.setWaiting(w, a, "the agent stopped without writing its report")
+		return c.setWaiting(w, a, reasonNoReport)
 	}
 	if a.ExecState == ExecWaitingInput {
 		return true, c.Store.Update(func(tx *Tx) error {
@@ -532,6 +551,10 @@ func (c *Controller) watchAgent(ctx context.Context, w *Workflow, a *Attempt) (b
 	}
 	return false, nil
 }
+
+// reasonNoReport is why a step waits when its agent's turn ended without
+// a report.
+const reasonNoReport = "the agent stopped without writing its report"
 
 func (c *Controller) turnGrace() time.Duration {
 	if c.TurnGrace > 0 {

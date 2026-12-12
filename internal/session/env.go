@@ -13,6 +13,8 @@ import (
 // buildEnvSourceCommand builds shell commands to source .env files before the main command.
 // Returns empty string if no env files or theme vars are configured.
 // Order of sourcing (later overrides earlier):
+//  0. Unset of the API keys and provider switches a read-only session
+//     would inherit from the tmux server (inheritedCredentialStripExpr)
 //  1. Theme environment (COLORFGBG) for terminal-aware tools
 //     1b. Conductor channel state dir (<PLUGIN>_STATE_DIR) when unconfigured
 //  2. Global [shell].env_files (in order)
@@ -30,6 +32,11 @@ import (
 // files run first and THEN the env files/init_script are sourced inline.
 func (i *Instance) buildEnvSourceCommand() string {
 	var sources []string
+
+	// 0. First, so every configured layer below still sets its own key.
+	if stripExpr := inheritedCredentialStripExpr(i); stripExpr != "" {
+		sources = append(sources, stripExpr)
+	}
 
 	// 1. Theme environment (COLORFGBG) so tools like Codex detect light/dark theme.
 	// Set early so env files or init scripts can override if needed.
@@ -920,6 +927,27 @@ func claudeJobDirStripExpr(inst *Instance) string {
 		return ""
 	}
 	return "unset CLAUDE_JOB_DIR"
+}
+
+// ProviderCredentialEnv are the API keys and provider switches that move a
+// Claude or Codex session to another account, payer or provider than its
+// own login.
+var ProviderCredentialEnv = []string{
+	"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN",
+	"CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY",
+	"OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN",
+}
+
+// inheritedCredentialStripExpr returns the unset of ProviderCredentialEnv
+// for a read-only session (launch --read-only). A tmux server that already
+// holds one of them in its global environment hands it to every new pane,
+// so the session would run on a key nobody chose for it. The unset goes
+// before the configured env layers: a key they set still arrives.
+func inheritedCredentialStripExpr(inst *Instance) string {
+	if !inst.ReadOnly() {
+		return ""
+	}
+	return "unset " + strings.Join(ProviderCredentialEnv, " ")
 }
 
 // telegramExecEnvStripFlags returns the `-u VAR -u VAR ...` argument

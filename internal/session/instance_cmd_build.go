@@ -86,7 +86,7 @@ func (i *Instance) buildClaudeCommandWithMessage(baseCommand, message string) st
 	// "claude" binary — #1822 F3: when claudeCmd is a custom alias like
 	// "cdw"/"cdp", the deck must not also export CLAUDE_CONFIG_DIR here, or
 	// it overrides the alias's own resolution of which account to use).
-	bashExportPrefix := i.buildBashExportPrefix(claudeCmd != "claude")
+	bashExportPrefix := i.buildBashExportPrefix(!PlainClaudeCommand(claudeCmd))
 
 	// Get options - either from instance or create defaults from config
 	opts := i.GetClaudeOptions()
@@ -566,7 +566,7 @@ func (i *Instance) ensureClaudeConfigDirEnv() {
 		return
 	}
 	// #1822 F3: a custom command alias handles CLAUDE_CONFIG_DIR itself.
-	if GetClaudeCommandForInstance(i) != "claude" {
+	if !PlainClaudeCommand(GetClaudeCommandForInstance(i)) {
 		i.clearClaudeConfigDirEnv()
 		return
 	}
@@ -735,12 +735,8 @@ func (i *Instance) buildClaudeExtraFlagsWithName(opts *ClaudeOptions, launchName
 
 	// Options-level flags
 	if opts != nil {
-		if opts.SkipPermissions {
-			flags = append(flags, "--dangerously-skip-permissions")
-		} else if opts.AutoMode {
-			flags = append(flags, "--permission-mode auto")
-		} else if opts.AllowSkipPermissions {
-			flags = append(flags, "--allow-dangerously-skip-permissions")
+		for _, a := range opts.permissionArgs(i.EffectiveWorkingDir()) {
+			flags = append(flags, shellescape.Quote(a))
 		}
 		if opts.UseChrome {
 			flags = append(flags, "--chrome")
@@ -1068,25 +1064,7 @@ func (i *Instance) resolveCodexCommand(baseCommand string) string {
 }
 
 func codexHomeFromCommand(command string) string {
-	rest := strings.TrimSpace(command)
-	for rest != "" {
-		token, remainder, ok := nextShellWord(rest)
-		if !ok {
-			return ""
-		}
-		if !isShellEnvAssignment(token) {
-			return ""
-		}
-		key, value, ok := strings.Cut(token, "=")
-		if !ok {
-			return ""
-		}
-		if key == "CODEX_HOME" && strings.TrimSpace(value) != "" {
-			return ExpandPath(strings.TrimSpace(value))
-		}
-		rest = strings.TrimLeft(remainder, " \t\r\n")
-	}
-	return ""
+	return commandEnvValue(command, "CODEX_HOME")
 }
 
 func nextShellWord(s string) (word string, remainder string, ok bool) {
@@ -1256,7 +1234,7 @@ func (i *Instance) buildCodexCommand(baseCommand string) string {
 	}
 
 	command := i.resolveCodexCommand(baseCommand)
-	yoloFlag := codexNoDaemonFlag(command) + i.resolveCodexYoloFlag()
+	yoloFlag := codexNoDaemonFlag(command) + i.resolveCodexYoloFlag() + i.resolveCodexSandboxFlag(command)
 	modelFlag := i.resolveCodexModelFlag()
 	reasoningFlag := i.resolveCodexReasoningEffortFlag()
 	// Must be the home this launch exports (above), not the process-wide one:
@@ -1682,7 +1660,7 @@ func (i *Instance) buildClaudeResumeCommand() string {
 	// alias — the alias handles it itself. A per-session custom command is
 	// the same axis as the fresh-start custom-command path, so the F3 gate
 	// does not apply there (pass false), matching buildClaudeCommandWithMessage.
-	bashExportPrefix := i.buildBashExportPrefix(!customCommand && claudeCmd != "claude")
+	bashExportPrefix := i.buildBashExportPrefix(!customCommand && !PlainClaudeCommand(claudeCmd))
 
 	// Get per-session permission settings (falls back to config if not persisted)
 	opts := i.GetClaudeOptions()

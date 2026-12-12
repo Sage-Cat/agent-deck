@@ -11,7 +11,7 @@ import (
 func wfWritingKind(t *testing.T) workflow.Kind {
 	t.Helper()
 	k, ok := workflow.LookupKind(workflow.KindWriting)
-	if !ok || !k.Writing {
+	if !ok || k.Family != workflow.FamilyWriting {
 		t.Fatal("no writing kind in the catalog")
 	}
 	return k
@@ -77,7 +77,7 @@ func TestWorkflowDialog_OtherFormsHaveNoWritingFields(t *testing.T) {
 		}
 		wfTypeInto(d, wfFieldGoal, "g")
 		wfTypeInto(d, wfFieldTarget, "t")
-		if k.Code {
+		if k.Family == workflow.FamilyCode {
 			wfTypeInto(d, wfFieldCheck, "true")
 		}
 		o, err := d.options()

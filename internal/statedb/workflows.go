@@ -137,6 +137,27 @@ var workflowSchemaStatements = []string{
 		detail       TEXT NOT NULL DEFAULT ''
 	)`,
 	`CREATE INDEX IF NOT EXISTS idx_wf_events_workflow ON wf_events(workflow_id, id)`,
+	// One row per job of a research workflow: what to investigate, asked
+	// for by which step, in which wave. A job is a definition and never
+	// changes; how it ran is its attempts (one task, so the controller
+	// runs them like any other step). origin is the asking step and the
+	// job's place in its list, so asking twice never makes two jobs.
+	`CREATE TABLE IF NOT EXISTS wf_research_jobs (
+		id           TEXT PRIMARY KEY,
+		workflow_id  TEXT NOT NULL,
+		task_id      TEXT NOT NULL,
+		seq          INTEGER NOT NULL,
+		wave         INTEGER NOT NULL,
+		role         TEXT NOT NULL,
+		origin       TEXT NOT NULL,
+		dedupe_key   TEXT NOT NULL,
+		question     TEXT NOT NULL DEFAULT '',
+		spec_json    TEXT NOT NULL DEFAULT '',
+		created_at   INTEGER NOT NULL
+	)`,
+	`CREATE UNIQUE INDEX IF NOT EXISTS idx_wf_research_jobs_origin ON wf_research_jobs(workflow_id, origin)`,
+	`CREATE INDEX IF NOT EXISTS idx_wf_research_jobs_dedupe ON wf_research_jobs(workflow_id, dedupe_key)`,
+	`CREATE INDEX IF NOT EXISTS idx_wf_research_jobs_workflow ON wf_research_jobs(workflow_id, seq)`,
 }
 
 func migrateWorkflowTables(e execer) error {

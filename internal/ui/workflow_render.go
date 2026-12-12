@@ -335,7 +335,7 @@ func workflowBlockRows(v workflow.View, d workflowDetail, step string, width int
 		return nil
 	}
 	if workflowBuiltIn(v.Kind) {
-		return workflowKindRows(v, step, width)
+		return workflowKindRows(v, d, step, width)
 	}
 	dim := lipgloss.NewStyle().Foreground(ColorTextDim)
 	var out []string

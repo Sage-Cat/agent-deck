@@ -17,7 +17,9 @@ import (
 
 // workflowDialog is the form of one built-in workflow: where (repository,
 // what to review or the branch a code workflow's result is for, and the
-// check a code workflow is verified by) and what (goal, done-when). Who runs the steps is fixed by the kind. It builds
+// check a code workflow is verified by) and what (goal, done-when). A
+// research workflow asks only for its question, with its depth, context,
+// hosts and directory. Who runs the steps is fixed by the kind. It builds
 // workflow.CreateOptions; it creates nothing itself.
 type workflowDialog struct {
 	width, height int
@@ -30,6 +32,8 @@ type workflowDialog struct {
 	project, target, check, done textinput.Model
 	// rules and materials are a writing workflow's inputs.
 	rules, materials textinput.Model
+	// depth, context and hosts are a research workflow's optional inputs.
+	depth, context, hosts textinput.Model
 	// order is the fields in tab order; it depends on the kind.
 	order []workflowDialogField
 	goal  textarea.Model
@@ -52,6 +56,9 @@ const (
 	wfFieldDone
 	wfFieldRules
 	wfFieldMaterials
+	wfFieldDepth
+	wfFieldContext
+	wfFieldHosts
 )
 
 // workflowDialogOrder is the tab order of a review's form; a code workflow
@@ -70,9 +77,16 @@ var workflowWritingDialogOrder = []workflowDialogField{
 	wfFieldProject, wfFieldTarget, wfFieldRules, wfFieldMaterials, wfFieldGoal, wfFieldDone,
 }
 
+// workflowResearchDialogOrder is the tab order of a research workflow's
+// form: the question first, the only field it needs.
+var workflowResearchDialogOrder = []workflowDialogField{
+	wfFieldGoal, wfFieldDepth, wfFieldContext, wfFieldHosts, wfFieldProject,
+}
+
 // workflowDialogFields is every field a form may have.
 var workflowDialogFields = []workflowDialogField{
 	wfFieldProject, wfFieldTarget, wfFieldCheck, wfFieldGoal, wfFieldDone, wfFieldRules, wfFieldMaterials,
+	wfFieldDepth, wfFieldContext, wfFieldHosts,
 }
 
 // workflowBranchMsg carries the current branch of a repository, read in a
@@ -107,15 +121,21 @@ func newWorkflowDialog(kind workflow.Kind, repo string) *workflowDialog {
 		done:      newWorkflowInput("how you will know it is done", 500),
 		rules:     newWorkflowInput("file with the writing rules; empty: the goal states them", 500),
 		materials: newWorkflowInput("research materials, comma-separated paths; empty: the whole repository", 2000),
+		depth:     newWorkflowInput("quick, deep or exhaustive; empty: deep", 20),
+		context:   newWorkflowInput("optional: context, instructions, sources to use or avoid", 4000),
+		hosts:     newWorkflowInput("optional: machines and devices it may inspect, read only, comma-separated", 1000),
 		goal:      textarea.New(),
 	}
 	d.order = workflowDialogOrder
-	switch {
-	case kind.Writing:
+	switch kind.Family {
+	case workflow.FamilyWriting:
 		d.order = workflowWritingDialogOrder
 		d.target = newWorkflowInput("path of the text in the repository; created when missing", 500)
-	case kind.Code:
+	case workflow.FamilyCode:
 		d.order = workflowCodeDialogOrder
+	case workflow.FamilyResearch:
+		d.order = workflowResearchDialogOrder
+		d.project = newWorkflowInput("directory the research starts from, read only (default: the current one); need not be a repository", 512)
 	default:
 		// A review looks at anything, not only a branch; a branch is
 		// compared with its base.
@@ -124,8 +144,11 @@ func newWorkflowDialog(kind workflow.Kind, repo string) *workflowDialog {
 	d.goal.ShowLineNumbers = false
 	d.goal.Prompt = ""
 	d.goal.Placeholder = "what to achieve"
-	if kind.Writing {
+	switch kind.Family {
+	case workflow.FamilyWriting:
 		d.goal.Placeholder = "document type, language, audience, topic, aim, size"
+	case workflow.FamilyResearch:
+		d.goal.Placeholder = "the question to answer; the answer is written in its language"
 	}
 	d.goal.SetHeight(3)
 	d.goal.CharLimit = 0
@@ -161,6 +184,12 @@ func (d *workflowDialog) input(f workflowDialogField) *textinput.Model {
 		return &d.rules
 	case wfFieldMaterials:
 		return &d.materials
+	case wfFieldDepth:
+		return &d.depth
+	case wfFieldContext:
+		return &d.context
+	case wfFieldHosts:
+		return &d.hosts
 	}
 	return nil
 }
@@ -196,7 +225,7 @@ func (d *workflowDialog) move(delta int) tea.Cmd {
 // branch; a review's is left as the user wrote it.
 func (d *workflowDialog) branchCmd() tea.Cmd {
 	repo := strings.TrimSpace(d.project.Value())
-	if !d.kind.Code || repo == "" || (strings.TrimSpace(d.target.Value()) != "" && !d.targetAuto) {
+	if d.kind.Family != workflow.FamilyCode || repo == "" || (strings.TrimSpace(d.target.Value()) != "" && !d.targetAuto) {
 		return nil
 	}
 	return workflowBranchCmd(repo)
@@ -216,7 +245,7 @@ func workflowBranchCmd(repo string) tea.Cmd {
 // SetBranch fills the target with the repository's current branch when the
 // answer is still for the project shown and the user has not typed a target.
 func (d *workflowDialog) SetBranch(m workflowBranchMsg) {
-	if !d.kind.Code || m.branch == "" || strings.TrimSpace(d.project.Value()) != m.repo {
+	if d.kind.Family != workflow.FamilyCode || m.branch == "" || strings.TrimSpace(d.project.Value()) != m.repo {
 		return
 	}
 	if cur := strings.TrimSpace(d.target.Value()); cur != "" && !d.targetAuto {
@@ -231,6 +260,9 @@ func (d *workflowDialog) SetBranch(m workflowBranchMsg) {
 // for a review it is the whole project.
 func (d *workflowDialog) options() (workflow.CreateOptions, error) {
 	o := workflow.CreateOptions{Kind: d.kind.ID, Group: d.group}
+	if d.kind.Family == workflow.FamilyResearch {
+		return d.researchOptions(o)
+	}
 	o.Goal = strings.TrimSpace(d.goal.Value())
 	if o.Goal == "" {
 		return o, fmt.Errorf("a workflow needs a goal")
@@ -240,7 +272,7 @@ func (d *workflowDialog) options() (workflow.CreateOptions, error) {
 		return o, fmt.Errorf("a workflow needs a project directory")
 	}
 	o.TargetRef = strings.TrimSpace(d.target.Value())
-	if d.kind.Writing {
+	if d.kind.Family == workflow.FamilyWriting {
 		if o.TargetRef == "" {
 			return o, fmt.Errorf("a writing workflow needs a manuscript: the path of the text in the repository")
 		}
@@ -251,7 +283,7 @@ func (d *workflowDialog) options() (workflow.CreateOptions, error) {
 			}
 		}
 	}
-	if d.kind.Code {
+	if d.kind.Family == workflow.FamilyCode {
 		cmd := strings.TrimSpace(d.check.Value())
 		if cmd == "" {
 			return o, fmt.Errorf("a code workflow needs a check: the shell command that must pass")
@@ -260,6 +292,30 @@ func (d *workflowDialog) options() (workflow.CreateOptions, error) {
 		o.Profile = workflow.Profile{Checks: []workflow.Check{{Name: "check", Argv: []string{"sh", "-c", cmd}}}}
 	}
 	o.DoneWhen = strings.TrimSpace(d.done.Value())
+	return o, nil
+}
+
+// researchOptions builds a research workflow's options: the question as
+// typed (it is kept verbatim), the depth, the context, the hosts (as
+// --hosts takes them, comma-separated) and the directory, all but the
+// question optional.
+func (d *workflowDialog) researchOptions(o workflow.CreateOptions) (workflow.CreateOptions, error) {
+	o.Goal = d.goal.Value()
+	if strings.TrimSpace(o.Goal) == "" {
+		return o, fmt.Errorf("a research workflow needs a question")
+	}
+	// An empty directory is the current one, as for `workflow create`.
+	o.Repo = expandWorkflowPath(strings.TrimSpace(d.project.Value()))
+	depth := strings.ToLower(strings.TrimSpace(d.depth.Value()))
+	if _, ok := workflow.DepthBudget(depth); depth != "" && !ok {
+		return o, fmt.Errorf("depth is quick, deep or exhaustive, not %q", d.depth.Value())
+	}
+	o.Research = &workflow.ResearchOptions{Depth: depth, Context: strings.TrimSpace(d.context.Value())}
+	for _, h := range strings.Split(d.hosts.Value(), ",") {
+		if h = strings.TrimSpace(h); h != "" {
+			o.Research.Hosts = append(o.Research.Hosts, h)
+		}
+	}
 	return o, nil
 }
 
@@ -327,7 +383,7 @@ func (d *workflowDialog) Update(key tea.KeyMsg) (submit, closeForm bool, cmd tea
 const workflowDialogLabelW = 10
 
 func (d *workflowDialog) labelW() int {
-	if d.kind.Writing {
+	if d.kind.Family == workflow.FamilyWriting {
 		return workflowDialogLabelW + 1
 	}
 	return workflowDialogLabelW
@@ -384,24 +440,26 @@ func (d *workflowDialog) View() string {
 		}
 		body = append(body, s)
 	}
-	add(wfFieldProject, row(wfFieldProject, "Project", in(wfFieldProject)))
-	if d.kind.Writing {
-		add(wfFieldTarget, row(wfFieldTarget, "Manuscript", in(wfFieldTarget)))
-		add(wfFieldRules, row(wfFieldRules, "Rules", in(wfFieldRules)))
-		add(wfFieldMaterials, row(wfFieldMaterials, "Materials", in(wfFieldMaterials)))
-	} else {
-		add(wfFieldTarget, row(wfFieldTarget, "Target", in(wfFieldTarget)))
-	}
-	if d.kind.Code {
-		add(wfFieldCheck, row(wfFieldCheck, "Check", in(wfFieldCheck)))
+	goalLabel := "Goal"
+	if d.kind.Family == workflow.FamilyResearch {
+		goalLabel = "Question"
 	}
 	goalRows := strings.Split(d.goal.View(), "\n")
-	goalRows[0] = row(wfFieldGoal, "Goal", goalRows[0])
+	goalRows[0] = row(wfFieldGoal, goalLabel, goalRows[0])
 	for i := 1; i < len(goalRows); i++ {
 		goalRows[i] = strings.Repeat(" ", labelW) + goalRows[i]
 	}
-	add(wfFieldGoal, strings.Join(goalRows, "\n"))
-	add(wfFieldDone, row(wfFieldDone, "Done when", in(wfFieldDone)))
+	if d.kind.Family == workflow.FamilyResearch {
+		add(wfFieldGoal, strings.Join(goalRows, "\n"))
+		add(wfFieldDepth, row(wfFieldDepth, "Depth", in(wfFieldDepth)))
+		add(wfFieldContext, row(wfFieldContext, "Context", in(wfFieldContext)))
+		add(wfFieldHosts, row(wfFieldHosts, "Hosts", in(wfFieldHosts)))
+		add(wfFieldProject, row(wfFieldProject, "Directory", in(wfFieldProject)))
+	} else {
+		d.addWhereRows(add, row, in)
+		add(wfFieldGoal, strings.Join(goalRows, "\n"))
+		add(wfFieldDone, row(wfFieldDone, "Done when", in(wfFieldDone)))
+	}
 
 	title := lipgloss.NewStyle().Bold(true).Foreground(ColorAccent).Render(truncateDisplay(d.kind.Title, max(inner-lipgloss.Width(d.kind.Price)-2, 8), "…"))
 	head := []string{title + "  " + lipgloss.NewStyle().Foreground(ColorYellow).Render(d.kind.Price)}
@@ -416,7 +474,7 @@ func (d *workflowDialog) View() string {
 	if d.err != "" {
 		foot = append(foot, lipgloss.NewStyle().Foreground(ColorRed).Render(strings.Join(wrapRows(d.err, inner), "\n")))
 	}
-	hint := "Tab next · Enter start · ctrl+s start (from Goal) · Esc cancel"
+	hint := "Tab next · Enter start · ctrl+s start (from " + goalLabel + ") · Esc cancel"
 	if d.creating {
 		hint = "creating…"
 	}
@@ -429,4 +487,21 @@ func (d *workflowDialog) View() string {
 		return box
 	}
 	return centerInScreen(box, d.width, d.height)
+}
+
+// addWhereRows adds the rows that say where a review, code or writing
+// workflow works: the project, its target and, for code, the check.
+func (d *workflowDialog) addWhereRows(add func(workflowDialogField, string), row func(workflowDialogField, string, string) string,
+	in func(workflowDialogField) string) {
+	add(wfFieldProject, row(wfFieldProject, "Project", in(wfFieldProject)))
+	if d.kind.Family == workflow.FamilyWriting {
+		add(wfFieldTarget, row(wfFieldTarget, "Manuscript", in(wfFieldTarget)))
+		add(wfFieldRules, row(wfFieldRules, "Rules", in(wfFieldRules)))
+		add(wfFieldMaterials, row(wfFieldMaterials, "Materials", in(wfFieldMaterials)))
+	} else {
+		add(wfFieldTarget, row(wfFieldTarget, "Target", in(wfFieldTarget)))
+	}
+	if d.kind.Family == workflow.FamilyCode {
+		add(wfFieldCheck, row(wfFieldCheck, "Check", in(wfFieldCheck)))
+	}
 }

@@ -87,7 +87,7 @@ func (c *Controller) BuildReport(id string) (Report, error) {
 	if IsCatalogKind(t.Kind) {
 		r.Kind = t.Kind
 	}
-	if IsReviewKind(t.Kind) || IsWritingKind(t.Kind) {
+	if RunsSteps(t.Kind) {
 		r.ResultFile = c.ResultPath(w)
 	}
 	for _, a := range atts {
@@ -110,9 +110,12 @@ func (c *Controller) BuildReport(id string) (Report, error) {
 func (r Report) Markdown() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Workflow %s — %s\n\n", r.WorkflowID, r.Title)
-	if r.BaseCommit == "" && IsReviewKind(r.Kind) {
+	switch {
+	case !KindNeeds(r.Kind).Git:
+		fmt.Fprintf(&b, "- Directory: `%s` (%s needs no repository)\n", r.Repo, r.Kind)
+	case r.BaseCommit == "" && IsReviewKind(r.Kind):
 		fmt.Fprintf(&b, "- Repository: `%s`, subject: %s (reviewed as it is, no diff)\n", r.Repo, ReviewSubject(r.Target))
-	} else {
+	default:
 		fmt.Fprintf(&b, "- Repository: `%s`, target `%s`, base `%s`\n", r.Repo, r.Target, short(r.BaseCommit))
 	}
 	fmt.Fprintf(&b, "- State: **%s** (phase %s)", r.State, r.Phase)
@@ -127,7 +130,7 @@ func (r Report) Markdown() string {
 		fmt.Fprintf(&b, "- Result: `%s` on branch `%s` (local; not merged into %s, not pushed)\n", short(r.ResultCommit), r.ResultBranch, r.Target)
 	}
 	k, builtIn := LookupKind(r.Kind)
-	review := builtIn && !k.Code
+	review := builtIn && k.Family != FamilyCode
 	switch {
 	case review:
 		fmt.Fprintf(&b, "- Workflow: %s (%s); result: `%s`\n\n", k.Title, k.ID, r.ResultFile)
@@ -191,6 +194,12 @@ func (r Report) Markdown() string {
 		b.WriteString("\n")
 	}
 	b.WriteString("## Limits\n\n")
+	if builtIn && k.Family == FamilyResearch {
+		b.WriteString("- Each researcher's independence and the neutral first wave are kept by the prompts and by what each agent is given, not by a sandbox.\n")
+		b.WriteString("- The answer is only as good as the sources the agents could reach; result.json says which were unavailable or denied.\n")
+		b.WriteString("- The audit checks the delivered version of the answer; an audit that did not pass is marked as such, never counted as verification.\n")
+		return b.String()
+	}
 	if review {
 		b.WriteString("- The reviewers' independence and the neutral register are kept by the prompts and by what each agent is given, not by a sandbox.\n")
 		b.WriteString("- No finding is not proof of the absence of defects; an incomplete review is marked as such.\n")

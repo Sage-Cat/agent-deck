@@ -2,6 +2,7 @@ package main
 
 import (
 	"flag"
+	"slices"
 	"strings"
 	"testing"
 
@@ -30,6 +31,21 @@ func TestWorkflowChildEnv_DropsControllerIdentity(t *testing.T) {
 	}
 	if !kept {
 		t.Error("child env dropped an unrelated variable")
+	}
+}
+
+// Nor does it inherit an API credential of the controller: it would bill
+// another account, and no launch setting the workflow recorded names it.
+func TestWorkflowChildEnv_DropsCredentials(t *testing.T) {
+	credentials := []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN",
+		"OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN"}
+	for _, name := range credentials {
+		t.Setenv(name, "sk-test")
+	}
+	for _, kv := range workflow.ChildEnv() {
+		if name, _, _ := strings.Cut(kv, "="); slices.Contains(credentials, name) {
+			t.Errorf("child env keeps %s", name)
+		}
 	}
 }
 
