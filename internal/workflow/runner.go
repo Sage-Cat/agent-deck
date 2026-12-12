@@ -110,7 +110,13 @@ type VerificationSummary struct {
 	Checks        []CheckOutcome `json:"checks"`
 	// Survivors names checks whose processes outlived them: the leases of
 	// this verification must stay held until the user releases them.
-	Survivors  []string  `json:"survivors,omitempty"`
+	Survivors []string `json:"survivors,omitempty"`
+	// Restore are the runs of the spec's Restore commands.
+	Restore []CheckOutcome `json:"restore,omitempty"`
+	// Unsettled names what the checks touched and nothing shows to be in
+	// its agreed end state: a Restore command that did not pass or did not
+	// run, a Leave entry of a run that stopped early.
+	Unsettled  []string  `json:"unsettled,omitempty"`
 	StartedAt  time.Time `json:"started_at"`
 	FinishedAt time.Time `json:"finished_at"`
 }
@@ -130,6 +136,12 @@ type CheckRunSpec struct {
 	Manifest   Manifest `json:"manifest"`
 	// KnownBaselineFailures names checks that failed on the base commit.
 	KnownBaselineFailures []string `json:"known_baseline_failures,omitempty"`
+	// Restore run after the checks, whatever their result, once one of them
+	// started: each puts back what the checks changed outside this machine
+	// (a device) and passes only when it has seen that state.
+	Restore []Check `json:"restore,omitempty"`
+	// Leave names what stays as the checks left it, by agreement.
+	Leave []string `json:"leave,omitempty"`
 }
 
 // Artifact file names inside an attempt directory.
@@ -160,18 +172,18 @@ func RunChecks(ctx context.Context, spec CheckRunSpec) (VerificationSummary, err
 		known[n] = true
 	}
 	verdict := VerdictPass
-	ran := 0
+	ran, complete := 0, true
 	for _, c := range spec.Profile.Checks {
 		if !c.RunsIn(spec.Phase) {
 			continue
 		}
 		if ctx.Err() != nil {
-			verdict, sum.Reason = VerdictInconclusive, "verification cancelled"
+			verdict, sum.Reason, complete = VerdictInconclusive, "verification cancelled", false
 			break
 		}
 		ran++
 		if reason := integrity(ctx, spec); reason != "" {
-			verdict, sum.Reason = VerdictInconclusive, reason
+			verdict, sum.Reason, complete = VerdictInconclusive, reason, false
 			break
 		}
 		out, err := runSeries(ctx, spec, c)
@@ -184,19 +196,19 @@ func RunChecks(ctx context.Context, spec CheckRunSpec) (VerificationSummary, err
 		sum.Checks = append(sum.Checks, out)
 		if out.survivors {
 			sum.Survivors = append(sum.Survivors, c.Name)
-			verdict, sum.Reason = VerdictInconclusive, fmt.Sprintf("processes of check %s outlived it; its resources stay leased", c.Name)
+			verdict, sum.Reason, complete = VerdictInconclusive, fmt.Sprintf("processes of check %s outlived it; its resources stay leased", c.Name), false
 			break
 		}
 		if ctx.Err() != nil {
-			verdict, sum.Reason = VerdictInconclusive, "verification cancelled"
+			verdict, sum.Reason, complete = VerdictInconclusive, "verification cancelled", false
 			break
 		}
 		if out.Outcome == OutcomePreflight {
-			verdict, sum.Reason = VerdictWaitInput, fmt.Sprintf("preflight of %s failed: %s", c.Name, out.Reason)
+			verdict, sum.Reason, complete = VerdictWaitInput, fmt.Sprintf("preflight of %s failed: %s", c.Name, out.Reason), false
 			break
 		}
 		if reason := integrity(ctx, spec); reason != "" {
-			verdict, sum.Reason = VerdictInconclusive, reason+" (after "+c.Name+")"
+			verdict, sum.Reason, complete = VerdictInconclusive, reason+" (after "+c.Name+")", false
 			break
 		}
 		switch out.Outcome {
@@ -213,6 +225,12 @@ func RunChecks(ctx context.Context, spec CheckRunSpec) (VerificationSummary, err
 		// No evidence is not a pass.
 		verdict, sum.Reason = VerdictInconclusive, "no check runs in phase "+spec.Phase
 	}
+	if err := settle(ctx, spec, &sum, complete); err != nil {
+		return sum, err
+	}
+	if len(sum.Survivors) > 0 {
+		verdict = VerdictInconclusive
+	}
 	sum.Verdict = verdict
 	sum.FinishedAt = time.Now().UTC()
 	b, err := json.MarshalIndent(sum, "", "  ")
@@ -223,6 +241,44 @@ func RunChecks(ctx context.Context, spec CheckRunSpec) (VerificationSummary, err
 		return sum, fmt.Errorf("writing verification summary: %w", err)
 	}
 	return sum, nil
+}
+
+// settle runs the spec's Restore commands once a check has started, and
+// records what is not shown to be in its agreed end state. Nothing runs
+// after a cancel or while processes of a check still live: what they
+// touched is then unknown and stays unsettled.
+func settle(ctx context.Context, spec CheckRunSpec, sum *VerificationSummary, complete bool) error {
+	started := false
+	for _, out := range sum.Checks {
+		for _, r := range out.Runs {
+			started = started || r.Run > 0
+		}
+	}
+	if !started {
+		return nil
+	}
+	for _, c := range spec.Restore {
+		if ctx.Err() != nil || len(sum.Survivors) > 0 {
+			sum.Unsettled = append(sum.Unsettled, c.Name)
+			continue
+		}
+		out, err := runSeries(ctx, spec, c)
+		if err != nil {
+			return err
+		}
+		sum.Restore = append(sum.Restore, out)
+		if out.survivors {
+			sum.Survivors = append(sum.Survivors, c.Name)
+			sum.Reason = fmt.Sprintf("processes of %s outlived it; its resources stay leased", c.Name)
+		}
+		if out.Outcome != OutcomePass || out.survivors {
+			sum.Unsettled = append(sum.Unsettled, c.Name)
+		}
+	}
+	if !complete {
+		sum.Unsettled = append(sum.Unsettled, spec.Leave...)
+	}
+	return nil
 }
 
 // integrity checks that the checkout is still exactly the candidate and that
@@ -335,9 +391,16 @@ func runOne(ctx context.Context, spec CheckRunSpec, c Check, dir, kind string, r
 		Check: c.Name, Kind: kind, Run: run, Argv: expand(argv, spec, buildDir), Cwd: spec.Worktree,
 		StdoutPath: filepath.Join(runDir, "stdout.log"), StderrPath: filepath.Join(runDir, "stderr.log"),
 	}
+	if c.Outside {
+		r.Cwd = runDir
+	}
 	if ct := c.Container; ct != nil {
 		r.Image, r.Container = ct.Image, containerName(spec, c, kind, run)
 		r.Argv = ct.argv(r.Container, spec, r.Argv)
+	}
+	var report caseReport
+	if kind == "check" {
+		report = newCaseReport(c, spec, buildDir)
 	}
 	stdout, err := os.Create(r.StdoutPath)
 	if err != nil {
@@ -392,7 +455,7 @@ func runOne(ctx context.Context, spec CheckRunSpec, c Check, dir, kind string, r
 		}
 	}
 	if kind == "check" {
-		readCases(&r, c, spec, buildDir)
+		readCases(&r, c, report)
 	}
 	b, err := json.MarshalIndent(r, "", "  ")
 	if err != nil {

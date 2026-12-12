@@ -843,11 +843,17 @@ func (c *Controller) observeVerify(ctx context.Context, w *Workflow, t *Task, at
 }
 
 // verifyReceipts checks that every receipt the summary names exists with
-// the recorded hash and belongs to the attempt.
+// the recorded hash, belongs to the attempt and is of exactly the check and
+// run that name it: one run never counts twice.
 func verifyReceipts(dir string, sum VerificationSummary) error {
-	for _, ch := range sum.Checks {
+	seen := map[string]bool{}
+	for _, ch := range append(append([]CheckOutcome{}, sum.Checks...), sum.Restore...) {
 		for _, r := range ch.Runs {
 			path := filepath.Join(dir, r.Receipt)
+			if seen[path] {
+				return fmt.Errorf("receipt %s is named twice", r.Receipt)
+			}
+			seen[path] = true
 			if rel, err := filepath.Rel(dir, path); err != nil || strings.HasPrefix(rel, "..") {
 				return fmt.Errorf("receipt %s is outside the attempt", r.Receipt)
 			}
@@ -864,6 +870,13 @@ func verifyReceipts(dir string, sum VerificationSummary) error {
 			}
 			if rc.AttemptID != sum.AttemptID || rc.SnapshotID != sum.SnapshotID || rc.Outcome != r.Outcome {
 				return fmt.Errorf("receipt %s does not belong to this run", r.Receipt)
+			}
+			kind := "check"
+			if r.Run == 0 {
+				kind = "preflight"
+			}
+			if rc.Check != ch.Name || rc.Run != r.Run || rc.Kind != kind || rc.ExitCode != r.ExitCode {
+				return fmt.Errorf("receipt %s is of %s %s run %d, not of %s run %d", r.Receipt, rc.Kind, rc.Check, rc.Run, ch.Name, r.Run)
 			}
 			for _, log := range []struct{ path, sum string }{{rc.StdoutPath, rc.StdoutSHA256}, {rc.StderrPath, rc.StderrSHA256}} {
 				if got, err := FileSHA256(log.path); err != nil || got != log.sum {

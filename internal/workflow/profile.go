@@ -67,6 +67,10 @@ type Check struct {
 	// Container runs the check in a fresh container instead of on this
 	// machine. A workflow sets it from its plan; a profile file cannot.
 	Container *Container `toml:"-" json:"container,omitempty"`
+	// Outside runs the check in its own run directory instead of the
+	// checkout: what it prints then comes from elsewhere, not from the code
+	// under test. Set by a workflow, like Container.
+	Outside bool `toml:"-" json:"outside,omitempty"`
 }
 
 var checkNameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)

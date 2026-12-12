@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -103,10 +104,46 @@ func tailLines(path string, n int) []string {
 	return lines
 }
 
+// caseReport is the JUnit file a run is to write, and the file that stood
+// at its path before the run: only a report the run wrote is its evidence.
+type caseReport struct {
+	path   string
+	before os.FileInfo // nil: there was none
+}
+
+// newCaseReport looks at a check's JUnit path before its run. A report an
+// earlier run left in the attempt's own directory is removed; a file
+// anywhere else is not the program's to delete, so it is remembered.
+func newCaseReport(c Check, spec CheckRunSpec, buildDir string) caseReport {
+	if !strings.HasPrefix(c.Cases, casesJUnit) {
+		return caseReport{}
+	}
+	r := caseReport{path: expand([]string{strings.TrimPrefix(c.Cases, casesJUnit)}, spec, buildDir)[0]}
+	fi, err := os.Stat(r.path)
+	if err != nil {
+		return r
+	}
+	if rel, err := filepath.Rel(spec.Artifacts, r.path); err == nil && filepath.IsLocal(rel) && os.Remove(r.path) == nil {
+		return r
+	}
+	r.before = fi
+	return r
+}
+
+// cases reads the report, which the run must have written.
+func (r caseReport) cases() ([]CaseResult, error) {
+	if r.before != nil {
+		if fi, err := os.Stat(r.path); err == nil && os.SameFile(fi, r.before) && fi.Size() == r.before.Size() && fi.ModTime().Equal(r.before.ModTime()) {
+			return nil, fmt.Errorf("the JUnit report %s was there before the run, which did not write it", r.path)
+		}
+	}
+	return junitCases(r.path)
+}
+
 // readCases fills a receipt's case list and failure signature from the
 // run's output, the way the check says. It never changes the outcome: the
 // controller compares the cases with the baseline.
-func readCases(r *Receipt, c Check, spec CheckRunSpec, buildDir string) {
+func readCases(r *Receipt, c Check, report caseReport) {
 	if c.Signatures && r.Outcome != OutcomePass {
 		r.Signature = failureSignature(append(tailLines(r.StderrPath, maxSignatureLines/2), tailLines(r.StdoutPath, maxSignatureLines/2)...))
 	}
@@ -115,8 +152,7 @@ func readCases(r *Receipt, c Check, spec CheckRunSpec, buildDir string) {
 	case c.Cases == casesGoTestJSON:
 		r.Cases, err = goTestJSONCases(r.StdoutPath)
 	case strings.HasPrefix(c.Cases, casesJUnit):
-		path := expand([]string{strings.TrimPrefix(c.Cases, casesJUnit)}, spec, buildDir)[0]
-		r.Cases, err = junitCases(path)
+		r.Cases, err = report.cases()
 	default:
 		return
 	}
