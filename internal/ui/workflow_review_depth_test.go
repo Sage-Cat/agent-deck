@@ -127,6 +127,26 @@ func TestWorkflowReviewDepthChangePicker(t *testing.T) {
 	}
 }
 
+// assertFormShows checks that the form gives the price and the agents of one
+// configuration, once and together, and nothing that only the other has. A
+// value that is no depth (want "") has neither.
+func assertFormShows(t *testing.T, d *workflowDialog, typed, want string) {
+	t.Helper()
+	view := depthScreen(d.View())
+	own, _ := workflow.LookupKind(want)
+	if block := own.Price + " " + own.Agents(); want != "" && strings.Count(view, block) != 1 {
+		t.Errorf("with %q typed the form does not show %q once: %s", typed, block, view)
+	}
+	for _, id := range []string{"review", "review-deep"} {
+		k, _ := workflow.LookupKind(id)
+		for _, s := range append(strings.Split(k.Agents(), ", "), k.Price) {
+			if !strings.Contains(own.Price+" "+own.Agents(), s) && strings.Contains(view, s) {
+				t.Errorf("with %q typed the form shows %q of %s: %s", typed, s, id, view)
+			}
+		}
+	}
+}
+
 func TestWorkflowReviewDepthChangeForm(t *testing.T) {
 	for _, tc := range []struct{ name, input, want string }{
 		{"default", "", "review"}, {"regular", " REGULAR ", "review"}, {"deep", "deep", "review-deep"}, {"mixed", " dEeP ", "review-deep"}, {"invalid", "extra", ""},
@@ -164,15 +184,16 @@ func TestWorkflowReviewDepthChangeForm(t *testing.T) {
 			wfTypeInto(d, wfFieldProject, repo)
 			wfTypeInto(d, wfFieldGoal, "Inspect the change")
 			d.setFocus(index)
-			p.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(tc.input)})
-			view := depthScreen(d.View())
-			if tc.want == "" {
-				for _, id := range []string{"review", "review-deep"} {
-					k, _ := workflow.LookupKind(id)
-					if strings.Contains(view, k.Price) || strings.Contains(view, k.Agents()) {
-						t.Errorf("invalid depth displays %s configuration", id)
-					}
+			// The same form follows every change of the field.
+			for _, typed := range [][2]string{{"", "review"}, {"deep", "review-deep"}, {"regular", "review"}, {"extra", ""}, {"deep", "review-deep"}, {tc.input, tc.want}} {
+				p.Update(tea.KeyMsg{Type: tea.KeyCtrlU})
+				p.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(typed[0])})
+				if got := d.input(wfFieldDepth).Value(); got != typed[0] {
+					t.Fatalf("typed %q, the field holds %q", typed[0], got)
 				}
+				assertFormShows(t, d, typed[0], typed[1])
+			}
+			if tc.want == "" {
 				_, cmd := p.Update(tea.KeyMsg{Type: tea.KeyCtrlS})
 				if cmd != nil || p.dialog == nil || len(src.created) != 0 {
 					t.Fatal("invalid depth submitted")
@@ -183,18 +204,15 @@ func TestWorkflowReviewDepthChangeForm(t *testing.T) {
 						t.Errorf("form error lacks %s: %s", w, msg)
 					}
 				}
+				assertFormShows(t, p.dialog, tc.input, "")
 				return
 			}
 			k, _ := workflow.LookupKind(tc.want)
-			for _, s := range append(strings.Split(k.Agents(), ", "), k.Price) {
-				if !strings.Contains(view, s) {
-					t.Errorf("form lacks %s: %s", s, view)
-				}
-			}
 			_, cmd := p.Update(tea.KeyMsg{Type: tea.KeyCtrlS})
 			if cmd == nil {
 				t.Fatal("submit returned no command")
 			}
+			assertFormShows(t, d, tc.input, tc.want)
 			cmd()
 			if len(src.created) != 1 {
 				t.Fatalf("form created %d workflows", len(src.created))
@@ -229,18 +247,7 @@ func TestWorkflowReviewDepthStoredRows(t *testing.T) {
 				db := openTempWorkflowDB(t, dir)
 				c := workflow.NewController(db, dir, "test", "agent-deck")
 				c.Sessions = idleSessions{}
-				phase := "running"
-				if state == "ready_for_user" {
-					phase = "done"
-				}
-				reviewfixture.Load(t, db.DB(), id, phase, "wfexample", c.Root, t.TempDir(), "base", "head")
-				st := state
-				if st == "paused" {
-					st = "active"
-				}
-				if _, err := db.DB().Exec("UPDATE wf_workflows SET state=?,paused=? WHERE id=?", st, state == "paused", "wfexample"); err != nil {
-					t.Fatal(err)
-				}
+				reviewfixture.Load(t, db.DB(), id, reviewfixture.States[state], "wfexample", c.Root, t.TempDir(), "base", "head")
 				v, err := c.Load("wfexample")
 				if err != nil {
 					t.Fatal(err)
@@ -251,9 +258,18 @@ func TestWorkflowReviewDepthStoredRows(t *testing.T) {
 					t.Errorf("wrong stored row: %s", head)
 				}
 				block := depthScreen(strings.Join(workflowBlockLines(v, workflowDetail{}, 180), "\n"))
-				for _, a := range v.Running {
-					if !strings.Contains(block, workflow.ModelName(a.Assignment.Model)) {
-						t.Errorf("stored block lacks %s: %s", a.Assignment.Model, block)
+				shown := map[string]string{"active": "running · review", "paused": "paused · review", "blocked": "blocked · report",
+					"waiting_input": "waiting for you · arbitrate", "ready_for_user": "ready for you", "cancelled": "cancelled"}[state]
+				if !strings.HasSuffix(strings.TrimSpace(head), " "+shown) {
+					t.Errorf("stored row does not end with %q: %s", shown, head)
+				}
+				if state != "ready_for_user" && !strings.Contains(block, v.Workflow.Reason) {
+					t.Errorf("stored block lacks the reason %q: %s", v.Workflow.Reason, block)
+				}
+				for _, a := range v.Attempts {
+					step := fmt.Sprintf("%s (%s) · %s", workflow.ModelName(a.Assignment.Model), a.Assignment.Effort, a.SessionTitle)
+					if !a.ExecState.Terminal() && !strings.Contains(block, step) {
+						t.Errorf("stored block lacks the step %q: %s", step, block)
 					}
 				}
 				if v.Task.SpecVersion != 1 || strings.Contains(v.Task.SpecJSON, `"depth"`) || !slices.Contains([]string{"review", "review-deep"}, v.Task.Kind) {
