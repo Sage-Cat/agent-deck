@@ -132,15 +132,23 @@ func dockerCheck(name, cond string, gates ...string) PlanCheck {
 		Cases: casesGoTestJSON, Criteria: []string{"AC1"}, Environment: "docker", Image: testImage, FailExitCodes: []int{1}}
 }
 
-// hardwarePlan adds a required device suite on dut:a: its preflight, and a
-// check that prints the build the device runs. extra edits the device check.
-func hardwarePlan(p *TestPlan, script string) {
-	p.Checks = append(p.Checks, PlanCheck{Name: "device", Argv: []string{"sh", "-c", script}, Gates: []string{GateDevice},
-		Resources: []string{"dut:a"}, Preflight: []string{"true"}, Identity: true, Criteria: []string{"AC1"}, Environment: "device",
+// hardwarePlan adds a required device suite on dut:a, which the file lab
+// plays: its check installs the candidate there and runs script, the
+// identity command reads the build from it and the restore command removes
+// it.
+func hardwarePlan(p *TestPlan, lab, script string) {
+	p.Checks = append(p.Checks, PlanCheck{Name: "device", Argv: []string{"sh", "-c", "echo {candidate} > " + lab + "; " + script}, Gates: []string{GateDevice},
+		Resources: []string{"dut:a"}, Preflight: []string{"true"}, Criteria: []string{"AC1"}, Environment: "device",
 		Cases:         casesGoTestJSON,
 		FailExitCodes: []int{1}})
 	p.Coverage[0].Checks = append(p.Coverage[0].Checks, "device")
-	p.Hardware = HardwarePlan{Required: true, Reason: "the store runs on the router", Targets: []DeviceTarget{{Name: "a", Resource: "dut:a"}}}
+	p.Hardware = HardwarePlan{Required: true, Reason: "the store runs on the router", Targets: []DeviceTarget{labTarget("a", lab)}}
+}
+
+// labTarget is a target the file lab plays.
+func labTarget(name, lab string) DeviceTarget {
+	return DeviceTarget{Name: name, Resource: "dut:" + name, Access: lab, Identity: []string{"sh", "-c", "echo RUNNING_BUILD=$(cat " + lab + ")"},
+		Restore: []string{"sh", "-c", "rm -f " + lab + " && test ! -e " + lab}}
 }
 
 // 12.7: a failed full suite keeps the devices untouched; a device failure
@@ -151,7 +159,7 @@ func TestRefactoring_12_7_FullSuiteFailureKeepsDevicesUntouched(t *testing.T) {
 	sentinel := filepath.Join(t.TempDir(), "full-fails")
 	crew.plan = func(p *TestPlan) {
 		p.Checks = append(p.Checks, dockerCheck("full", "test ! -f "+sentinel, GateBaseline, GateFinal))
-		hardwarePlan(p, deviceOK)
+		hardwarePlan(p, crew.lab, deviceOK)
 	}
 	crew.audit = func(r *RefactorAuditReport, a *Attempt, n int) {
 		if n == 1 {
@@ -239,7 +247,7 @@ func TestRefactoring_12_7_DeviceFailureGoesThroughFullRevalidation(t *testing.T)
 	h, crew := newRefactorHarness(t)
 	sentinel := filepath.Join(t.TempDir(), "device-fails")
 	crew.plan = func(p *TestPlan) {
-		hardwarePlan(p, "if test -f "+sentinel+`; then echo RUNNING_BUILD={candidate}; echo '{"Action":"fail","Package":"dut","Test":"TestLink"}'; exit 1; fi; `+deviceOK)
+		hardwarePlan(p, crew.lab, "if test -f "+sentinel+`; then echo '{"Action":"fail","Package":"dut","Test":"TestLink"}'; exit 1; fi; `+deviceOK)
 	}
 	crew.device = func(r *RefactorDevicePlanReport, n int) {
 		if n == 1 {
@@ -257,6 +265,12 @@ func TestRefactoring_12_7_DeviceFailureGoesThroughFullRevalidation(t *testing.T)
 		t.Fatal(err)
 	}
 	w = h.run(w.ID, 400)
+	mustState(t, w, StateWaitingInput) // the repaired commit is another suite to approve
+	reasonHas(t, w, "--gate device")
+	if _, err := h.c.Approve(context.Background(), w.ID, "device"); err != nil {
+		t.Fatal(err)
+	}
+	w = h.run(w.ID, 100)
 	mustState(t, w, StateReady)
 	st := h.refactorState(w.ID)
 	if len(st.Cycles) != 4 || len(st.Integrations) != 2 || st.Integrations[0].Device != "failed" || st.Integrations[1].Device != "passed" {
@@ -302,7 +316,7 @@ func TestRefactoring_12_7_NoHardwareTaskReportsNotApplicable(t *testing.T) {
 // free nothing that may still be in use.
 func TestRefactoring_12_8_LeaseConflictWaits(t *testing.T) {
 	h, crew := newRefactorHarness(t)
-	crew.plan = func(p *TestPlan) { hardwarePlan(p, deviceOK) }
+	crew.plan = func(p *TestPlan) { hardwarePlan(p, crew.lab, deviceOK) }
 	w := h.createRefactoring()
 	w = h.run(w.ID, 300)
 	mustState(t, w, StateWaitingInput)
@@ -332,7 +346,7 @@ func TestRefactoring_12_8_LeaseConflictWaits(t *testing.T) {
 func TestRefactoring_12_8_PreflightFailureWaitsAndFreesTheDevice(t *testing.T) {
 	h, crew := newRefactorHarness(t)
 	crew.plan = func(p *TestPlan) {
-		hardwarePlan(p, deviceOK)
+		hardwarePlan(p, crew.lab, deviceOK)
 		p.Checks[len(p.Checks)-1].Preflight = []string{"false"}
 	}
 	w := h.createRefactoring()
@@ -356,7 +370,7 @@ func TestRefactoring_12_8_PreflightFailureWaitsAndFreesTheDevice(t *testing.T) {
 
 func TestRefactoring_12_8_UnknownDeviceStateKeepsTheLease(t *testing.T) {
 	h, crew := newRefactorHarness(t)
-	crew.plan = func(p *TestPlan) { hardwarePlan(p, deviceOK) }
+	crew.plan = func(p *TestPlan) { hardwarePlan(p, crew.lab, deviceOK) }
 	runner := h.c.RunnerCommand
 	h.c.RunnerCommand = func(p string) string {
 		if b, _ := os.ReadFile(p); strings.Contains(string(b), `"refactoring-device"`) {
@@ -403,7 +417,7 @@ func TestRefactoring_12_8_UnknownDeviceStateKeepsTheLease(t *testing.T) {
 
 func TestRefactoring_12_8_CancelAtTheDeviceGate(t *testing.T) {
 	h, crew := newRefactorHarness(t)
-	crew.plan = func(p *TestPlan) { hardwarePlan(p, deviceOK) }
+	crew.plan = func(p *TestPlan) { hardwarePlan(p, crew.lab, deviceOK) }
 	w := h.createRefactoring()
 	w = h.run(w.ID, 300)
 	mustState(t, w, StateWaitingInput)
@@ -569,7 +583,7 @@ func TestRefactoring_12_10_ExhaustedLimitBlocksAndExtends(t *testing.T) {
 // xhigh, its own account, one persistent lead and fresh reviewers.
 func TestRefactoring_12_11_AttemptsShowIdentityModelAndIsolation(t *testing.T) {
 	h, crew := newRefactorHarness(t)
-	crew.plan = func(p *TestPlan) { hardwarePlan(p, deviceOK) }
+	crew.plan = func(p *TestPlan) { hardwarePlan(p, crew.lab, deviceOK) }
 	crew.review = func(a *Attempt, label string, n int) []RefactorFinding {
 		if label == RefactorReliability && refactorRef(a) == "c2" {
 			return []RefactorFinding{blocking("L1", "a leak on reload")}

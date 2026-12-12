@@ -102,7 +102,7 @@ func TestPlanProblems(t *testing.T) {
 		{"no baseline check", func(ct *AcceptanceContract, p *TestPlan) { p.Checks[0].Gates = []string{GateCycle, GateFinal} }, "not in the baseline"},
 		{"device in docker", func(ct *AcceptanceContract, p *TestPlan) { p.Checks[0].Resources = []string{"dut:a"} }, "outside the device gate"},
 		{"device without preflight", func(ct *AcceptanceContract, p *TestPlan) {
-			hardwarePlan(p, "true")
+			hardwarePlan(p, "/lab/a", "true")
 			p.Checks[1].Preflight = nil
 		}, "needs the leased resources and a preflight"},
 		{"hardware unexplained", func(ct *AcceptanceContract, p *TestPlan) { p.Hardware.Reason = "" }, "give the reason"},

@@ -46,9 +46,11 @@ type refactorCrew struct {
 	silent map[string]int
 	// leadBlocked makes the lead's next step of this phase ask the user.
 	leadBlocked map[Phase]string
-	runs        map[string]int
-	prompts     map[string]string
-	seen        []string
+	// lab is the simulated device: the file holds the build it runs.
+	lab     string
+	runs    map[string]int
+	prompts map[string]string
+	seen    []string
 	// runtimeLog has a line per container run: image, workdir, command.
 	runtimeLog string
 }
@@ -81,9 +83,8 @@ cd "$dir" || exit 125
 exec "$@"
 `
 
-// deviceOK is a device check's output: the build the device reports and
-// one passing case.
-const deviceOK = `{ echo RUNNING_BUILD={candidate}; echo '{"Action":"pass","Package":"dut","Test":"TestLink"}'; }`
+// deviceOK is a device check's output: one passing case.
+const deviceOK = `echo '{"Action":"pass","Package":"dut","Test":"TestLink"}'`
 
 // refactorGoal and refactorDone are kept verbatim by the contract.
 const (
@@ -118,7 +119,7 @@ func newRefactorHarness(t *testing.T) (*harness, *refactorCrew) {
 	h.c.TurnGrace = time.Nanosecond
 	bin := t.TempDir()
 	crew := &refactorCrew{t: t, c: h.c, silent: map[string]int{}, leadBlocked: map[Phase]string{}, runs: map[string]int{}, prompts: map[string]string{},
-		runtimeLog: filepath.Join(bin, "runtime.log")}
+		runtimeLog: filepath.Join(bin, "runtime.log"), lab: filepath.Join(t.TempDir(), "dut-a")}
 	h.c.ContainerRuntime = filepath.Join(bin, "fake-runtime")
 	writeT(t, h.c.ContainerRuntime, strings.ReplaceAll(fakeRuntime, "LOG", crew.runtimeLog))
 	if err := os.Chmod(h.c.ContainerRuntime, 0o755); err != nil {

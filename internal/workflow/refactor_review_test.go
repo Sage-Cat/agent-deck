@@ -142,12 +142,12 @@ func TestRefactoring_DeviceCriterionNeedsTheDeviceGate(t *testing.T) {
 	}
 }
 
-// The device suite runs on the integrated commit only when the device
-// reports exactly that build on its RUNNING_BUILD line.
+// The device suite counts only when the device itself reports the
+// candidate's build: what a check prints about it proves nothing.
 func TestRefactoring_DeviceMustReportTheRunningBuild(t *testing.T) {
 	h, crew := newRefactorHarness(t)
 	crew.plan = func(p *TestPlan) {
-		hardwarePlan(p, `printf 'expected build %s\nreported build stale-firmware\n' '{candidate}'; echo '{"Action":"pass","Package":"dut","Test":"TestLink"}'`)
+		hardwarePlan(p, crew.lab, `echo fedcba9876543210 > `+crew.lab+`; echo RUNNING_BUILD={candidate}; `+deviceOK)
 	}
 	w := h.createRefactoring()
 	w = h.run(w.ID, 300)
@@ -166,10 +166,12 @@ func TestRefactoring_DeviceTargetsAreLeased(t *testing.T) {
 	h, crew := newRefactorHarness(t)
 	marker := filepath.Join(t.TempDir(), "device-command-ran")
 	crew.plan = func(p *TestPlan) {
-		hardwarePlan(p, `touch "$1"; `+deviceOK)
+		hardwarePlan(p, crew.lab, `touch "$1"; `+deviceOK)
 		c := &p.Checks[len(p.Checks)-1]
 		c.Argv = append(c.Argv, "fixture", marker)
-		p.Hardware.Targets = append(p.Hardware.Targets, DeviceTarget{Name: "b", Resource: "dut:b"})
+		b := labTarget("b", crew.lab)
+		b.Restore, b.Leave = nil, "dut:b is the same device under its second name"
+		p.Hardware.Targets = append(p.Hardware.Targets, b)
 	}
 	w := h.createRefactoring()
 	w = h.run(w.ID, 300)
@@ -201,7 +203,7 @@ func TestRefactoring_DeviceTransportFailureKeepsTheLease(t *testing.T) {
 	h, crew := newRefactorHarness(t)
 	lost := filepath.Join(t.TempDir(), "lost-once")
 	crew.plan = func(p *TestPlan) {
-		hardwarePlan(p, "if [ -f "+lost+" ]; then "+deviceOK+"; else touch "+lost+"; exit 255; fi")
+		hardwarePlan(p, crew.lab, "if [ -f "+lost+" ]; then "+deviceOK+"; else touch "+lost+"; exit 255; fi")
 	}
 	w := h.createRefactoring()
 	w = h.run(w.ID, 300)
@@ -384,8 +386,8 @@ func TestRunChecks_ContainerIsRemovedAndRuntimeFailuresAreInfra(t *testing.T) {
 // SIGTERM, 137 for SIGKILL) ended before the suite could give a verdict:
 // its partial output is not a regression and the lead gets no repair for
 // it. A crash stays a product failure, a plan that names the code as a
-// product failure is obeyed, and a check run on this machine keeps the
-// exit-code rule of every other workflow.
+// product failure is obeyed, and a check run on this machine follows the
+// same rule.
 func TestRunChecks_ContainerEndedBySignalIsNoProductVerdict(t *testing.T) {
 	repo := newRepo(t)
 	head := gitT(t, repo, "rev-parse", "HEAD")
@@ -430,7 +432,7 @@ func TestRunChecks_ContainerEndedBySignalIsNoProductVerdict(t *testing.T) {
 	if sum, _ := run(Check{Name: "named", Argv: exit("137"), Timeout: "30s", Container: ct, FailExitCodes: []int{137}}); sum.Checks[0].Outcome != OutcomeFail {
 		t.Fatalf("a plan that names 137 a product failure: %s", sum.Checks[0].Outcome)
 	}
-	if sum, _ := run(Check{Name: "host", Argv: exit("143"), Timeout: "30s"}); sum.Checks[0].Outcome != OutcomeFail {
+	if sum, _ := run(Check{Name: "host", Argv: exit("143"), Timeout: "30s"}); sum.Checks[0].Outcome != OutcomeInfra {
 		t.Fatalf("a check on this machine ended with 143: %s", sum.Checks[0].Outcome)
 	}
 
@@ -450,21 +452,43 @@ func TestRunChecks_ContainerEndedBySignalIsNoProductVerdict(t *testing.T) {
 	}
 }
 
-// A device gate without a check that proves the running build is refused:
-// otherwise the device suite could pass on an old build.
-func TestRefactoring_DeviceGateNeedsAnIdentityCheck(t *testing.T) {
-	w := &Workflow{Goal: refactorGoal, DoneWhen: refactorDone}
-	ct, p := defaultContract(w), defaultPlan()
-	hardwarePlan(&p, deviceOK)
-	if probs := planProblems(w, ct, p, nil); len(probs) != 0 {
+// A device target says how the program asks it for its build, from the
+// device alone, and how the suite leaves it.
+func TestRefactoring_DeviceTargetsProveTheirBuildAndEnd(t *testing.T) {
+	w := &Workflow{ID: "wf12345678", RepoPath: "/src/store", Goal: refactorGoal, DoneWhen: refactorDone}
+	plan := func(edit func(p *TestPlan, d *DeviceTarget)) []string {
+		ct, p := defaultContract(w), defaultPlan()
+		hardwarePlan(&p, "/lab/a", deviceOK)
+		edit(&p, &p.Hardware.Targets[0])
+		return planProblems(w, ct, p, nil)
+	}
+	if probs := plan(func(*TestPlan, *DeviceTarget) {}); len(probs) != 0 {
 		t.Fatalf("the device fixture is refused: %v", probs)
 	}
-	p.Checks[1].Identity = false
-	found := false
-	for _, x := range planProblems(w, ct, p, nil) {
-		found = found || strings.Contains(x, "no check of the device gate proves the build")
-	}
-	if !found {
-		t.Fatalf("a device gate without an identity check was accepted: %v", planProblems(w, ct, p, nil))
+	for _, tt := range []struct {
+		name string
+		edit func(p *TestPlan, d *DeviceTarget)
+		want string
+	}{
+		{"no identity command", func(_ *TestPlan, d *DeviceTarget) { d.Identity = nil }, "a has no identity command"},
+		{"no address", func(_ *TestPlan, d *DeviceTarget) { d.Access = "" }, "does not say how it is reached"},
+		{"another device is asked", func(_ *TestPlan, d *DeviceTarget) { d.Access = "/lab/b" }, "does not name /lab/b"},
+		{"the candidate is echoed", func(_ *TestPlan, d *DeviceTarget) {
+			d.Identity = []string{"sh", "-c", "echo /lab/a; echo RUNNING_BUILD={candidate}"}
+		}, "uses {candidate}"},
+		{"the checkout is asked", func(_ *TestPlan, d *DeviceTarget) {
+			d.Identity = []string{"sh", "-c", "echo /lab/a; git -C {worktree} rev-parse HEAD"}
+		}, "uses {worktree}"},
+		{"the repository is asked", func(_ *TestPlan, d *DeviceTarget) {
+			d.Identity = []string{"sh", "-c", "echo /lab/a; git -C /src/store rev-parse HEAD"}
+		}, "uses /src/store"},
+		{"a check claims the identity", func(p *TestPlan, _ *DeviceTarget) { p.Checks[1].Identity = true }, "check device sets identity"},
+		{"a check takes the program's name", func(p *TestPlan, _ *DeviceTarget) { p.Checks[0].Name = "restore-a" }, "a target's own command"},
+		{"no end state", func(_ *TestPlan, d *DeviceTarget) { d.Restore = nil }, "either a restore command or the reason"},
+		{"two end states", func(_ *TestPlan, d *DeviceTarget) { d.Leave = "it may stay" }, "either a restore command or the reason"},
+	} {
+		if probs := strings.Join(plan(tt.edit), "; "); !strings.Contains(probs, tt.want) {
+			t.Errorf("%s: problems %q do not say %q", tt.name, probs, tt.want)
+		}
 	}
 }
