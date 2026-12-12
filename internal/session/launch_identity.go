@@ -31,21 +31,41 @@ var launchIdentityEnv = map[string]bool{
 	"ANTHROPIC_AUTH_TOKEN":            true,
 	"CLAUDE_CODE_OAUTH_TOKEN":         true,
 	"OPENAI_API_KEY":                  true,
+	"CODEX_API_KEY":                   true,
+	"CODEX_ACCESS_TOKEN":              true,
 }
 
-// launchVar tells whether key picks the account of a tool session, and
-// whether it is a credential: CLAUDE_* and ANTHROPIC_* for Claude,
-// CODEX_HOME and OPENAI_* for Codex, AGENTDECK_ACCOUNT for both.
-func launchVar(tool, key string) (credential, ok bool) {
-	credential, ok = launchIdentityEnv[key]
-	switch {
-	case !ok || key == "AGENTDECK_ACCOUNT":
-	case strings.HasPrefix(key, "CLAUDE_") || strings.HasPrefix(key, "ANTHROPIC_"):
-		ok = IsClaudeCompatible(tool)
-	default:
-		ok = IsCodexCompatible(tool)
+// toolLaunchVars are the variables that pick the account of any session of
+// tool, each with whether it is a credential: CLAUDE_* and ANTHROPIC_* for
+// Claude, CODEX_* and OPENAI_* for Codex, AGENTDECK_ACCOUNT for both.
+func toolLaunchVars(tool string) map[string]bool {
+	out := map[string]bool{}
+	for key, credential := range launchIdentityEnv {
+		ok := key == "AGENTDECK_ACCOUNT"
+		if !ok {
+			if strings.HasPrefix(key, "CLAUDE_") || strings.HasPrefix(key, "ANTHROPIC_") {
+				ok = IsClaudeCompatible(tool)
+			} else {
+				ok = IsCodexCompatible(tool)
+			}
+		}
+		if ok {
+			out[key] = credential
+		}
 	}
-	return credential, ok
+	return out
+}
+
+// launchVars are the toolLaunchVars of tool and, for Codex in home, the
+// variables its provider takes its credentials from.
+func launchVars(tool, home string) map[string]bool {
+	out := toolLaunchVars(tool)
+	if IsCodexCompatible(tool) {
+		for _, key := range codexProviderVars(home) {
+			out[key] = true
+		}
+	}
+	return out
 }
 
 // Keys of NewSessionLaunchIdentity besides the variables of the env
@@ -55,11 +75,14 @@ const (
 	LaunchConfigDir = "config_dir"
 	LaunchCommand   = "command"
 	// LaunchConfigFiles marks an identity that holds what the config dir's
-	// files pick (ConfigFileIdentity) and its credentials as digests, with
-	// the value LaunchRecorded. One recorded before has another value, or
-	// none, and lacks some of it.
+	// files pick (ConfigFileIdentity), their API keys included, and its
+	// credentials as digests, with the value LaunchRecorded. One recorded
+	// before has another value, or none, and lacks some of it.
 	LaunchConfigFiles = "config_files"
-	LaunchRecorded    = "digests"
+	LaunchRecorded    = "digests+keys"
+	// LaunchRecordedNoKeys is the mark of an identity that holds all of it
+	// but the settings LaunchKeySettings names.
+	LaunchRecordedNoKeys = "digests"
 )
 
 // loginDirVars are the variables that name the directory a tool keeps its
@@ -86,15 +109,16 @@ var loginDirVars = map[string][]string{
 //   - one key per account variable that an env layer of the launch sets
 //     (the command's own assignments, the tool's env_file, a Claude
 //     group's env, [shell].env_files and [shell].init_script, and Claude's
-//     managed settings), naming the variable and the layer. A path or a
+//     managed settings), naming the variable and the layer, the variables
+//     Codex's provider takes its credentials from among them. A path or a
 //     flag is kept as it is; a URL and a credential (a "secret:" reference
 //     too) are kept as a digest;
 //   - what in the config dir picks the provider and the account: Codex's
 //     model_provider and profile, the provider's definition, the login
-//     methods config.toml forces and the login in auth.json; Claude's
-//     login in .claude.json and the key helper and login method its
-//     managed settings force. An account id, a key helper and a credential
-//     in a provider's definition are digests.
+//     methods config.toml forces, the login in auth.json and the variables
+//     of its .env; Claude's login in .claude.json and the key helper and
+//     login method its managed settings force. An account id, an API key, a
+//     key helper and a credential in a provider's definition are digests.
 //
 // Nil for any other tool. Nothing in it is a secret.
 func NewSessionLaunchIdentity(tool, account, group string) map[string]string {
@@ -102,52 +126,55 @@ func NewSessionLaunchIdentity(tool, account, group string) map[string]string {
 	cfg, _ := LoadUserConfig()
 	inst := &Instance{Tool: tool, GroupPath: group, Account: account}
 	out := map[string]string{}
+	var vars map[string]bool
 	switch {
 	case IsClaudeCompatible(tool):
+		vars = launchVars(tool, "")
 		command := GetClaudeCommandForInstance(inst)
-		out[LaunchCommand] = RedactLaunchText(command)
+		out[LaunchCommand] = redactLaunchVars(command, vars)
 		dir := commandEnvValue(command, "CLAUDE_CONFIG_DIR")
 		if dir == "" {
 			dir = NewSessionClaudeConfigDirForAccount(group, account)
 		}
 		out[LaunchConfigDir] = dir
-		addEnvMapIdentity(out, tool, "the command", commandAssignments(command))
+		addEnvMapIdentity(out, vars, "the command", commandAssignments(command))
 		if account == "" && cfg != nil {
 			acct, _ := ResolveNewSessionAccountWithoutEnv(cfg, "claude", group)
 			out[LaunchAccount] = acct
 		}
 		if cfg != nil {
-			addEnvMapIdentity(out, tool, fmt.Sprintf("the env of group %q", group), cfg.GetGroupClaudeEnv(group))
+			addEnvMapIdentity(out, vars, fmt.Sprintf("the env of group %q", group), cfg.GetGroupClaudeEnv(group))
 		}
-		addClaudeLoginIdentity(out, tool, dir)
+		addClaudeLoginIdentity(out, vars, dir)
 		out[LaunchConfigFiles] = LaunchRecorded
 	case IsCodexCompatible(tool):
 		command := GetCodexCommand()
-		out[LaunchCommand] = RedactLaunchText(command)
 		home := codexHomeFromCommand(command)
 		if home == "" {
 			home = NewSessionCodexHome(account)
 		}
 		out[LaunchConfigDir] = home
-		addEnvMapIdentity(out, tool, "the command", commandAssignments(command))
-		addCodexHomeIdentity(out, home)
+		vars = launchVars(tool, home)
+		out[LaunchCommand] = redactLaunchVars(command, vars)
+		addEnvMapIdentity(out, vars, "the command", commandAssignments(command))
+		addCodexHomeIdentity(out, vars, home)
 		out[LaunchConfigFiles] = LaunchRecorded
 	default:
 		return nil
 	}
 	if f := strings.TrimSpace(inst.getToolEnvFile()); f != "" {
-		addEnvFileIdentity(out, tool, "env_file", f)
+		addEnvFileIdentity(out, vars, "env_file", f)
 	}
 	if cfg != nil {
 		for _, f := range cfg.Shell.EnvFiles {
-			addEnvFileIdentity(out, tool, "[shell].env_files", f)
+			addEnvFileIdentity(out, vars, "[shell].env_files", f)
 		}
 		if s := strings.TrimSpace(cfg.Shell.InitScript); s != "" {
 			if isFilePath(s) {
-				addEnvFileIdentity(out, tool, "[shell].init_script", s)
+				addEnvFileIdentity(out, vars, "[shell].init_script", s)
 			} else {
-				out["[shell].init_script"] = RedactLaunchText(s)
-				addEnvLinesIdentity(out, tool, s, func(k string) string { return k + " in [shell].init_script" })
+				out["[shell].init_script"] = redactLaunchVars(s, vars)
+				addEnvLinesIdentity(out, vars, s, func(k string) string { return k + " in [shell].init_script" })
 			}
 		}
 	}
@@ -158,6 +185,18 @@ func NewSessionLaunchIdentity(tool, account, group string) map[string]string {
 // of secret-shaped variables and options replaced, safe to store and show.
 func RedactLaunchText(s string) string {
 	return redactSpawnFailureDiagnostic(s)
+}
+
+// redactLaunchVars is RedactLaunchText with the values of the credentials
+// among vars replaced too: a provider may name any variable for one.
+func redactLaunchVars(s string, vars map[string]bool) string {
+	return shellAssignmentPattern.ReplaceAllStringFunc(RedactLaunchText(s), func(match string) string {
+		parts := shellAssignmentPattern.FindStringSubmatch(match)
+		if len(parts) != 4 || !vars[parts[2]] {
+			return match
+		}
+		return parts[1] + redactedShellValue(parts[3])
+	})
 }
 
 // commandEnvValue is the value a leading assignment of key in command
@@ -188,9 +227,9 @@ func commandAssignments(command string) map[string]string {
 
 // identityValue is how a value of an account variable is recorded: a
 // credential and a URL as a digest, anything else as it is.
-func identityValue(key, value string) string {
+func identityValue(credential bool, key, value string) string {
 	switch {
-	case launchIdentityEnv[key]:
+	case credential:
 		if strings.TrimSpace(value) == "" {
 			return ""
 		}
@@ -202,20 +241,20 @@ func identityValue(key, value string) string {
 	return value
 }
 
-// addEnvMapIdentity records the account variables of tool an inline env
-// map sets. A "secret:" reference counts by the secret it names.
-func addEnvMapIdentity(out map[string]string, tool, layer string, env map[string]string) {
+// addEnvMapIdentity records the account variables (vars, by launchVars) an
+// inline env map sets. A "secret:" reference counts by the secret it names.
+func addEnvMapIdentity(out map[string]string, vars map[string]bool, layer string, env map[string]string) {
 	for k, v := range env {
-		if _, ok := launchVar(tool, k); ok {
-			out[k+" in "+layer] = identityValue(k, v)
+		if credential, ok := vars[k]; ok {
+			out[k+" in "+layer] = identityValue(credential, k, v)
 		}
 	}
 }
 
-// addEnvFileIdentity records the account variables of tool an env file of
-// layer assigns, line by line (KEY=value, export KEY=value). A file that
-// is not there, or a relative path, sets none.
-func addEnvFileIdentity(out map[string]string, tool, layer, path string) {
+// addEnvFileIdentity records the account variables an env file of layer
+// assigns, line by line (KEY=value, export KEY=value). A file that is not
+// there, or a relative path, sets none.
+func addEnvFileIdentity(out map[string]string, vars map[string]bool, layer, path string) {
 	p := ExpandPath(strings.TrimSpace(path))
 	if !filepath.IsAbs(p) {
 		return
@@ -229,12 +268,12 @@ func addEnvFileIdentity(out map[string]string, tool, layer, path string) {
 	if err != nil {
 		return
 	}
-	addEnvLinesIdentity(out, tool, string(b), func(k string) string { return fmt.Sprintf("%s in %s (%s)", k, p, layer) })
+	addEnvLinesIdentity(out, vars, string(b), func(k string) string { return fmt.Sprintf("%s in %s (%s)", k, p, layer) })
 }
 
-// addEnvLinesIdentity records the account variables of tool that the
-// lines of text assign (KEY=value, export KEY=value), each under name(KEY).
-func addEnvLinesIdentity(out map[string]string, tool, text string, name func(string) string) {
+// addEnvLinesIdentity records the account variables that the lines of text
+// assign (KEY=value, export KEY=value), each under name(KEY).
+func addEnvLinesIdentity(out map[string]string, vars map[string]bool, text string, name func(string) string) {
 	sc := bufio.NewScanner(strings.NewReader(text))
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())
@@ -244,7 +283,7 @@ func addEnvLinesIdentity(out map[string]string, tool, text string, name func(str
 			continue
 		}
 		k = strings.TrimSpace(k)
-		credential, known := launchVar(tool, k)
+		credential, known := vars[k]
 		if !known {
 			continue
 		}
@@ -255,7 +294,7 @@ func addEnvLinesIdentity(out map[string]string, tool, text string, name func(str
 		if !credential && !strings.HasSuffix(k, "_URL") {
 			v = ExpandPath(v)
 		}
-		out[name(k)] = identityValue(k, v)
+		out[name(k)] = identityValue(credential, k, v)
 	}
 }
 

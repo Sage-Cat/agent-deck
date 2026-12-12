@@ -443,7 +443,20 @@ func launchMoved(recorded map[string]map[string]string, tool, account, group str
 	// files and the command's or an inline init script's assignments pick,
 	// and holds a credential as "set": it is compared on the rest, and
 	// "set" stands for any value.
+	// The version before this one lacked only some API keys, and is held to
+	// the rest.
 	legacy := was[session.LaunchConfigFiles] != now[session.LaunchConfigFiles]
+	if legacy {
+		for _, k := range session.LaunchKeySettings(tool, now) {
+			delete(now, k)
+		}
+	}
+	if legacy && was[session.LaunchConfigFiles] == session.LaunchRecordedNoKeys {
+		legacy = false
+		delete(now, session.LaunchConfigFiles)
+		was = maps.Clone(was)
+		delete(was, session.LaunchConfigFiles)
+	}
 	if legacy {
 		was = maps.Clone(was)
 		for k := range session.ConfigFileIdentity(tool, now[session.LaunchConfigDir]) {
