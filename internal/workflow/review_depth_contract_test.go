@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -163,8 +164,19 @@ func TestReviewDepthChangeConfiguredCourse(t *testing.T) {
 			if name == "single" {
 				crew.blockPeer = k.Peers[0].Label
 			}
-			if name != "no-checks" {
-				crew.probes = []Probe{{ID: "P1", Question: "which order?", FindingIDs: []string{"F1"}}}
+			// A configuration without a checks agent gets the same request:
+			// the workflow must not start one or lose the review over it.
+			crew.probes = []Probe{{ID: "P1", Question: "which order?", FindingIDs: []string{"F1"}}}
+			h.f.agent = func(f *fakeSessions, s *fakeSession) {
+				a := attemptForSession(t, h.c, s)
+				crew.act(f, s)
+				// Every reviewer covers something of its own.
+				path := filepath.Join(a.ArtifactsDir, ReportFile)
+				if rep, err := ReadPeerReport(path, a); a.Role == RolePeer && err == nil && rep.Status == "done" {
+					label := filepath.Base(a.DispatchKey)
+					rep.Coverage = reviewerCoverage(label)
+					crew.write(path, rep)
+				}
 			}
 			w, err := h.c.Create(context.Background(), depthOptions(t, h.repo, "review", name))
 			if err != nil {
@@ -188,6 +200,16 @@ func TestReviewDepthChangeConfiguredCourse(t *testing.T) {
 				}
 				result = h.run(w.ID, 40)
 			}
+			if name == "no-checks" {
+				if result.State != StateWaitingInput || !strings.Contains(result.Reason, "asks for checks this workflow cannot run") {
+					t.Fatalf("checks nobody can run: %s %s", result.State, result.Reason)
+				}
+				crew.probes = nil
+				if _, err := h.c.Retry(context.Background(), w.ID, RetryOptions{}); err != nil {
+					t.Fatal(err)
+				}
+				result = h.run(w.ID, 40)
+			}
 			if result.State != StateReady {
 				t.Fatalf("state %s: %s", result.State, result.Reason)
 			}
@@ -206,6 +228,7 @@ func TestReviewDepthChangeConfiguredCourse(t *testing.T) {
 			if len(reg.Coverage) != len(k.Peers) || len(reg.Findings) != len(k.Peers) {
 				t.Fatalf("register %+v", reg)
 			}
+			assertRegisterSources(t, h, w.ID, arb.ID, k, reg)
 			claims := map[string]int{}
 			runs := map[string]int{}
 			for _, f := range reg.Findings {
@@ -225,8 +248,8 @@ func TestReviewDepthChangeConfiguredCourse(t *testing.T) {
 						}
 					}
 				}
-				if name == "no-checks" && (a.Role == RoleProbe || a.Role == RoleLead && offersReviewChecks(string(prompt))) {
-					t.Errorf("checks offered or started at %s", a.ID)
+				if name == "no-checks" && (a.Role == RoleProbe || a.Role == RoleLead && len(offeredReviewChecks(string(prompt))) > 0) {
+					t.Errorf("checks offered or started at %s: %q", a.ID, offeredReviewChecks(string(prompt)))
 				}
 			}
 			for _, p := range k.Peers {
@@ -248,22 +271,112 @@ func TestReviewDepthChangeConfiguredCourse(t *testing.T) {
 	}
 }
 
-func offersReviewChecks(prompt string) bool {
-	p := strings.ToLower(prompt)
-	return strings.Contains(p, "only if you ask for targeted checks") || strings.Contains(p, "ask for targeted checks only when") || strings.Contains(p, "if you ask for checks") || strings.Contains(p, `"question": "<one concrete question>"`)
+func reviewerCoverage(label string) Coverage {
+	return Coverage{Checked: "read by " + label, NotChecked: "left by " + label, Assumptions: "assumed by " + label}
 }
 
+// assertRegisterSources checks that the lead sees every reviewer's coverage
+// once, whole and under its own neutral name, and that the history gives
+// each finding and each coverage to the reviewer who wrote it.
+func assertRegisterSources(t *testing.T, h *harness, workflowID, arbitration string, k Kind, reg Register) {
+	t.Helper()
+	events, err := h.c.Store.View().Events(workflowID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sources map[string]struct{ Reviewer, Attempt, Label string }
+	for _, e := range events {
+		if e.Kind == "register" && e.AttemptID == arbitration {
+			sources = nil
+			if err := json.Unmarshal([]byte(e.Detail), &sources); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	focus := map[string]string{}
+	for _, p := range k.Peers {
+		focus[p.Label] = p.Focus
+	}
+	covered := map[string]string{}
+	for _, c := range reg.Coverage {
+		label := sources[c.Reviewer].Label
+		if c.Reviewer == "" || covered[label] != "" || focus[label] == "" || !c.Complete || c.Coverage != reviewerCoverage(label) {
+			t.Errorf("coverage %+v belongs to %q", c, label)
+		}
+		covered[label] = c.Reviewer
+	}
+	if len(covered) != len(k.Peers) {
+		t.Errorf("coverage of %v, want each of %d reviewers", covered, len(k.Peers))
+	}
+	for _, f := range reg.Findings {
+		if src := sources[f.ID]; f.Claim != focus[src.Label] || src.Reviewer != covered[src.Label] {
+			t.Errorf("finding %s %q is attributed to %+v", f.ID, f.Claim, src)
+		}
+	}
+}
+
+var reviewCheckWords = regexp.MustCompile(`(?i)\bprobes?\b|"question"|targeted|\b(ask|asks|asking|asked|request|propose|suggest|want|order)\b[^.]*\bchecks?\b|\bround of checks\b|\btheir answers\b`)
+
+// offeredReviewChecks are the passages of a lead's prompt that speak of
+// checks by another agent.
+func offeredReviewChecks(prompt string) []string { return reviewCheckWords.FindAllString(prompt, -1) }
+
+// Without a checks agent the lead is told to rule and to write the result,
+// and nothing else is added to what it is told anyway.
 func TestReviewDepthChangeNoCheckPrompt(t *testing.T) {
 	k, _ := LookupKind("review")
-	k.Probe = Slot{}
-	for _, phase := range []Phase{PhaseRiskmap, PhaseArbitrate} {
-		b, err := renderKindPrompt(&Attempt{Role: RoleLead, Phase: phase}, kindPromptData{Kind: k})
+	render := func(phase Phase) string {
+		t.Helper()
+		b, err := renderKindPrompt(&Attempt{Role: RoleLead, Phase: phase}, kindPromptData{Kind: k, WorkflowID: "w", AttemptID: "a",
+			Workspace: "ws", ReportPath: "/out/report.json", ResultPath: "/out/result.md", RiskmapPath: "/out/riskmap.md", RegisterPath: "/out/register.json"})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if offersReviewChecks(string(b)) {
-			t.Errorf("%s offers checks with no checks agent", phase)
+		return string(b)
+	}
+	with := render(PhaseRiskmap) + render(PhaseArbitrate)
+	k.Probe = Slot{}
+	for _, phase := range []Phase{PhaseRiskmap, PhaseArbitrate} {
+		prompt := render(phase)
+		if got := offeredReviewChecks(prompt); len(got) > 0 {
+			t.Errorf("%s offers checks with no checks agent: %q", phase, got)
 		}
+		for _, line := range strings.Split(prompt, "\n") {
+			known := strings.Contains(with, line+"\n")
+			if !known && !strings.Contains(line, "final result") && !strings.HasPrefix(strings.TrimSpace(line), `"gaps": `) {
+				t.Errorf("%s adds %q", phase, line)
+			}
+		}
+	}
+	prompt := render(PhaseArbitrate)
+	told := false
+	for _, sentence := range regexp.MustCompile(`\.\s`).Split(prompt, -1) {
+		if strings.Contains(sentence, "/out/result.md") && strings.Contains(strings.ToLower(sentence), "write the final result to") {
+			told = true
+			if regexp.MustCompile(`(?i)\b(if|unless|when|once)\b`).MatchString(sentence) {
+				t.Errorf("the result depends on a condition: %q", sentence)
+			}
+		}
+	}
+	if !told {
+		t.Error("the lead is not told to write the final result")
+	}
+	// The example of its report is a whole object without checks.
+	start := strings.Index(prompt, `{"schema_version"`)
+	if start < 0 {
+		t.Fatal("the report has no example")
+	}
+	var example map[string]any
+	if err := json.NewDecoder(strings.NewReader(prompt[start:])).Decode(&example); err != nil {
+		t.Fatalf("the example of the report: %v", err)
+	}
+	var fields []string
+	for f := range example {
+		fields = append(fields, f)
+	}
+	slices.Sort(fields)
+	if want := []string{"attempt_id", "findings", "gaps", "report_type", "schema_version", "status", "summary", "workflow_id"}; !slices.Equal(fields, want) {
+		t.Errorf("the example has the fields %v, want %v", fields, want)
 	}
 }
 
