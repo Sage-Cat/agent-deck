@@ -33,13 +33,12 @@ type AgentDeckSessions struct {
 //
 // API credentials and provider switches are dropped too: should a launch
 // start the tmux server, they would otherwise reach every role and move it
-// to API billing or another provider without anyone choosing that.
+// to API billing or another provider without anyone choosing that. A
+// server that already holds them hands them to new panes; a read-only
+// session's spawn command drops those (session.ProviderCredentialEnv).
 func ChildEnv() []string {
-	return childenv.ForSelfReexec("AGENTDECK_ACCOUNT", "CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR",
-		"CODEX_HOME", "AGENTDECK_INSTANCE_ID",
-		"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN",
-		"CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY",
-		"OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN")
+	return childenv.ForSelfReexec(append([]string{"AGENTDECK_ACCOUNT", "CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR",
+		"CODEX_HOME", "AGENTDECK_INSTANCE_ID"}, session.ProviderCredentialEnv...)...)
 }
 
 func (s *AgentDeckSessions) run(ctx context.Context, args ...string) ([]byte, []byte, error) {
