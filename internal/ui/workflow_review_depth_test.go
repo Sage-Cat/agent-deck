@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -16,6 +17,41 @@ import (
 // Strip the box border before joining wrapped words across screen rows.
 func depthScreen(s string) string {
 	return strings.Join(strings.Fields(strings.ReplaceAll(stripAnsi(s), "│", " ")), " ")
+}
+
+// reviewRows is what the picker shows of the review kinds: the rows from
+// the first of them to the first row of another kind.
+func reviewRows(t *testing.T, view string, cat []workflow.Kind) string {
+	t.Helper()
+	var rows []string
+	for _, row := range strings.Split(view, "\n") {
+		row = strings.TrimPrefix(depthScreen(row), "› ")
+		for _, k := range cat {
+			if k.Family != workflow.FamilyReview && len(rows) > 0 && strings.HasPrefix(row, k.Title+" ") {
+				return strings.Join(rows, " ")
+			}
+		}
+		if len(rows) > 0 || strings.HasPrefix(row, "Review ") {
+			rows = append(rows, row)
+		}
+	}
+	t.Errorf("no review followed by another kind in %s", view)
+	return ""
+}
+
+// depthSections is what a text says under the name of each depth: from a
+// mention of one to the next mention of any.
+func depthSections(text string) map[string]string {
+	names := regexp.MustCompile(`(?i)\b(regular|deep)\b`).FindAllStringIndex(text, -1)
+	out := map[string]string{}
+	for i, at := range names {
+		end := len(text)
+		if i+1 < len(names) {
+			end = names[i+1][0]
+		}
+		out[strings.ToLower(text[at[0]:at[1]])] += text[at[1]:end]
+	}
+	return out
 }
 
 func TestWorkflowReviewDepthChangePicker(t *testing.T) {
@@ -65,16 +101,19 @@ func TestWorkflowReviewDepthChangePicker(t *testing.T) {
 					t.Errorf("highlighted %s is not visible", k.Title)
 				}
 				if sz[0] >= 80 {
-					txt := strings.ToLower(flat)
-					for _, id := range []string{"review", "review-deep"} {
-						d, _ := workflow.LookupKind(id)
-						name := "regular"
-						if id == "review-deep" {
-							name = "deep"
+					sections := depthSections(reviewRows(t, view, cat))
+					regular, _ := workflow.LookupKind("review")
+					deep, _ := workflow.LookupKind("review-deep")
+					for name, kinds := range map[string][2]workflow.Kind{"regular": {regular, deep}, "deep": {deep, regular}} {
+						own, other := kinds[0], kinds[1]
+						for _, s := range []string{own.Agents(), own.Price} {
+							if !strings.Contains(sections[name], s) {
+								t.Errorf("the text under %s lacks %q: %q", name, s, sections[name])
+							}
 						}
-						for _, s := range append(strings.Split(d.Agents(), ", "), name, d.Price) {
-							if !strings.Contains(txt, strings.ToLower(s)) {
-								t.Errorf("missing %s in %s", s, flat)
+						for _, s := range []string{other.Agents(), other.Price} {
+							if strings.Contains(sections[name], s) {
+								t.Errorf("the text under %s gives the other depth's %q: %q", name, s, sections[name])
 							}
 						}
 					}
@@ -115,8 +154,9 @@ func TestWorkflowReviewDepthChangeForm(t *testing.T) {
 					t.Errorf("placeholder %q lacks %q", placeholder, s)
 				}
 			}
-			if !strings.Contains(placeholder, "default") && !strings.Contains(placeholder, "empty") {
-				t.Errorf("placeholder gives no default: %q", placeholder)
+			if !regexp.MustCompile(`(default|empty)[^,;()]*\bregular\b|\bregular\b\s*\(?(the )?(default|empty)`).MatchString(placeholder) ||
+				regexp.MustCompile(`(default|empty)[^,;()]*\bdeep\b|\bdeep\b\s*\(?(the )?(default|empty)`).MatchString(placeholder) {
+				t.Errorf("placeholder does not say that an empty depth is regular: %q", placeholder)
 			}
 			repo := t.TempDir()
 			wfGit(t, repo, "init", "-q", "-b", "main")
