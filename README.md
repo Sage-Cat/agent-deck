@@ -1,3 +1,8 @@
+> [!WARNING]
+> ## 🤪 This was a vibe-coded fork. It is no longer maintained. 🤪
+>
+> No fixes, no updates, no support. For the real thing, go to the original project: [asheshgoplani/agent-deck](https://github.com/asheshgoplani/agent-deck).
+
 <div align="center">
 
 <!-- agent-deck mark: status dots on Calm Navy -->
