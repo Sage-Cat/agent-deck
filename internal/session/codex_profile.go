@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/asheshgoplani/agent-deck/internal/childenv"
 	"github.com/asheshgoplani/agent-deck/internal/shellwords"
@@ -27,7 +28,8 @@ import (
 // would run outside the sandbox, is off, and so is whatever else in Codex
 // works outside it (codexProfileFeaturesOff).
 //
-// Not enforced: what the model sends with Codex's own web search, and what
+// Not enforced: what the model sends with Codex's own web search, a call of
+// the conversation tools it is not shown (codexThreadServer), and what
 // Server does, which runs outside the sandbox.
 type CodexProfile struct {
 	// Hide are files and directories its commands cannot read. The
@@ -51,16 +53,22 @@ const (
 	codexServerToolTimeout = 180
 )
 
-// codexThreadServer is the MCP server Codex's terminal UI gives itself:
-// its tools read the user's other conversations and start new ones, which
-// take their sandbox from the user's configuration. Codex does not list it
-// (mcp list); only a configured server of that name takes its place.
+// codexThreadServer is the MCP server Codex's terminal UI gives itself,
+// and the namespace of the tools it adds to every conversation. The
+// server's tools start and prompt other conversations, which take their
+// sandbox from the user's configuration; Codex does not list it (mcp list),
+// and only a configured server of that name takes its place. The added
+// tools list, read, rename and archive the user's other conversations, and
+// no setting removes them: in code mode the model sees the namespace but
+// not the tools, and a call that names one is answered all the same.
 const codexThreadServer = "codex_tui"
 
 // codexProfileFeaturesOff are the Codex features a profiled session goes
 // without. Plugins and apps bring MCP servers, the browser and the desktop
-// are outside any sandbox, and a subagent takes its role's own settings.
-var codexProfileFeaturesOff = []string{"plugins", "apps", "browser_use", "browser_use_external", "computer_use", "multi_agent", "multi_agent_v2"}
+// are outside any sandbox. Subagents, which take their role's own settings,
+// go with agents.enabled: the model's catalog entry turns them on whatever
+// the features say.
+var codexProfileFeaturesOff = []string{"plugins", "apps", "browser_use", "browser_use_external", "computer_use"}
 
 // ReadCodexProfile reads the profile in the JSON file at path.
 func ReadCodexProfile(path string) (*CodexProfile, error) {
@@ -80,6 +88,20 @@ func ReadCodexProfile(path string) (*CodexProfile, error) {
 		}
 	}
 	return &p, nil
+}
+
+// CodexProfileBypass returns the first of words, of a configured command or
+// wrapper, that would undo a profile besides what ReadOnlyBypassFlag finds.
+func CodexProfileBypass(words []string) string {
+	if key := codexSettingIn(words, []string{"mcp_servers", "features", "agents", "shell_environment_policy"}); key != "" {
+		return "-c " + key
+	}
+	for _, w := range words {
+		if w = strings.Trim(w, `"'`); w == "--remote" || strings.HasPrefix(w, "--remote=") || w == "--enable" || strings.HasPrefix(w, "--enable=") {
+			return w
+		}
+	}
+	return ""
 }
 
 // codexTempDir is the temporary directory of a profiled session's commands,
@@ -118,6 +140,8 @@ func (p *CodexProfile) config(workdir string, servers []string) []string {
 		"permissions." + codexProfileName + ".network.enabled=" + strconv.FormatBool(p.Network),
 		"shell_environment_policy.set.TMPDIR=" + tomlString(codexTempDir(workdir)),
 		"mcp_servers={" + strings.Join(mcp, ",") + "}",
+		"agents.enabled=false",
+		"features.code_mode.excluded_tool_namespaces=" + tomlStrings([]string{codexThreadServer}),
 	}
 	for _, f := range codexProfileFeaturesOff {
 		out = append(out, "features."+f+"=false")
@@ -126,11 +150,22 @@ func (p *CodexProfile) config(workdir string, servers []string) []string {
 }
 
 // CodexFilesystemRules renders path rules (read, write, deny) as the value
-// of a permission profile's filesystem setting.
+// of a permission profile's filesystem setting. A denied path in a denied
+// directory is left out: it is denied already, and the sandbox does not
+// start with a rule for it.
 func CodexFilesystemRules(rules map[string]string) string {
+	inherited := func(path string) string {
+		for dir := filepath.Dir(path); ; dir = filepath.Dir(dir) {
+			if access, ok := rules[dir]; ok || dir == filepath.Dir(dir) {
+				return access
+			}
+		}
+	}
 	paths := make([]string, 0, len(rules))
 	for p := range rules {
-		paths = append(paths, p)
+		if rules[p] != "deny" || inherited(p) != "deny" {
+			paths = append(paths, p)
+		}
 	}
 	slices.Sort(paths)
 	for i, p := range paths {
@@ -159,24 +194,78 @@ func tomlStrings(in []string) string {
 // runtimeRoot holds the sockets of running services.
 var runtimeRoot = "/run"
 
+// unixSockets lists the machine's Unix sockets (Linux).
+var unixSockets = "/proc/net/unix"
+
+// listeningSockets are the paths on which something listens now, links
+// resolved.
+func listeningSockets() []string {
+	b, err := os.ReadFile(unixSockets)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, line := range strings.Split(string(b), "\n") {
+		// Num RefCount Protocol Flags Type St Inode Path; 00010000 listens.
+		f := strings.SplitN(strings.Join(strings.Fields(line), " "), " ", 8)
+		if len(f) != 8 || f[3] != "00010000" || !filepath.IsAbs(f[7]) {
+			continue
+		}
+		// The rules are of real paths, and /var/run is often a link.
+		if path, err := filepath.EvalSymlinks(f[7]); err == nil && !slices.Contains(out, path) {
+			out = append(out, path)
+		}
+	}
+	return out
+}
+
+// sshAgentPaths are what of the SSH agent stays reachable: the directory of
+// its socket, or the socket alone when the directory is one that other
+// services keep theirs in. A socket named by a link is kept in both places.
+func sshAgentPaths() []string {
+	sock := os.Getenv("SSH_AUTH_SOCK")
+	if !filepath.IsAbs(sock) {
+		return nil
+	}
+	home, _ := os.UserHomeDir()
+	shared := []string{runtimeRoot, "/tmp", filepath.Clean(os.TempDir()), home, filepath.Clean(os.Getenv("XDG_RUNTIME_DIR"))}
+	var out []string
+	for _, s := range []string{filepath.Join(resolveSymlinks(filepath.Dir(sock)), filepath.Base(sock)), resolveSymlinks(filepath.Clean(sock))} {
+		if dir := filepath.Dir(s); !slices.Contains(shared, dir) && filepath.Dir(dir) != filepath.Join(runtimeRoot, "user") {
+			s = dir
+		}
+		out = append(out, s)
+	}
+	return slices.Compact(out)
+}
+
 // ServiceSocketRules are the path rules that keep a sandboxed command with
 // network access away from the local sockets of running services: tmux, the
-// container runtime, systemd and the desktop would run programs for it
-// outside the sandbox. The name service's files, the SSH agent's directory
-// and keep stay as they are. Not covered: a socket in the abstract
-// namespace, which has no path, and a service that listens on a TCP port.
+// container runtime, a virtual machine's monitor, systemd and the desktop
+// would run programs for it outside the sandbox. The name service's files,
+// the SSH agent and keep stay as they are. Not covered: a socket in the
+// abstract namespace, which has no path, one bound by a relative path or
+// opened later outside the runtime and temporary directories, and a service
+// that listens on a TCP port.
 func ServiceSocketRules(keep []string) map[string]string {
 	keep = append(slices.Clone(keep), filepath.Join(runtimeRoot, "systemd", "resolve"), filepath.Join(runtimeRoot, "resolvconf"),
 		filepath.Join(runtimeRoot, "NetworkManager"), filepath.Join(runtimeRoot, "nscd"), filepath.Join(runtimeRoot, "avahi-daemon"))
-	if sock := os.Getenv("SSH_AUTH_SOCK"); filepath.IsAbs(sock) {
-		keep = append(keep, filepath.Dir(sock))
-	}
+	keep = append(keep, sshAgentPaths()...)
 	rules := map[string]string{}
 	denyExcept(rules, runtimeRoot, keep)
 	tmp := os.TempDir()
 	for _, dir := range []string{"/tmp", tmp, os.Getenv("TMUX_TMPDIR")} {
 		if fi, err := os.Stat(dir); dir != "" && filepath.IsAbs(dir) && err == nil && fi.IsDir() {
 			rules[filepath.Clean(dir)] = "deny"
+		}
+	}
+	for _, sock := range listeningSockets() {
+		hidden := false
+		for dir := range rules {
+			hidden = hidden || within(sock, dir)
+		}
+		if !hidden && !slices.ContainsFunc(keep, func(k string) bool { return within(sock, k) }) {
+			rules[sock] = "deny"
 		}
 	}
 	for _, k := range keep {
@@ -237,7 +326,7 @@ func within(path, dir string) bool {
 // codexProfileConfig are the settings of the session's permission profile
 // as its command gets them.
 func (i *Instance) codexProfileConfig(p *CodexProfile, command, workdir string) []string {
-	home := i.codexHomeForCommand(command)
+	home := i.launchedCodexHome(command)
 	out := p.config(workdir, codexMCPServers(home, command))
 	if !codexSettingConfigured("web_search", home, command) {
 		// Its commands cannot open a page, so its own search reads the live web.
@@ -257,8 +346,71 @@ func CodexProgram(inst *Instance) (path, home string, err error) {
 	if err != nil {
 		return "", "", fmt.Errorf("finding codex: %w", err)
 	}
-	return path, inst.codexHomeForCommand(command), nil
+	return path, inst.launchedCodexHome(command), nil
 }
+
+// LaunchedCodexHome is the CODEX_HOME a new session of inst runs with.
+func LaunchedCodexHome(inst *Instance) string {
+	return inst.launchedCodexHome(inst.resolveCodexCommand(inst.Command))
+}
+
+// launchedCodexHome is codexHomeForCommand for a session whose CODEX_HOME
+// only its environment files set: agent-deck exports none then, and those
+// files decide.
+func (i *Instance) launchedCodexHome(command string) string {
+	if home := i.envFilesCodexHome(command, false); home != "" {
+		return home
+	}
+	return i.codexHomeForCommand(command)
+}
+
+// envFilesCodexHome is the CODEX_HOME that the environment files and the
+// init script give a session, as the shell that starts it reads them
+// (buildEnvSourceCommand); "" when none sets it or agent-deck sets it after
+// them. They run only when one names the variable, or with all set: one may
+// read another file that does.
+func (i *Instance) envFilesCodexHome(command string, all bool) string {
+	cfg, _ := LoadUserConfig()
+	if cfg == nil || codexHomeFromCommand(command) != "" || strings.TrimSpace(i.codexHomeToExport()) != "" {
+		return ""
+	}
+	var sources []string
+	add := func(source, text string) {
+		sources = append(sources, source)
+		all = all || strings.Contains(text, "CODEX_HOME")
+	}
+	file := func(path string) {
+		resolved := resolvePath(path, i.ProjectPath)
+		if path == "" || !filepath.IsAbs(resolved) || i.untrustedProjectEnvFile(path, resolved) != "" {
+			return
+		}
+		text, _ := os.ReadFile(resolved) // #nosec G304 -- an env file the user configured
+		add(buildSourceCmd(resolved, cfg.Shell.GetIgnoreMissingEnvFiles()), string(text))
+	}
+	for _, f := range cfg.Shell.EnvFiles {
+		file(f)
+	}
+	if script := cfg.Shell.InitScript; isFilePath(script) {
+		file(script)
+	} else if script != "" {
+		add(script, script)
+	}
+	file(i.getToolEnvFile())
+	if len(sources) == 0 || !all {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), envFilesTimeout)
+	defer cancel()
+	// #nosec G204 -- what the session's own shell runs at its start
+	cmd := exec.CommandContext(ctx, "bash", "-c", "{ "+strings.Join(sources, " && ")+"\n} >/dev/null 2>&1; printenv CODEX_HOME")
+	cmd.Env, cmd.WaitDelay = childenv.ForLaunch(""), codexProbeWaitDelay
+	out, _ := cmd.Output() // printenv fails when the variable is not set
+	return strings.TrimSpace(string(out))
+}
+
+// envFilesTimeout bounds the run of the environment files that looks for
+// CODEX_HOME.
+const envFilesTimeout = 10 * time.Second
 
 // systemCodexConfig is Codex's configuration for the whole machine.
 var systemCodexConfig = "/etc/codex/config.toml"
@@ -320,6 +472,12 @@ func codexMCPServers(home, command string) []string {
 // hidden.
 func codexProfileProblem(ctx context.Context, inst *Instance, p *CodexProfile, dir string) string {
 	command := inst.resolveCodexCommand(inst.Command)
+	if f := CodexProfileBypass(codexOptionWords(command)); f != "" {
+		return "the configured Codex command passes " + f
+	}
+	if home := inst.envFilesCodexHome(command, true); home != "" && home != inst.launchedCodexHome(command) {
+		return "a file that an environment file reads sets CODEX_HOME=" + home + ": set it in [codex].config_dir or in the environment file itself"
+	}
 	if err := os.MkdirAll(codexTempDir(dir), 0o700); err != nil {
 		return "its temporary directory: " + err.Error()
 	}
@@ -331,10 +489,7 @@ func codexProfileProblem(ctx context.Context, inst *Instance, p *CodexProfile, d
 		cmd := exec.CommandContext(ctx, probeBinaryFromCommand(command, "codex"), args...)
 		cmd.Dir = dir
 		cmd.Env = childenv.ForLaunch("")
-		if home := inst.codexHomeToExport(); home != "" {
-			cmd.Env = append(cmd.Env, "CODEX_HOME="+home)
-		}
-		cmd.Env = append(append(cmd.Env, probeEnvFromCommand(command)...), "TMPDIR="+codexTempDir(dir))
+		cmd.Env = append(append(cmd.Env, probeEnvFromCommand(command)...), "CODEX_HOME="+inst.launchedCodexHome(command), "TMPDIR="+codexTempDir(dir))
 		var stdout, stderr bytes.Buffer
 		cmd.Stdout, cmd.Stderr, cmd.WaitDelay = &stdout, &stderr, codexProbeWaitDelay
 		err := cmd.Run()

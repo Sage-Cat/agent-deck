@@ -92,6 +92,10 @@ func applyCLIReadOnly(inst *session.Instance, readOnly bool, readDirs []string, 
 			if err != nil {
 				return fmt.Errorf("--sandbox-spec: %w", err)
 			}
+			words := append(strings.Fields(session.GetCodexCommand()), strings.Fields(inst.Wrapper)...)
+			if f := session.CodexProfileBypass(words); f != "" {
+				return fmt.Errorf("--sandbox-spec cannot hold: the configured Codex command or wrapper passes %s", f)
+			}
 			opts.Profile = profile
 		}
 		return inst.SetCodexOptions(opts)

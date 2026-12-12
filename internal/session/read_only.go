@@ -31,7 +31,7 @@ func ReadOnlyBypassFlag(tool string, words []string) string {
 	case IsCodexCompatible(tool):
 		flags, codex = codexReadOnlyBypassFlags, true
 	}
-	for i, w := range words {
+	for _, w := range words {
 		w = strings.Trim(w, `"'`)
 		for _, f := range flags {
 			// Codex also takes a short option's value in the same word.
@@ -39,9 +39,20 @@ func ReadOnlyBypassFlag(tool string, words []string) string {
 				return f
 			}
 		}
-		if !codex {
-			continue
+	}
+	if codex {
+		if key := codexSettingIn(words, codexReadOnlySettings); key != "" {
+			return "-c " + key
 		}
+	}
+	return ""
+}
+
+// codexSettingIn returns the first setting, by its first key, that a -c
+// among words sets and keys lists.
+func codexSettingIn(words, keys []string) string {
+	for i, w := range words {
+		w = strings.Trim(w, `"'`)
 		setting := ""
 		switch {
 		case (w == "-c" || w == "--config") && i+1 < len(words):
@@ -53,8 +64,8 @@ func ReadOnlyBypassFlag(tool string, words []string) string {
 		}
 		key, _, _ := strings.Cut(strings.Trim(setting, `"'`), "=")
 		key, _, _ = strings.Cut(strings.TrimSpace(key), ".")
-		if key != "" && slices.Contains(codexReadOnlySettings, strings.Trim(key, `"'`)) {
-			return "-c " + key
+		if key != "" && slices.Contains(keys, strings.Trim(key, `"'`)) {
+			return key
 		}
 	}
 	return ""
