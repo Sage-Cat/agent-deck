@@ -392,7 +392,12 @@ func runOne(ctx context.Context, spec CheckRunSpec, c Check, dir, kind string, r
 		StdoutPath: filepath.Join(runDir, "stdout.log"), StderrPath: filepath.Join(runDir, "stderr.log"),
 	}
 	if c.Outside {
-		r.Cwd = runDir
+		empty, err := os.MkdirTemp("", "check-")
+		if err != nil {
+			return r, RunRef{}, fmt.Errorf("creating the directory of %s: %w", c.Name, err)
+		}
+		defer os.RemoveAll(empty)
+		r.Cwd = empty
 	}
 	if ct := c.Container; ct != nil {
 		r.Image, r.Container = ct.Image, containerName(spec, c, kind, run)

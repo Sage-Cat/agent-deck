@@ -264,7 +264,7 @@ func (c *Controller) releaseKeptLeases(ctx context.Context, w *Workflow, atts []
 // verifierSettled waits for the summary of a stopped verifier: exec-check
 // writes it only after it has killed its checks' process groups, so a
 // summary without survivors proves the checks are gone. A device its
-// checks left in an unknown state is not free either.
+// checks did not leave in its agreed state is not free either.
 func (c *Controller) verifierSettled(ctx context.Context, a *Attempt) bool {
 	wait := c.CancelWait
 	if wait <= 0 {
@@ -274,7 +274,7 @@ func (c *Controller) verifierSettled(ctx context.Context, a *Attempt) bool {
 	for {
 		sum, err := ReadVerificationSummary(filepath.Join(a.ArtifactsDir, SummaryFile), a)
 		if err == nil {
-			return len(sum.Survivors) == 0 && len(sum.Unsettled) == 0
+			return len(sum.Survivors) == 0 && len(sum.Unsettled) == 0 && c.devicesSettled(a, sum)
 		}
 		if !errors.Is(err, ErrNoReport) || time.Now().After(deadline) || ctx.Err() != nil {
 			return false

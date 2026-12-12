@@ -551,7 +551,14 @@ func closureLabel(k Kind, f *RegFinding) string {
 // check, checks of a new candidate, or nothing more, and then it passes.
 func (c *Controller) nextInCycle(ctx context.Context, k Kind, w *Workflow, t *Task, st *RefactorState, atts []*Attempt) (bool, error) {
 	cy := st.current()
-	if cy == nil || cy.State != "open" {
+	if cy == nil {
+		return false, nil
+	}
+	if cy.State == "passed" {
+		// A hold (a changed input, a limit) stopped what follows the cycle.
+		return c.afterCycle(ctx, k, w, t, st, atts)
+	}
+	if cy.State != "open" {
 		return false, nil
 	}
 	why, redo, err := c.applyCycleEvidence(k, st, cy, atts)
@@ -655,14 +662,19 @@ func hasClosuresFor(atts []*Attempt, round string, close map[string][]*RegFindin
 	return true
 }
 
-// passCycle records a passed cycle and opens the next one, or integrates
-// once the mandatory cycles passed.
+// passCycle records a passed cycle and goes on.
 func (c *Controller) passCycle(ctx context.Context, k Kind, w *Workflow, t *Task, st *RefactorState, atts []*Attempt) (bool, error) {
 	cy := st.current()
 	cy.State, cy.PassedAt = "passed", c.now().UTC()
 	// The cycle approves the candidate its last round verified: the
 	// reviewed snapshot, or the repair whose closures and checks held.
 	cy.PassedOn, cy.PassedTree = st.Candidate, st.CandidateTree
+	return c.afterCycle(ctx, k, w, t, st, atts)
+}
+
+// afterCycle opens the next cycle, or integrates once the mandatory cycles
+// passed.
+func (c *Controller) afterCycle(ctx context.Context, k Kind, w *Workflow, t *Task, st *RefactorState, atts []*Attempt) (bool, error) {
 	if st.passedCycles() < st.Limits.MinCycles {
 		return c.openCycle(ctx, k, w, t, st, atts, "")
 	}
@@ -920,15 +932,16 @@ func (c *Controller) afterFinalAudit(ctx context.Context, k Kind, w *Workflow, t
 // user: the plan cannot grow once the baseline ran.
 const noDeviceCommands = "the frozen plan has no device commands, so this workflow cannot run one: cancel it and create another once the device is available"
 
-// deviceEndings says, for the approval, how each target is left.
+// deviceEndings says, for the approval, what the program runs on each
+// target after the checks: how it learns the build and leaves the device.
 func deviceEndings(plan TestPlan) string {
 	var out []string
 	for _, t := range plan.Hardware.Targets {
-		if len(t.Restore) > 0 {
-			out = append(out, t.Name+" is restored by `"+strings.Join(t.Restore, " ")+"`")
-		} else {
-			out = append(out, t.Name+" keeps the candidate ("+t.Leave+")")
+		end := "is restored by `" + strings.Join(t.Restore, " ") + "`"
+		if len(t.Restore) == 0 {
+			end = "keeps the candidate (" + t.Leave + ")"
 		}
+		out = append(out, t.Name+" shows its build by `"+strings.Join(t.Identity, " ")+"` and "+end)
 	}
 	return strings.Join(out, ", ")
 }

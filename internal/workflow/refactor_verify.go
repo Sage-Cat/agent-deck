@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strings"
 )
@@ -236,29 +235,91 @@ func runFailures(check string, runs []Receipt) []CaseFailure {
 				add(CaseFailure{Check: check, Case: cr.ID, Signature: cr.Signature})
 			}
 		}
-		if r.Outcome == OutcomeFail && !hasFailure(r.Cases) {
+		if r.Outcome == OutcomeFail && (r.CasesError != "" || !hasFailure(r.Cases)) {
 			add(CaseFailure{Check: check, Signature: r.Signature})
 		}
 	}
 	return out
 }
 
-// countFailedCases takes a run that reports a failing case for a failed run
-// whatever its exit code says: a command line that swallows the suite's
-// status (a pipe, "|| true") does not make its failure a pass.
-func countFailedCases(o CheckOutcome, runs []Receipt) CheckOutcome {
-	if o.Outcome != OutcomePass {
-		return o
+// series is what a check's runs show together under its pass rule, once
+// each run was judged by itself.
+type series struct {
+	CheckOutcome
+	// noVerdict names a run that ended without judging the product (a
+	// timeout, a lost link), unread one that exited 0 without showing
+	// its cases, lost the cases that passed on the baseline and did not run.
+	noVerdict, unread string
+	lost              []string
+}
+
+// judgeSeries applies a check's pass rule to its runs. A run passes when it
+// exited 0 and its own cases show it: no failing case, whatever swallowed
+// the suite's status (a pipe, "|| true"), enough cases, and every case that
+// passed on the baseline. What another run of the series shows does not
+// count for it.
+func judgeSeries(pc PlanCheck, o CheckOutcome, runs []Receipt, baseline []CaseResult) series {
+	s := series{CheckOutcome: o}
+	if len(runs) == 0 {
+		return s
 	}
+	s.Passed = 0
+	bad, lost := 0, map[string]bool{}
 	for _, r := range runs {
-		if r.Outcome == OutcomePass && hasFailure(r.Cases) {
-			o.Passed--
+		if r.Outcome != OutcomePass && r.Outcome != OutcomeFail {
+			s.noVerdict = firstNonEmpty(s.noVerdict, fmt.Sprintf("run %d gave no product verdict (%s)", r.Run, r.Outcome))
+			continue
+		}
+		missing := lostCases(pc, baseline, r.Cases)
+		for _, id := range missing {
+			if !lost[id] {
+				lost[id] = true
+				s.lost = append(s.lost, id)
+			}
+		}
+		switch {
+		case r.Outcome == OutcomeFail || hasFailure(r.Cases):
+			bad++
+		case pc.Cases != "" && (r.CasesError != "" || executed(r.Cases) < minCases(pc)):
+			bad++
+			s.unread = firstNonEmpty(s.unread, fmt.Sprintf("run %d executed %d case(s), needs at least %d%s",
+				r.Run, executed(r.Cases), minCases(pc), noteSuffix(r.CasesError)))
+		case len(missing) > 0:
+			bad++
+		default:
+			s.Passed++
 		}
 	}
-	if o.Passed < max(o.Required, 1) && slices.ContainsFunc(runs, func(r Receipt) bool { return hasFailure(r.Cases) }) {
-		o.Outcome = OutcomeFail
+	required := max(o.Required, 1)
+	switch {
+	case s.Passed >= required:
+		s.Outcome = OutcomePass
+	case bad == 0 || (s.noVerdict != "" && len(runs)-bad >= required):
+		if s.Outcome != OutcomeTimeout {
+			s.Outcome = OutcomeInfra // the rule could still have passed
+		}
+	default:
+		s.Outcome = OutcomeFail
 	}
-	return o
+	return s
+}
+
+// lostCases are the cases that passed on the baseline and did not run.
+func lostCases(pc PlanCheck, baseline, cases []CaseResult) []string {
+	if pc.Cases == "" {
+		return nil
+	}
+	ran := map[string]bool{}
+	for _, cr := range cases {
+		ran[cr.ID] = ran[cr.ID] || cr.Outcome != CaseSkip
+	}
+	var lost []string
+	for _, cr := range baseline {
+		if cr.Outcome == CasePass && !ran[cr.ID] {
+			lost = append(lost, cr.ID)
+		}
+	}
+	return lost
 }
 
 // minCases is how many cases a check with a case list must execute.
@@ -297,28 +358,29 @@ func classifyGate(gate string, checks []PlanCheck, base *Baseline, sum Verificat
 		}
 	}
 	var notes []string
+	otherBuild := false
 	for _, pc := range checks {
 		g := GateCheck{Name: pc.Name, Environment: checkEnvironment(pc)}
 		o, ran := outcomes[pc.Name]
 		runs := receipts[pc.Name]
-		o = countFailedCases(o, runs)
+		s := judgeSeries(pc, o, runs, baseChecks[pc.Name].Cases)
 		var casesErr string
 		g.Cases, g.Signature, casesErr = mergeCases(runs)
 		g.Executed = executed(g.Cases)
-		g.Outcome = o.Outcome
+		g.Outcome = s.Outcome
 		switch {
 		case !ran:
 			g.Class, g.Note = ClassInconclusive, "did not run: "+orDash(sum.Reason)
 		case o.Outcome == OutcomePreflight:
 			g.Class, g.Note = ClassBlocked, o.Reason
-		case o.Outcome == OutcomeInfra || o.Outcome == OutcomeTimeout:
-			g.Class, g.Note = ClassInfra, "no product verdict ("+o.Outcome+")"
+		case s.Outcome == OutcomeInfra || s.Outcome == OutcomeTimeout:
+			g.Class, g.Note = ClassInfra, "no product verdict ("+s.Outcome+")"
 		case gate == GateBaseline:
-			classifyBaseline(&g, pc, o, casesErr, runs, &v)
+			classifyBaseline(&g, pc, s, runs, &v)
 		case pc.Identity:
-			classifyIdentity(&g, o, runs, candidate)
+			otherBuild = classifyIdentity(&g, s, runs, candidate) || otherBuild
 		default:
-			classifyCandidate(&g, pc, o, casesErr, baseChecks, exception, runs)
+			classifyCandidate(&g, pc, s, casesErr, baseChecks, exception, runs)
 		}
 		if g.Class == ClassKnown {
 			v.Known = true
@@ -346,6 +408,10 @@ func classifyGate(gate string, checks []PlanCheck, base *Baseline, sum Verificat
 	if gate == GateBaseline && worst < 2 && len(v.Unexpected) > 0 {
 		notes = append(notes, fmt.Sprintf("%d failure(s) on the original code the plan did not expect", len(v.Unexpected)))
 	}
+	if otherBuild {
+		// What the suite found, a failure too, it found on another build.
+		v.Verdict = VerdictInconclusive
+	}
 	if sum.Verdict == VerdictInconclusive {
 		// The verifier voided the run (the checkout changed, a check left
 		// processes behind, no product verdict): no check's result counts,
@@ -366,83 +432,77 @@ func noteSuffix(n string) string {
 
 // classifyBaseline judges a check on the original code: a failure the plan
 // did not expect is recorded, case by case, for the user to approve or
-// reject; a run that executed no case is no baseline.
-func classifyBaseline(g *GateCheck, pc PlanCheck, o CheckOutcome, casesErr string, runs []Receipt, v *gateVerdict) {
+// reject; a series with a run that executed no case, or gave no verdict
+// next to a failed one, is no baseline.
+func classifyBaseline(g *GateCheck, pc PlanCheck, s series, runs []Receipt, v *gateVerdict) {
 	expect := pc.ExpectOnBase
 	if expect == "" {
 		expect = "pass"
 	}
-	if pc.Cases != "" && g.Executed < minCases(pc) && o.Outcome == OutcomePass {
-		g.Class, g.Note = ClassInconclusive, fmt.Sprintf("executed %d case(s), needs at least %d%s", g.Executed, minCases(pc), noteSuffix(casesErr))
-		return
-	}
 	switch {
-	case o.Outcome == OutcomePass:
+	case s.Outcome == OutcomePass:
 		g.Class = ClassPassed
 		if expect == "fail" {
 			g.Note = "the test of an intended change passes on the original code: it may not detect the change"
 		}
+	case s.unread != "":
+		g.Class, g.Note = ClassInconclusive, s.unread
+	case s.noVerdict != "":
+		g.Class, g.Note = ClassInfra, s.noVerdict
 	case expect != "pass":
 		g.Class, g.Note = ClassPassed, "fails on the original code as the plan expects"
 	default:
 		g.Class = ClassBaseFailure
-		fs := runFailures(pc.Name, runs)
-		if len(fs) == 0 {
-			fs = []CaseFailure{{Check: pc.Name, Signature: g.Signature}}
-		}
-		v.Unexpected = append(v.Unexpected, fs...)
+		v.Unexpected = append(v.Unexpected, seriesFailures(*g, runs)...)
 		g.Note = "fails on the original code"
 	}
 }
 
+// seriesFailures are a failed series' failures, at least one.
+func seriesFailures(g GateCheck, runs []Receipt) []CaseFailure {
+	if fs := runFailures(g.Name, runs); len(fs) > 0 {
+		return fs
+	}
+	return []CaseFailure{{Check: g.Name, Signature: g.Signature}}
+}
+
 // classifyIdentity judges a target's identity command: only the candidate
 // named on its output passes. Anything else is no product failure but a
-// suite that ran on an unknown build.
-func classifyIdentity(g *GateCheck, o CheckOutcome, runs []Receipt, candidate string) {
-	why := reportedBuild(runs, candidate)
-	if o.Outcome != OutcomePass {
-		why = "the identity command failed"
+// suite that ran on an unknown build. It reports whether the device
+// answered with something else than the candidate.
+func classifyIdentity(g *GateCheck, s series, runs []Receipt, candidate string) bool {
+	if s.Outcome != OutcomePass {
+		g.Class, g.Note = ClassInconclusive, "the identity command failed: the device may not run the candidate"
+		return false
+	}
+	if why := reportedBuild(runs, candidate); why != "" {
+		g.Class, g.Note = ClassInconclusive, why+": the device may not run the candidate"
+		return true
 	}
 	g.Class = ClassPassed
-	if why != "" {
-		g.Class, g.Note = ClassInconclusive, why+": the device may not run the candidate"
-	}
+	return false
 }
 
 // classifyCandidate judges a check on a candidate against the baseline.
-func classifyCandidate(g *GateCheck, pc PlanCheck, o CheckOutcome, casesErr string, baseChecks map[string]GateCheck,
+func classifyCandidate(g *GateCheck, pc PlanCheck, s series, casesErr string, baseChecks map[string]GateCheck,
 	exception map[CaseFailure]bool, runs []Receipt) {
-	var lost []string
-	if bc, ok := baseChecks[pc.Name]; ok && pc.Cases != "" {
-		now := map[string]bool{}
-		for _, cr := range g.Cases {
-			if cr.Outcome != CaseSkip {
-				now[cr.ID] = true
-			}
+	if s.Outcome == OutcomePass {
+		g.Class = ClassPassed
+		if n := len(nonPreflight(s.Runs)); s.Passed < n {
+			g.Class, g.Note = ClassFlaky, fmt.Sprintf("passed %d of %d runs under its pass rule %s", s.Passed, n, s.PassRule)
 		}
-		for _, cr := range bc.Cases {
-			if cr.Outcome == CasePass && !now[cr.ID] {
-				lost = append(lost, cr.ID)
-			}
-		}
+		return
 	}
-	if len(lost) > 0 {
+	if len(s.lost) > 0 {
 		// A case that passed on the original code and no longer runs is
 		// lost coverage, whatever the exit code says.
-		g.Class, g.Note = ClassRegression, "cases that passed on the baseline no longer run: "+strings.Join(limitList(lost, 8), ", ")
+		g.Class, g.Note = ClassRegression, "cases that passed on the baseline no longer run: "+strings.Join(limitList(s.lost, 8), ", ")+noteSuffix(casesErr)
 		return
 	}
-	if pc.Cases != "" && g.Executed < minCases(pc) {
-		g.Class, g.Note = ClassInconclusive, fmt.Sprintf("executed %d case(s), needs at least %d%s", g.Executed, minCases(pc), noteSuffix(casesErr))
+	if pc.Cases != "" && (s.unread != "" || g.Executed < minCases(pc)) {
+		g.Class, g.Note = ClassInconclusive, firstNonEmpty(s.unread, fmt.Sprintf("executed %d case(s), needs at least %d%s", g.Executed, minCases(pc), noteSuffix(casesErr)))
 		if bc, ok := baseChecks[pc.Name]; ok && bc.Executed > 0 {
 			g.Class = ClassRegression
-		}
-		return
-	}
-	if o.Outcome == OutcomePass {
-		g.Class = ClassPassed
-		if o.Passed < len(nonPreflight(o.Runs)) {
-			g.Class, g.Note = ClassFlaky, fmt.Sprintf("passed %d of %d runs under its pass rule %s", o.Passed, len(nonPreflight(o.Runs)), o.PassRule)
 		}
 		return
 	}
@@ -454,26 +514,23 @@ func classifyCandidate(g *GateCheck, pc PlanCheck, o CheckOutcome, casesErr stri
 	}
 	// A failure is known only when every failure of every run is one the
 	// user approved on the baseline, with the same signature.
-	fs := runFailures(pc.Name, runs)
-	if len(fs) == 0 {
-		fs = []CaseFailure{{Check: pc.Name, Signature: g.Signature}}
-	}
 	var news []string
-	for _, f := range fs {
+	for _, f := range seriesFailures(*g, runs) {
 		if !exception[f] {
 			news = append(news, firstNonEmpty(f.Case, "the whole run"))
 		}
 	}
-	if len(news) == 0 {
+	switch {
+	case len(news) > 0 && casesErr != "":
+		g.Class, g.Note = ClassRegression, "failed, and its cases could not be read: "+casesErr
+	case len(news) > 0:
+		g.Class, g.Note = ClassRegression, "new failures: "+strings.Join(limitList(news, 8), ", ")
+	case s.noVerdict != "":
+		// A hang next to a known failure is not known.
+		g.Class, g.Note = ClassInfra, s.noVerdict
+	default:
 		g.Class, g.Note = ClassKnown, "only failures approved on the baseline, with the same signatures"
-		return
 	}
-	g.Class = ClassRegression
-	if casesErr != "" {
-		g.Note = "failed, and its cases could not be read: " + casesErr
-		return
-	}
-	g.Note = "new failures: " + strings.Join(limitList(news, 8), ", ")
 }
 
 func hasFailure(cases []CaseResult) bool {
@@ -638,6 +695,28 @@ func (c *Controller) observeRefactorVerify(ctx context.Context, w *Workflow, t *
 		return tx.AddEvent(w.ID, a.ID, "gate_"+gate, map[string]any{"verdict": v.Verdict, "reason": v.Reason, "snapshot": a.SnapshotID,
 			"commit": a.CandidateCommit})
 	})
+}
+
+// devicesSettled reports whether the summary of a stopped verifier shows
+// the devices of its suite in their agreed state. Every other gate reaches
+// no device.
+func (c *Controller) devicesSettled(a *Attempt, sum VerificationSummary) bool {
+	if a.Phase != PhaseDevice {
+		return true
+	}
+	st, err := c.Store.View().RefactorState(a.WorkflowID)
+	if err != nil {
+		return false
+	}
+	_, plan, err := c.frozenPlan(st)
+	if err != nil || verifyReceipts(a.ArtifactsDir, sum) != nil {
+		return false
+	}
+	receipts, err := readReceipts(a.ArtifactsDir, sum)
+	if err != nil {
+		return false
+	}
+	return !deviceStateUnknown(plan, sum, classifyGate(GateDevice, gateChecks(plan, st.UserChecks, GateDevice), st.Baseline, sum, receipts, a.CandidateCommit))
 }
 
 // deviceStateUnknown reports whether a device gate run ended without a
