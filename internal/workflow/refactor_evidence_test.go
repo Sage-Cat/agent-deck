@@ -600,12 +600,73 @@ func TestRefactoring_TheIdentityCommandSeesNoCandidate(t *testing.T) {
 // A suite that failed on another build says nothing about the candidate:
 // the lead gets no repair for it.
 func TestRefactoring_AFailureOnAnotherBuildIsNoFinding(t *testing.T) {
+	for _, tt := range []struct{ name, build, reason string }{
+		{"another build", "echo fedcba9876543210 > ", "not the candidate"},
+		{"no build shown", "rm -f ", "the identity command failed"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			h, _, w := deviceGateRun(t, func(p *TestPlan, lab string) {
+				p.Checks[1].Argv = []string{"sh", "-c", tt.build + lab + `; echo '{"Action":"fail","Package":"dut","Test":"TestLink"}'; exit 1`}
+				p.Hardware.Targets[0].Identity = []string{"sh", "-c", "b=$(cat " + lab + ") || exit 1; echo RUNNING_BUILD=$b"}
+			})
+			mustState(t, w, StateBlocked)
+			reasonHas(t, w, tt.reason)
+			if f := h.refactorState(w.ID).finding("I1-D1"); f != nil {
+				t.Fatalf("a finding for the lead: %+v", f)
+			}
+		})
+	}
+}
+
+// A baseline whose own runs differ does not ask more of each candidate run
+// than it showed itself; a case no run shows any more is still lost.
+func TestClassifyGate_ABaselineWhoseRunsDiffer(t *testing.T) {
+	checks := []PlanCheck{{Name: "unit", Cases: casesGoTestJSON}}
+	classify := func(gate string, base *Baseline, runs ...[]string) gateVerdict {
+		sum := VerificationSummary{Verdict: VerdictPass, Checks: []CheckOutcome{{Name: "unit", Required: len(runs), PassRule: "all", Outcome: OutcomePass}}}
+		var rs []Receipt
+		for i, ids := range runs {
+			r := Receipt{Run: i + 1, Outcome: OutcomePass}
+			for _, id := range ids {
+				r.Cases = append(r.Cases, CaseResult{ID: id, Outcome: CasePass})
+			}
+			rs = append(rs, r)
+			sum.Checks[0].Runs = append(sum.Checks[0].Runs, RunRef{Run: i + 1, Outcome: OutcomePass})
+		}
+		return classifyGate(gate, checks, base, sum, map[string][]Receipt{"unit": rs}, "")
+	}
+	first := classify(GateBaseline, nil, []string{"q.A", "q.B"}, []string{"q.A"})
+	if first.Verdict != VerdictPass || !strings.Contains(first.Checks[0].Note, "q.B") {
+		t.Fatalf("baseline %s, note %q: want a pass that names the case not every run showed", first.Verdict, first.Checks[0].Note)
+	}
+	base := &Baseline{Checks: first.Checks}
+	for _, tt := range []struct {
+		name string
+		runs [][]string
+		want string
+	}{
+		{"as the baseline", [][]string{{"q.A", "q.B"}, {"q.A"}}, ClassPassed},
+		{"every run shows both", [][]string{{"q.A", "q.B"}, {"q.A", "q.B"}}, ClassPassed},
+		{"a run loses the steady case", [][]string{{"q.B"}, {"q.A", "q.B"}}, ClassRegression},
+		{"no run shows the other one", [][]string{{"q.A"}, {"q.A"}}, ClassRegression},
+	} {
+		if g := classify(GateFinal, base, tt.runs...).Checks[0]; g.Class != tt.want {
+			t.Errorf("%s: %s (%s), want %s", tt.name, g.Class, g.Note, tt.want)
+		}
+	}
+}
+
+// A device suite whose second run hangs leaves the device in a state nobody
+// knows, also when its first run failed.
+func TestRefactoring_AHangBehindANewDeviceFailureKeepsTheDevice(t *testing.T) {
 	h, _, w := deviceGateRun(t, func(p *TestPlan, lab string) {
-		p.Checks[1].Argv = []string{"sh", "-c", "echo fedcba9876543210 > " + lab + `; echo '{"Action":"fail","Package":"dut","Test":"TestLink"}'; exit 1`}
+		p.Checks[1].Argv = []string{"sh", "-c", "echo {candidate} > " + lab +
+			`; if mkdir {build_dir}/once 2>/dev/null; then echo '{"Action":"fail","Package":"dut","Test":"TestLink"}'; exit 1; fi; sleep 30`}
+		p.Checks[1].Repeat, p.Checks[1].Timeout = 2, "1s"
 	})
 	mustState(t, w, StateBlocked)
-	reasonHas(t, w, "not the candidate")
-	if f := h.refactorState(w.ID).finding("I1-D1"); f != nil {
-		t.Fatalf("a finding for the lead: %+v", f)
+	reasonHas(t, w, "the devices' state is unknown", "release-lease")
+	if leases, _ := h.c.Store.View().Leases(); len(leases) != 1 {
+		t.Fatalf("leases %+v, want the device kept", leases)
 	}
 }
