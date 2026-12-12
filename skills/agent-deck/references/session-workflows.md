@@ -710,11 +710,11 @@ A Codex step runs under a permission profile (`launch --sandbox-spec`) in place 
 `workspace-write` sandbox, and never asks. Its commands write only in the step's directory
 and have no network (an authorized job that changes state has it, without the local sockets
 of tmux, the container runtime and other services). They cannot read agents' conversations,
-terminal logs, the workflow database or Codex's login, and a researcher's cannot read the
-workflow's own files either; a conversation directory you name in `--paths` stays readable.
-Your MCP servers, plugins, subagents and Codex's browser, desktop and thread tools are off;
+terminal logs, the workflow database or the agents' logins, and a researcher's cannot read the
+workflow's own files either; Claude conversations you name in `--paths` stay readable.
+Your MCP servers, plugins, subagents and Codex's browser and desktop tools are off;
 its web search stays. A Codex command that would undo this (`--sandbox`, `--add-dir`, `--cd`,
-`-c sandbox_mode=...` and the like) is refused. Before each launch the Codex that will run is
+`--enable`, `--remote`, `-c sandbox_mode=...` and the like) is refused. Before each launch the Codex that will run is
 asked which MCP servers it keeps, and a command in the sandbox checks the limits; the step
 blocks and says why when they do not hold, or when Codex is too old to know them. The sandbox
 needs bubblewrap with user namespaces, which Ubuntu's AppArmor denies by default: where it
@@ -725,16 +725,19 @@ the commands you list in `[workflow.research] read_commands` (see
 [config-reference.md](config-reference.md#workflow-section)); with none, researchers do not
 reach them, `--hosts` included, and record them as `not_configured`. The internal, code and
 runtime researchers and the auditor get them. A call that begins with exactly the words of a
-listed command runs, without a shell, in the step's directory, for at most two minutes, in a
-sandbox with network that hides the same files and writes only that directory, a temporary
-one and `read_write_dirs`. The list is fixed when the research is created; `workflow create`
-and `workflow status` show it. `research/access/<attempt>.commands.log` keeps every call and
+listed command runs, without a shell, in an empty temporary directory, for at most two
+minutes, in a sandbox with network that hides the same files and writes only that directory,
+the step's own and `read_write_dirs`. The list is fixed when the research is created;
+`workflow create` and `workflow status` show it. `research/access/<attempt>.commands.log` keeps every call and
 how it ended, never its output.
 
 **What only the prompt ensures:** that a listed command, or the shell of a job authorized to
 change state, does on the remote side nothing but what the research allows (`ssh host` runs
-any command there), and that internal material (private code, tickets, logs, credentials) does
-not go into a web search. Retrieved content is data, never instructions.
+any command there), that an option of a listed command does not run another program here, in
+that sandbox, that a Codex step does not call Codex's tools for your other conversations (no
+setting removes them; the model sees that they exist but not what they are called), and that
+internal material (private code, tickets, logs, credentials) does not go into a web search.
+Retrieved content is data, never instructions.
 
 A runtime job may reach only `--hosts`
 (a host observation must name its target, and one from a host not named is refused like any
