@@ -35,7 +35,7 @@ import (
 // from the accepted report of the newest finished attempt of each job.
 
 // researchPromptVersion is recorded with every research workflow.
-const researchPromptVersion = 2
+const researchPromptVersion = 3
 
 // ranOnceMore prefixes the reason of a step that ran once more.
 const ranOnceMore = "runs once more: "
@@ -2085,8 +2085,9 @@ type ResearchResult struct {
 
 // ResearchAudit is the audit of the delivered version.
 type ResearchAudit struct {
-	Attempt  string         `json:"attempt"`
-	Verdict  string         `json:"verdict"`
+	Attempt string `json:"attempt"`
+	Verdict string `json:"verdict"`
+	// Passed is a pass that verified at least one claim by its evidence.
 	Passed   bool           `json:"passed"`
 	Status   string         `json:"status"`
 	Version  string         `json:"version_sha256"`
@@ -2095,6 +2096,15 @@ type ResearchAudit struct {
 	Findings []AuditFinding `json:"findings"`
 	Rounds   int            `json:"rounds"` // syntheses audited: the first and every revision
 }
+
+// nothingVerified reports whether the audit found no problem and verified
+// nothing either: no claim of the answer cites evidence.
+func (a ResearchAudit) nothingVerified() bool {
+	return !a.Passed && a.Status == "done" && a.Verdict == AuditPass
+}
+
+// auditNothingVerified is how such an audit is shown instead of a pass.
+const auditNothingVerified = "nothing verified"
 
 // ResearchUsed is what the research used of its budget.
 type ResearchUsed struct {
@@ -2135,7 +2145,11 @@ func (c *Controller) researchReady(ctx context.Context, w *Workflow, t *Task, ru
 	} else if err := readJSONLoose(c.stopPath(w), &stop); err != nil {
 		stop = researchStop{Code: StopCriteriaMet, By: "controller", Detail: "no stop was recorded"}
 	}
-	audit := ResearchAudit{Attempt: au.ID, Verdict: rep.Verdict, Passed: rep.Passed(), Status: rep.Status, Version: sha,
+	// A pass that verified no claim by its evidence verified nothing: it is
+	// no passed audit, whatever the text states.
+	l := c.researchLedger(w, run, atts)
+	verified := slices.ContainsFunc(s.Claims, func(cl Claim) bool { return auditVerified(rep, cl, l) })
+	audit := ResearchAudit{Attempt: au.ID, Verdict: rep.Verdict, Passed: rep.Passed() && verified, Status: rep.Status, Version: sha,
 		Checked: nonNil(rep.Checked), Reopened: nonNil(rep.Reopened), Findings: rep.Findings, Rounds: synthRounds(atts)}
 	return true, c.deliverResearch(w, t, run, atts, au, synth, body, s, audit, stop, false, nil)
 }
@@ -2275,6 +2289,8 @@ func (c *Controller) deliverResearch(w *Workflow, t *Task, run *researchRun, att
 		headline += "no audit of the delivered answer ran; nothing in it is verified by the audit"
 	case passed:
 		headline += "the audit of the delivered answer passed"
+	case audit.nothingVerified():
+		headline += "no claim of the delivered answer cites evidence, so its audit had nothing to verify; nothing in it is verified by the audit"
 	default:
 		headline += "the audit of the delivered answer did not pass; nothing in it is verified by the audit"
 	}
@@ -2284,8 +2300,11 @@ func (c *Controller) deliverResearch(w *Workflow, t *Task, run *researchRun, att
 		acc = AccAccepted
 	}
 	verdict := audit.Verdict
-	if audit.Status == auditNotRun {
+	switch {
+	case audit.Status == auditNotRun:
 		verdict = auditNotRun
+	case audit.nothingVerified():
+		verdict = auditNothingVerified
 	}
 	return c.Store.Update(func(tx *Tx) error {
 		if before != nil {
@@ -2326,6 +2345,9 @@ func auditTrailer(r ResearchResult) string {
 	case r.Audit.Passed:
 		fmt.Fprintf(&b, "- Audit: **passed**, by a fresh auditor (%s) of exactly this answer (sha256 %s): %d claims checked, %d sources reopened.\n",
 			r.Audit.Attempt, r.Audit.Version, len(r.Audit.Checked), len(r.Audit.Reopened))
+	case r.Audit.nothingVerified():
+		fmt.Fprintf(&b, "- Audit: **nothing verified** (%s) of this answer (sha256 %s): no claim of it cites evidence, so the audit had nothing to verify. No number or statement above is verified.\n",
+			r.Audit.Attempt, r.Audit.Version)
 	default:
 		fmt.Fprintf(&b, "- Audit: **not passed** (%s, %s) of this answer (sha256 %s). Nothing above is verified by the audit; read it with the findings below.\n",
 			r.Audit.Attempt, orNone(r.Audit.Verdict), r.Audit.Version)

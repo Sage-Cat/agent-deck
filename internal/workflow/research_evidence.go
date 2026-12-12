@@ -1178,7 +1178,9 @@ func mandatory(l Ledger, id string) bool {
 // class: a contradicted claim rests on what contradicts it) was checked
 // or has a finding, it checked only claims the answer makes and reopened
 // only sources and evidence of the ledger, and a pass has no significant
-// finding and verified every such claim (auditVerified).
+// finding and verified every such claim (auditVerified). A pass of an
+// answer without such a claim holds here too, and verified nothing
+// (ResearchAudit.nothingVerified).
 func checkAudit(r AuditReport, version string, claims []Claim, l Ledger) error {
 	if r.ReportSHA256 != version {
 		return fmt.Errorf("it audited version %q, not the version it was given (%s)", r.ReportSHA256, version)

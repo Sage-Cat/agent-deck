@@ -207,7 +207,7 @@ Check every claim that cites evidence, for it or against it (every confirmed and
 - check that the source supports the claim as worded, not a stronger one; that the class fits the evidence (confirmed needs direct observation, likely needs good support); that independent support is not one original repeated;
 - look for counterevidence in the ledger the answer leaves out, and for alternative explanations it dismisses without evidence;
 - check that the outcome (answered, partial, inconclusive) fits the coverage of the mandatory subquestions, and that uncertainty is stated, not hidden.
-A finding's fix is "synthesis" when the wording, the class or the interpretation is wrong and the evidence is there, "research" when evidence is missing. Mark it significant when it changes the answer or its reliability. A pass has no significant finding.
+A number or factual statement in the answer that no listed claim carries is a significant finding on "report" (problem "unsupported"; fix "synthesis" when the evidence is there or the statement should go, else "research"): never pass over it. A finding's fix is "synthesis" when the wording, the class or the interpretation is wrong and the evidence is there, "research" when evidence is missing. Mark it significant when it changes the answer or its reliability. A pass has no significant finding.
 
 %s
 ## Report
@@ -478,7 +478,7 @@ func (c *Controller) synthesisPrompt(b *strings.Builder, w *Workflow, run *resea
 %s
 ## Task
 
-Integrate the findings and explain how they relate and how things came to be. Separate intended or documented behaviour from actual behaviour. Compare the competing explanations and explain the contradictions, by version, configuration, time or conditions where the evidence allows. Give the strongest conclusion the evidence supports and state its uncertainty. Classify every claim: confirmed (direct observation, or independent primary sources), likely, hypothesis, contradicted or unknown; no numerical confidence. Several sources that repeat one original are one source.
+Integrate the findings and explain how they relate and how things came to be. Separate intended or documented behaviour from actual behaviour. Compare the competing explanations and explain the contradictions, by version, configuration, time or conditions where the evidence allows. Give the strongest conclusion the evidence supports and state its uncertainty. Classify every claim: confirmed (direct observation, or independent primary sources), likely, hypothesis, contradicted or unknown; no numerical confidence. Several sources that repeat one original are one source. Every number and factual statement in the answer belongs to a claim listed in the report with its evidence: the audit verifies the claims, and an answer without one is delivered as not verified.
 
 Write the answer to %s in %s, as Markdown. Begin with the title and the question quoted verbatim, then these sections, translated into the answer's language, leaving out none that applies:
 1. Executive summary.
