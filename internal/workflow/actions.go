@@ -129,7 +129,8 @@ func (c *Controller) Cancel(ctx context.Context, id string) (CancelResult, error
 		}
 	}
 	// A research step that ended while its session could not be confirmed
-	// stopped kept its device lease: it goes once that session is gone.
+	// stopped kept its device lease: that session is stopped again, and the
+	// lease goes once it is gone.
 	ended := map[string]bool{}
 	if IsResearchKind(t.Kind) {
 		held, err := c.Store.View().Leases()
@@ -141,7 +142,7 @@ func (c *Controller) Cancel(ctx context.Context, id string) (CancelResult, error
 			if l.WorkflowID != w.ID || a == nil || !a.ExecState.Terminal() {
 				continue // a step still running or blocked was stopped above
 			}
-			ended[a.ID] = c.stepGone(ctx, a)
+			ended[a.ID] = c.stopStep(ctx, a)
 		}
 	}
 	err = c.Store.Update(func(tx *Tx) error {
@@ -206,10 +207,10 @@ func (c *Controller) Cancel(ctx context.Context, id string) (CancelResult, error
 	return res, err
 }
 
-// releaseKeptLeases releases the device leases a cancel of research
-// workflow w kept because a step's session could not be confirmed stopped,
-// of each step whose session is gone now; the others stay kept. The caller
-// holds the controller's lock.
+// releaseKeptLeases stops again the sessions whose device leases a cancel
+// of research workflow w kept because they could not be confirmed stopped,
+// and releases the leases of each one that has stopped now; the others
+// stay kept. The caller holds the controller's lock.
 func (c *Controller) releaseKeptLeases(ctx context.Context, w *Workflow, atts []*Attempt) (CancelResult, error) {
 	var res CancelResult
 	held, err := c.Store.View().Leases()
@@ -220,7 +221,7 @@ func (c *Controller) releaseKeptLeases(ctx context.Context, w *Workflow, atts []
 	for _, l := range held {
 		if a := byID(atts, l.AttemptID); l.WorkflowID == w.ID && a != nil {
 			if _, ok := gone[a.ID]; !ok {
-				gone[a.ID] = c.stepGone(ctx, a)
+				gone[a.ID] = c.stopStep(ctx, a)
 			}
 		}
 	}

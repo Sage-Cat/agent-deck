@@ -107,7 +107,8 @@ func finished(w *Workflow) bool {
 // and, when its result is ready or it was cancelled, no step of it still
 // holds a lease. A research job's device lease can outlast the workflow
 // while its agent ends its turn or its session stops, and only a pass of
-// the driver frees it.
+// the driver frees it (for a cancelled one, after stopping the session
+// again).
 func (c *Controller) driverDone(w *Workflow) bool {
 	return finished(w) && !c.leaseOutlives(w)
 }
