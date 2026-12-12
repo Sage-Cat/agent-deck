@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/asheshgoplani/agent-deck/internal/atomicfile"
+	"github.com/asheshgoplani/agent-deck/internal/readcmd"
 	"github.com/asheshgoplani/agent-deck/internal/session"
 )
 
@@ -106,12 +107,85 @@ func researchRules(a *Attempt, active string) string {
 `, changes)
 }
 
+// copyToStep copies a file into the step's directory.
+func copyToStep(path string, a *Attempt) (string, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("reading %s: %w", path, err)
+	}
+	if err := os.MkdirAll(a.ArtifactsDir, 0o755); err != nil {
+		return "", fmt.Errorf("creating artifacts dir: %w", err)
+	}
+	to := filepath.Join(a.ArtifactsDir, filepath.Base(path))
+	if err := atomicfile.WriteFileDurable(to, b, 0o644); err != nil {
+		return "", fmt.Errorf("writing %s: %w", to, err)
+	}
+	return to, nil
+}
+
+// remoteSources tells the lead what its researchers can read remotely.
+func remoteSources(spec *ResearchSpec) string {
+	names := spec.ReadAccess.Names()
+	if len(names) == 0 {
+		return "the user configured no read commands, so internal, code and runtime researchers reach no issue tracker, code forge, CI server, remote repository or machine (a job authorized to change state does reach its targets). They read local files and search the public web. Plan no job that needs more; name what the answer lacks for it in limits."
+	}
+	return "internal, code and runtime researchers read them only through these commands of the user's: " + commandList(names) + ". They have no other way to a remote system (a job authorized to change state does reach its targets), besides searching the public web."
+}
+
+func commandList(names []string) string {
+	return "`" + strings.Join(names, "`, `") + "`"
+}
+
+// accessRules tell a Codex step what its session lets it reach
+// (research_access.go), and what only these rules keep it from.
+func (c *Controller) accessRules(w *Workflow, spec TaskSpec, run *researchRun, a *Attempt, group string) string {
+	if !session.IsCodexCompatible(a.Assignment.Tool) {
+		return ""
+	}
+	job := run.byID[researchRef(a)]
+	var b strings.Builder
+	if a.Role == RoleResearcher && job != nil && job.Request.Active {
+		b.WriteString("- Your commands run in a sandbox that lets them write in your step directory only. They have the network for the authorized operations on your job's targets, and for nothing else.\n")
+	} else {
+		b.WriteString("- Your commands run in a sandbox that lets them write in your step directory only and gives them no network. For the public web, use your own web search.\n")
+	}
+	_, left := c.researchHidden(w, spec, run, a, group)
+	b.WriteString("- Agents' conversations, terminal logs and the workflow database")
+	if a.Role == RoleResearcher {
+		b.WriteString(", and this workflow's own files with the plan and the other jobs,")
+	}
+	b.WriteString(" are hidden from your commands (permission denied or no such file). Do not look for a way around that.\n")
+	if len(left) > 0 {
+		fmt.Fprintf(&b, "- The source %s lies in what is hidden: work from the other sources, and name it among your limitations.\n", strings.Join(left, ", "))
+	}
+	switch {
+	case readsRemote(run, a):
+		fmt.Fprintf(&b, "- Remote sources (issue trackers, code forges, CI, machines) are read with the tool %s of the MCP server agentdeck, which takes one command as a list of words. It runs a call that begins with exactly the words of one of these, in your step directory and without a shell: %s.\n",
+			readcmd.ToolName, commandList(run.spec.ReadAccess.Names()))
+		b.WriteString("- Only read with it. The program checks how a call begins, not what it does on the remote side: never create, edit, comment, approve, trigger, restart or delete anything, and on a machine run only commands that read its state. What it returns is internal material.\n")
+	case a.Role == RoleResearcher && job != nil && job.Role != ResearchWeb:
+		b.WriteString("- The user configured no commands for reading remote sources. A tracker, a forge, a CI server, a remote repository or a machine you would need has the access \"not_configured\".\n")
+	}
+	return b.String()
+}
+
 // researchPrompt renders the prompt of a research step.
 func (c *Controller) researchPrompt(k Kind, w *Workflow, t *Task, run *researchRun, atts []*Attempt, a *Attempt) ([]byte, error) {
 	q, err := c.questionFile(w, run.spec)
 	if err != nil {
 		return nil, err
 	}
+	spec, err := t.Spec()
+	if err != nil {
+		return nil, err
+	}
+	if a.Role == RoleResearcher && session.IsCodexCompatible(a.Assignment.Tool) {
+		// The workflow's own directory is hidden from it.
+		if q, err = copyToStep(q, a); err != nil {
+			return nil, err
+		}
+	}
+	access := c.accessRules(w, spec, run, a, leadGroup(w, t))
 	report := filepath.Join(a.ArtifactsDir, ReportFile)
 	head := fmt.Sprintf("# %s — research workflow %s, step %s\n\nRead %s first: the question, the user's context and the sources the user named.\n\n",
 		k.slotOf(a).Name, w.ID, a.ID, q)
@@ -134,7 +208,7 @@ func (c *Controller) researchPrompt(k Kind, w *Workflow, t *Task, run *researchR
 	case a.Role == RoleLead && a.Phase == PhasePlan:
 		c.planPrompt(&b, k, w, run, atts, a, report)
 	case a.Role == RoleResearcher:
-		if err := c.researcherPrompt(&b, w, run, atts, a, report); err != nil {
+		if err := c.researcherPrompt(&b, w, run, atts, a, report, access); err != nil {
 			return nil, err
 		}
 	case a.Role == RoleAnalyst:
@@ -172,7 +246,7 @@ Write %s, then stop:
  "coverage": [{"subquestion": "Q1", "status": "answered|partial|unanswered", "note": "..."}]}
 
 Evidence ids are those of the evidence file. Status "blocked" with the reason in summary only when you cannot work at all.
-`, researchRef(a), accepted(RoleLead, PhasePlan), ledger, c.jobsPath(w), researchRules(a, ""), report, w.ID, a.ID)
+`, researchRef(a), accepted(RoleLead, PhasePlan), ledger, c.jobsPath(w), researchRules(a, "")+access, report, w.ID, a.ID)
 	case a.Role == RoleLead && a.Phase == PhaseDirect:
 		c.writeLedger(w, run, atts)
 		if err := c.writeJobsFile(w, run, atts); err != nil {
@@ -224,7 +298,7 @@ Write %s, then stop:
  "findings": [{"id": "A1", "claim": "C2", "problem": "unsupported|misquoted|number|citation|history|causal|overclaim|counterevidence|alternative|wording|outcome", "detail": "...", "evidence": "E1.2", "fix": "synthesis|research", "significant": true}]}
 
 report_sha256 is the hash above: the version you audited. "checked" lists the claims you checked yourself: with a pass verdict every claim of the answer must be in it; with a fail verdict every claim that cites evidence must be in it or have a finding. "reopened" lists the ids of the ledger (sources "S-…", evidence "E…") you opened again yourself. A claim counts as verified only when it is in "checked" and, for every piece of evidence it rests on, you reopened that observation, one under the interpretation it cites, or its source (or the original); for a contradicted claim, each piece of what contradicts it. A claim that joins two facts is verified only when the evidence of both was reopened. An interpretation is a researcher's reading, not evidence, and reopening an interpretation alone verifies nothing: open the observation under it or its source. Reopening only a claim's counterevidence, or evidence it does not rest on, verifies nothing. A pass checks every claim and verifies every claim that cites evidence. Status "incomplete" when you could not check everything, saying what in summary; "blocked" only when you cannot work at all.
-`, c.versionPath(w, synth.ID), sha, c.acceptedPath(w, synth), ledger, accepted(RoleLead, PhasePlan), researchRules(a, ""), report, w.ID, a.ID, sha)
+`, c.versionPath(w, synth.ID), sha, c.acceptedPath(w, synth), ledger, accepted(RoleLead, PhasePlan), researchRules(a, "")+access, report, w.ID, a.ID, sha)
 	default:
 		return nil, fmt.Errorf("no research prompt for %s in phase %s", a.Role, a.Phase)
 	}
@@ -262,6 +336,8 @@ Plan the research. Do not answer the question yet and do not research it yoursel
 - Ask for the first wave: at most %d jobs; every job it takes is one fewer for later, targeted waves. Each job gets the question file and its own job, nothing else: state each job's question and scope neutrally, without your preferred explanation or your hypotheses (neither their ids nor their statements), so the first wave explores independently. Its sources say only where to look, each one token without spaces: a URL (https://…), a path (/path), a DOI (10.1000/x), a host (dut1) or an identifier (web, repository, ABC-123); a source the user named is written exactly as given. Never a search phrase or a statement: the researcher picks its own searches. A first-wave job has only the fields below; a trigger, a reason or earlier evidence is for later waves, and the workflow does not pass them to the first.
 The answer will be written in %s.
 
+Remote sources: %s
+
 %s
 ## Report
 
@@ -274,11 +350,11 @@ Write %s, then stop:
  "jobs": [{"role": "web|internal|code|runtime", "question": "...", "scope": "...", "sources": ["<URL, path, DOI, host or identifier>"], "subquestions": ["Q1"], "targets": [], "active": false}]}
 
 Status "blocked" with your question in summary only when you need the user before anything can start.
-`, run.spec.Depth, bud.MaxWaves, bud.MaxParallel, bud.MaxJobs, bud.MaxSteps, bud.MaxRevisions, roles.String(), firstWave, language,
+`, run.spec.Depth, bud.MaxWaves, bud.MaxParallel, bud.MaxJobs, bud.MaxSteps, bud.MaxRevisions, roles.String(), firstWave, language, remoteSources(run.spec),
 		researchRules(a, ""), report, w.ID, a.ID)
 }
 
-func (c *Controller) researcherPrompt(b *strings.Builder, w *Workflow, run *researchRun, atts []*Attempt, a *Attempt, report string) error {
+func (c *Controller) researcherPrompt(b *strings.Builder, w *Workflow, run *researchRun, atts []*Attempt, a *Attempt, report, access string) error {
 	job := run.byID[researchRef(a)]
 	if job == nil {
 		return fmt.Errorf("research job %s is missing", researchRef(a))
@@ -354,7 +430,9 @@ func (c *Controller) researcherPrompt(b *strings.Builder, w *Workflow, run *rese
 	fmt.Fprintf(b, "You are a researcher of this workflow: %s. Your job, with the sources you may use: %s (job %s, wave %d).\n\n", researchRoleName(job.Role), jobPath, job.ID, job.Wave)
 	if job.Wave == 1 {
 		b.WriteString("You work independently: you see no plan, no hypothesis and no other researcher's findings, and nobody sees yours until the wave ends. Investigate the job as stated; do not try to confirm any expected answer.\n\n")
-		fmt.Fprintf(b, "Do not open this workflow's own files under %s besides the question and your step directory: they hold the plan and the other jobs.\n\n", filepath.Join(c.Root, w.ID))
+		if !session.IsCodexCompatible(a.Assignment.Tool) {
+			fmt.Fprintf(b, "Do not open this workflow's own files under %s besides the question and your step directory: they hold the plan and the other jobs.\n\n", filepath.Join(c.Root, w.ID))
+		}
 		if _, left := c.researchReadDirs(w, run, a); len(left) > 0 && session.IsClaudeCompatible(a.Assignment.Tool) {
 			fmt.Fprintf(b, "The source %s holds this workflow's own files, so this first-wave step does not get it: work from the other sources, and name it among your limitations.\n\n", strings.Join(left, ", "))
 		}
@@ -385,7 +463,7 @@ Write %s, then stop:
  "limitations": ["..."], "alternatives": ["<alternative explanations>"], "unresolved": ["..."]}
 
 List every source you tried, the ones you could not reach too, with the reason as their access. An observation rests on a source you read. Its target is the machine or device you observed, one the research names, and stays empty for anything else. Status "incomplete" when you covered only part of the job, saying what in summary; "blocked" when you could not work at all.
-`, researchRules(a, active), report, w.ID, a.ID)
+`, researchRules(a, active)+access, report, w.ID, a.ID)
 	return nil
 }
 

@@ -7158,6 +7158,30 @@ type WorkflowSettings struct {
 	// its tool's default account as it is when the workflow is created.
 	// Accounts are fixed when a workflow is created.
 	Accounts map[string]map[string]string `toml:"accounts,omitempty"`
+
+	// Research lists what the steps of a research workflow may run to read
+	// remote sources.
+	Research WorkflowResearchSettings `toml:"research,omitempty"`
+}
+
+// WorkflowResearchSettings configures research workflows. It is fixed when
+// a workflow is created.
+type WorkflowResearchSettings struct {
+	// ReadCommands are the commands with which researchers read remote
+	// sources, such as "gh pr view" or "ssh testbed": a call that begins
+	// with exactly these words runs. Their own commands have no network, so
+	// with none (the default) they reach no tracker, CI server or machine.
+	// List only commands that read: Agent Deck does not check what one does
+	// on the remote side, and "ssh testbed" runs any command there. The
+	// commands' credentials must be in files, not in environment variables.
+	ReadCommands []string `toml:"read_commands,omitempty"`
+
+	// ReadPath are directories the read commands are found in, before PATH.
+	ReadPath []string `toml:"read_path,omitempty"`
+
+	// ReadWriteDirs are directories the read commands may write, such as
+	// their caches; the rest of the disk is read-only to them.
+	ReadWriteDirs []string `toml:"read_write_dirs,omitempty"`
 }
 
 // WorkflowPreset assigns the agent roles of a workflow. The verifier is not

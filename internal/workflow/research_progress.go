@@ -44,14 +44,16 @@ type ResearchStep struct {
 // ResearchProgress is the state of a research workflow for the CLI and
 // the TUI.
 type ResearchProgress struct {
-	Question string            `json:"question"`
-	Depth    string            `json:"depth"`
-	Budget   ResearchBudget    `json:"budget"`
-	Used     ResearchUsed      `json:"used"`
-	Phase    Phase             `json:"phase"`
-	Wave     int               `json:"wave"`
-	Agents   []ResearchAgent   `json:"agents"`
-	Jobs     []ResearchJobView `json:"jobs"`
+	Question string         `json:"question"`
+	Depth    string         `json:"depth"`
+	Budget   ResearchBudget `json:"budget"`
+	// ReadCommands are the commands it may read remote sources with.
+	ReadCommands []string          `json:"read_commands"`
+	Used         ResearchUsed      `json:"used"`
+	Phase        Phase             `json:"phase"`
+	Wave         int               `json:"wave"`
+	Agents       []ResearchAgent   `json:"agents"`
+	Jobs         []ResearchJobView `json:"jobs"`
 	// Directions are the questions of the jobs at work.
 	Directions []string `json:"active_directions"`
 	// Mandatory is how many mandatory subquestions are answered, of all.
@@ -115,7 +117,7 @@ func (c *Controller) ResearchProgress(id string) (ResearchProgress, error) {
 	if err != nil {
 		return ResearchProgress{}, err
 	}
-	p := ResearchProgress{Question: run.spec.Question, Depth: run.spec.Depth, Budget: run.spec.Budget, Phase: w.Phase, Wave: run.wave(),
+	p := ResearchProgress{Question: run.spec.Question, Depth: run.spec.Depth, Budget: run.spec.Budget, ReadCommands: append([]string{}, run.spec.ReadAccess.Names()...), Phase: w.Phase, Wave: run.wave(),
 		Jobs: []ResearchJobView{}, Directions: []string{}, Agents: []ResearchAgent{}, Blocked: []ResearchStep{},
 		Used:   ResearchUsed{Waves: run.wave(), Jobs: len(run.jobs), Steps: len(atts), Revisions: max(0, synthRounds(atts)-1)},
 		Result: c.ResultPath(w), Evidence: c.LedgerPath(w), Data: c.researchResultJSON(w)}
@@ -174,11 +176,16 @@ func (c *Controller) ResearchProgress(id string) (ResearchProgress, error) {
 
 // Summary is the progress in a few short lines, for the CLI's status.
 func (p ResearchProgress) Summary() []string {
+	remote := "none: researchers reach no tracker, CI server or machine ([workflow.research] read_commands was empty)"
+	if len(p.ReadCommands) > 0 {
+		remote = strings.Join(p.ReadCommands, "; ")
+	}
 	lines := []string{
 		fmt.Sprintf("depth %s · phase %s · wave %d of %d · jobs %d of %d · steps %d of %d",
 			p.Depth, p.Phase, p.Wave, p.Budget.MaxWaves, p.Used.Jobs, p.Budget.MaxJobs, p.Used.Steps, p.Budget.MaxSteps),
 		fmt.Sprintf("mandatory subquestions answered %d of %d · unresolved significant contradictions %d",
 			p.MandatoryAnswered, p.MandatoryTotal, p.Contradictions),
+		"read commands: " + remote,
 	}
 	var avail []string
 	for _, k := range []string{"read", "unavailable", "denied", "not_configured", "no_results"} {

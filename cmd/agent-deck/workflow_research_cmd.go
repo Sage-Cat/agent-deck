@@ -1,10 +1,16 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
+	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 
+	"github.com/asheshgoplani/agent-deck/internal/readcmd"
 	"github.com/asheshgoplani/agent-deck/internal/workflow"
 )
 
@@ -95,12 +101,17 @@ func printResearchCreated(c *workflow.Controller, k workflow.Kind, w *workflow.W
 	if jsonOut {
 		d, derr := createdDriver(c, w.ID, noDriver)
 		return printWorkflowJSON(map[string]any{"success": true, "id": w.ID, "kind": k.ID, "title": w.Title, "directory": w.RepoPath,
-			"question": p.Question, "depth": p.Depth, "budget": p.Budget, "state": w.State, "agents": k.Agents(),
+			"question": p.Question, "depth": p.Depth, "budget": p.Budget, "read_commands": p.ReadCommands, "state": w.State, "agents": k.Agents(),
 			"result": p.Result, "evidence": p.Evidence, "driver": driverJSON(d, derr)})
 	}
 	fmt.Printf("Created %s workflow %s (%s), depth %s, in %s (outside git)\n", k.Title, w.ID, w.Title, p.Depth, w.RepoPath)
 	fmt.Printf("  budget: %d waves, %d researchers at once, %d jobs, %d revisions, %d steps\n",
 		p.Budget.MaxWaves, p.Budget.MaxParallel, p.Budget.MaxJobs, p.Budget.MaxRevisions, p.Budget.MaxSteps)
+	remote := "none, so researchers reach no tracker, CI server or machine (set [workflow.research] read_commands)"
+	if len(p.ReadCommands) > 0 {
+		remote = strings.Join(p.ReadCommands, "; ")
+	}
+	fmt.Printf("  read commands: %s\n", remote)
 	fmt.Printf("  agents: %s\n  result: %s\n", k.Agents(), p.Result)
 	printDriverStarted(c, w.ID, noDriver)
 	return nil
@@ -138,4 +149,25 @@ func printResearchStatus(c *workflow.Controller, w *workflow.Workflow) {
 		fmt.Printf("  needs you %s (%s, %s): %s\n", s.Attempt, s.Role, s.State, s.Reason)
 	}
 	fmt.Printf("  evidence %s\n", p.Evidence)
+}
+
+// workflowReadCommands serves a research step its read commands over stdio
+// until the step's agent closes it.
+func workflowReadCommands(args []string) error {
+	fs := flag.NewFlagSet("workflow read-commands", flag.ContinueOnError)
+	specPath := fs.String("spec", "", "Read-command spec file written by the controller")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	b, err := os.ReadFile(*specPath)
+	if err != nil {
+		return fmt.Errorf("reading the read-command spec: %w", err)
+	}
+	var spec readcmd.Spec
+	if err := json.Unmarshal(b, &spec); err != nil {
+		return fmt.Errorf("decoding the read-command spec: %w", err)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	defer stop()
+	return readcmd.Serve(ctx, &spec, Version, os.Stdin, os.Stdout)
 }

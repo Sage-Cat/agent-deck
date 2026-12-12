@@ -16,6 +16,7 @@ import (
 	"unicode"
 
 	"github.com/asheshgoplani/agent-deck/internal/atomicfile"
+	"github.com/asheshgoplani/agent-deck/internal/readcmd"
 	"github.com/asheshgoplani/agent-deck/internal/session"
 )
 
@@ -35,7 +36,7 @@ import (
 // from the accepted report of the newest finished attempt of each job.
 
 // researchPromptVersion is recorded with every research workflow.
-const researchPromptVersion = 3
+const researchPromptVersion = 4
 
 // ranOnceMore prefixes the reason of a step that ran once more.
 const ranOnceMore = "runs once more: "
@@ -216,6 +217,18 @@ func (c *Controller) createResearch(ctx context.Context, o CreateOptions, k Kind
 	}
 	for _, r := range trimmed(ro.Repos) {
 		spec.Repos = append(spec.Repos, researchRepo(ctx, r, dir))
+	}
+	// The read commands are the ones configured now: a later change of the
+	// configuration does not reach a running research.
+	cfg, err := session.LoadUserConfig()
+	if err != nil {
+		return nil, fmt.Errorf("reading the configuration: %w", err)
+	}
+	if cfg != nil {
+		r := cfg.Workflow.Research
+		if spec.ReadAccess, err = readcmd.Resolve(r.ReadCommands, r.ReadPath, r.ReadWriteDirs, session.ExpandPath); err != nil {
+			return nil, fmt.Errorf("[workflow.research] %w", err)
+		}
 	}
 	group := strings.TrimSpace(o.Group)
 	if group == "" {
@@ -814,8 +827,13 @@ func (c *Controller) startResearch(ctx context.Context, k Kind, w *Workflow, t *
 	}
 	ls := LaunchSpec{Path: a.Workspace, Tool: a.Assignment.Tool, Account: a.Assignment.Account, Model: a.Assignment.Model,
 		Effort: a.Assignment.Effort, MessageFile: path, Parent: lead, Group: group, ReadOnly: true}
-	if session.IsClaudeCompatible(ls.Tool) {
+	switch {
+	case session.IsClaudeCompatible(ls.Tool):
 		ls.ReadDirs, _ = c.researchReadDirs(w, run, a)
+	case session.IsCodexCompatible(ls.Tool):
+		if ls.Profile, ls.ProfileFile, err = c.codexAccess(w, spec, run, a, group); err != nil {
+			return true, c.blockAttempt(w, a, ExecBlocked, "preparing what the step may reach: "+err.Error()+"; fix it, then retry")
+		}
 	}
 	if a.Role == RoleLead {
 		ls.Parent = ""
@@ -881,13 +899,7 @@ func (c *Controller) researchReadDirs(w *Workflow, run *researchRun, a *Attempt)
 		}
 		paths = append(paths, spec.Paths...)
 	}
-	resolved := func(p string) string {
-		if r, err := filepath.EvalSymlinks(p); err == nil {
-			return r
-		}
-		return p
-	}
-	ownReal := resolved(own)
+	ownReal := resolvedPath(own)
 	for i, p := range paths {
 		fi, err := os.Stat(p)
 		if err != nil || !filepath.IsAbs(p) {
@@ -899,7 +911,7 @@ func (c *Controller) researchReadDirs(w *Workflow, run *researchRun, a *Attempt)
 		}
 		dir = filepath.Clean(dir)
 		if firstWave && i > 0 {
-			if rel, err := filepath.Rel(resolved(dir), ownReal); err == nil && filepath.IsLocal(rel) {
+			if rel, err := filepath.Rel(resolvedPath(dir), ownReal); err == nil && filepath.IsLocal(rel) {
 				if !slices.Contains(left, p) {
 					left = append(left, p)
 				}

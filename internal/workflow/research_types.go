@@ -3,6 +3,8 @@ package workflow
 import (
 	"fmt"
 	"strings"
+
+	"github.com/asheshgoplani/agent-deck/internal/readcmd"
 )
 
 // Types of the research kind: its roles and phases, the depth presets and
@@ -154,6 +156,9 @@ type ResearchSpec struct {
 	Format       string         `json:"format,omitempty"`
 	Language     string         `json:"language,omitempty"`
 	AllowChanges string         `json:"allow_changes,omitempty"`
+	// ReadAccess are the commands that read remote sources for it, nil when
+	// none were configured when it was created.
+	ReadAccess *readcmd.Access `json:"read_access,omitempty"`
 }
 
 // --- reports ----------------------------------------------------------------

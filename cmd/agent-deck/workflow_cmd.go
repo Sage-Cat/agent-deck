@@ -76,6 +76,9 @@ Commands:
                once you have checked that it is free
   presets      List the role presets from [workflow.presets]
   exec-check   Run a verification (started by the controller in its own session)
+  read-commands
+               Serve a research step the read commands of its workflow
+               (started by the step's agent)
 
 Role assignments are tool[:account[:model[:effort]]], for example
   --code codex::gpt-6.2-sol:xhigh   --review claude:personal`)
@@ -120,6 +123,8 @@ func handleWorkflow(profile string, args []string) {
 		err = workflowKinds(args[1:])
 	case "exec-check":
 		err = workflowExecCheck(args[1:])
+	case "read-commands":
+		err = workflowReadCommands(args[1:])
 	default:
 		err = fmt.Errorf("unknown workflow command %q (see agent-deck workflow help)", args[0])
 	}
