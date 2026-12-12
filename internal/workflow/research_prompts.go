@@ -511,7 +511,7 @@ Write the answer, then %s, then stop:
  "open": [{"id": "O1", "question": "...", "why": "...", "next_action": "..."}],
  "coverage": [{"subquestion": "Q1", "status": "answered|partial|unanswered", "claims": ["C1"], "note": ""}]}
 
-Answered needs every mandatory subquestion answered; answered and partial need at least one confirmed or likely claim. The coverage cites only claim ids of this report: an answered subquestion cites a confirmed or likely claim, a partial one at least one claim. Inconclusive is a legitimate outcome: never fill a gap with a guess. A contradiction keeps the analyst's id. List every significant contradiction of the evidence in the report, and name each by its id in the answer's contradictions section: explained, with its explanation, or unresolved. A synthesis that leaves one out is not accepted, and none can be made insignificant.
+Answered needs every mandatory subquestion answered; answered and partial need at least one confirmed or likely claim. The coverage cites only claim ids of this report that serve that subquestion (a claim's "subquestions" name the ones it serves; it covers no other): an answered subquestion cites a confirmed or likely claim, a partial one at least one claim. Inconclusive is a legitimate outcome: never fill a gap with a guess. A contradiction keeps the analyst's id. List every significant contradiction of the evidence in the report, and name each by its id in the answer's contradictions section: explained, with its explanation, or unresolved. A synthesis that leaves one out is not accepted, and none can be made insignificant.
 `, plan, c.LedgerPath(w), orNone(gaps), c.jobsPath(w), revision, draftPath(a), language, format, researchRules(a, ""), report, w.ID, a.ID)
 }
 

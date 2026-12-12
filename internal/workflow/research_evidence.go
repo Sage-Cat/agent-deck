@@ -1051,7 +1051,8 @@ func checkCoverage(cov []QuestionCoverage, l Ledger, all bool) error {
 // checkSynthesis checks the synthesis against the evidence: every claim has
 // a class and rests on evidence that exists; a confirmed claim rests on at
 // least one direct observation; the coverage cites only claims the answer
-// makes, an answered subquestion a confirmed or likely one; answered needs
+// makes that serve that subquestion (when a claim names the ones it
+// serves), an answered subquestion a confirmed or likely one; answered needs
 // every mandatory subquestion answered, and answered or partial at least
 // one confirmed or likely claim.
 func checkSynthesis(r SynthesisReport, l Ledger) error {
@@ -1135,14 +1136,20 @@ func checkSynthesis(r SynthesisReport, l Ledger) error {
 		return err
 	}
 	strong := map[string]bool{}
+	serves := map[string][]string{}
 	for _, c := range r.Claims {
 		strong[c.ID] = c.Class == ClassConfirmed || c.Class == ClassLikely
+		serves[c.ID] = c.Subquestions
 	}
 	for _, cv := range r.Coverage {
 		supported := false
 		for _, id := range cv.Claims {
 			if !ids[id] {
 				return fmt.Errorf("coverage of %s names claim %s, which the answer does not make", cv.Subquestion, id)
+			}
+			// A claim that names the subquestions it serves covers only those.
+			if qs := serves[id]; len(qs) > 0 && !slices.Contains(qs, cv.Subquestion) {
+				return fmt.Errorf("coverage of %s names claim %s, which serves %s: a subquestion is covered only by claims that serve it", cv.Subquestion, id, strings.Join(qs, ", "))
 			}
 			supported = supported || strong[id]
 		}
