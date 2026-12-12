@@ -154,9 +154,10 @@ func TestWorkflowReviewDepthChangeOutputs(t *testing.T) {
 		name, kind, depth, want string
 		flag                    bool
 	}{
-		{"default", "review", "", "regular", false}, {"empty", "review", "", "regular", true}, {"regular", "review", " REGULAR ", "regular", true},
+		{"default", "review", "", "regular", false}, {"empty", "review", "", "regular", true}, {"blank", "review", "   ", "regular", true},
+		{"regular", "review", " REGULAR ", "regular", true},
 		{"deep", "review", "deep", "deep", true}, {"spaces", "review", " DeEp ", "deep", true}, {"case", "review", "Deep", "deep", true},
-		{"alias", "review-deep", "", "deep", false}, {"alias-agrees", "review-deep", " DEEP ", "deep", true},
+		{"alias", "review-deep", "", "deep", false}, {"alias-empty", "review-deep", "", "deep", true}, {"alias-agrees", "review-deep", " DEEP ", "deep", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			home, repo := t.TempDir(), creationRepo(t)
@@ -186,20 +187,23 @@ func TestWorkflowReviewDepthChangeOutputs(t *testing.T) {
 			detail := events[0].(map[string]any)["detail"].(map[string]any)
 			detail["kind"], detail["depth"] = "review", tc.want
 			depthSubset(t, "workflow", want, actual)
-			for _, cmd := range []string{"status", "list"} {
-				args := []string{cmd}
-				if cmd == "status" {
-					args = append(args, id)
-				}
-				if !strings.Contains(strings.ToLower(depthCLI(t, home, args...)), tc.want) {
-					t.Errorf("%s lacks %s", cmd, tc.want)
-				}
+			// Paths and the lead's title may hold the word too: ask for the
+			// depth by name.
+			depth := regexp.MustCompile(`(?i)\bdepth\b[:\s]+` + tc.want + `\b`)
+			if out := depthCLI(t, home, "status", id); !depth.MatchString(out) {
+				t.Errorf("status does not say depth %s:\n%s", tc.want, out)
+			}
+			if out := depthCLI(t, home, "list"); !strings.Contains(strings.ToLower(out), tc.want) {
+				t.Errorf("list lacks %s:\n%s", tc.want, out)
 			}
 			dir := t.TempDir()
 			depthCLI(t, home, "report", id, "--out", dir)
 			md, err := os.ReadFile(filepath.Join(dir, "report.md"))
-			if err != nil || !strings.Contains(strings.ToLower(string(md)), tc.want) {
-				t.Errorf("Markdown lacks %q: %v", tc.want, err)
+			if err != nil || !depth.Match(md) {
+				t.Errorf("Markdown does not say depth %s: %v\n%s", tc.want, err, md)
+			}
+			if agents := want["create"].(map[string]any)["agents"].(string); !strings.Contains(string(md), agents) {
+				t.Errorf("Markdown names other agents than %s:\n%s", agents, md)
 			}
 		})
 	}
@@ -256,15 +260,15 @@ func TestWorkflowReviewDepthChangeCatalog(t *testing.T) {
 			key = "review-deep"
 		}
 		base := old[key].(map[string]any)
-		for _, f := range []string{"agents", "price"} {
+		for _, f := range []string{"agents", "price", "summary"} {
 			depthSubset(t, name+"."+f, base[f], depth[f])
 		}
 		isDefault, _ := depth["default"].(bool)
 		if isDefault != (name == "regular") {
 			t.Errorf("%s default=%v", name, isDefault)
 		}
-		for _, s := range append(strings.Split(base["agents"].(string), ", "), name, base["price"].(string)) {
-			if !strings.Contains(strings.ToLower(menu), strings.ToLower(s)) {
+		for _, s := range append(strings.Split(base["agents"].(string), ", "), name, base["price"].(string), base["summary"].(string)) {
+			if !strings.Contains(strings.ToLower(strings.Join(strings.Fields(menu), " ")), strings.ToLower(s)) {
 				t.Errorf("review menu lacks %q", s)
 			}
 		}
@@ -327,8 +331,9 @@ func TestWorkflowReviewDepthChangeRefusals(t *testing.T) {
 		t.Run("unknown-"+s, func(t *testing.T) { check(t, "review", []string{"--depth", s}, []string{s, "regular", "deep"}, nil) })
 	}
 	for _, kind := range []string{"code", "scientific-writing", "refactoring", "feature", "bugfix", "refactor", "docs"} {
-		for _, d := range []string{"regular", "deep"} {
-			t.Run(kind+"-"+d, func(t *testing.T) {
+		// A flag given without a value is given all the same.
+		for name, d := range map[string]string{"regular": "regular", "deep": "deep", "empty": "", "blank": "   "} {
+			t.Run(kind+"-"+name, func(t *testing.T) {
 				check(t, kind, []string{"--depth", d}, []string{"--depth", "review", "research"}, nil)
 			})
 		}
@@ -657,5 +662,131 @@ func TestWorkflowReviewDepthResearchOnlyFlags(t *testing.T) {
 	}
 	if rows := depthList(t, home, "list", "--json"); len(rows) != 0 {
 		t.Fatal("a rejected research-only flag created a review")
+	}
+}
+
+// A refused depth leaves a fresh profile as it was: opening the store
+// creates it, or migrates an older one.
+func TestWorkflowReviewDepthChangeRefusalOpensNoStore(t *testing.T) {
+	repo := creationRepo(t)
+	for name, tc := range map[string]struct {
+		args  []string
+		words []string
+	}{
+		"unknown":        {[]string{"--kind", "review", "--depth", "quick"}, []string{"quick", "regular", "deep"}},
+		"contradiction":  {[]string{"--kind", "review-deep", "--depth", "regular"}, []string{"review-deep", "regular"}},
+		"without-depths": {[]string{"--kind", "feature", "--depth", "deep"}, []string{"--depth", "review", "research"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			home := t.TempDir()
+			out, stderr, rc := runAgentDeck(t, home, append([]string{"workflow", "create", "--no-driver", "--repo", repo, "--goal", "Inspect"}, tc.args...)...)
+			if rc == 0 {
+				t.Fatalf("accepted %v", tc.args)
+			}
+			for _, w := range tc.words {
+				if !strings.Contains(strings.ToLower(out+stderr), w) {
+					t.Errorf("error for %v lacks %q: %s%s", tc.args, w, out, stderr)
+				}
+			}
+			err := filepath.WalkDir(home, func(path string, d os.DirEntry, err error) error {
+				if err == nil && (d.Name() == "state.db" || d.Name() == "workflows") {
+					t.Errorf("the refusal created %s", path)
+				}
+				return err
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+// The text of a creation names the agents that run, however the deep review
+// was asked for.
+func TestWorkflowReviewDepthChangeCreatedText(t *testing.T) {
+	for name, tc := range map[string]struct {
+		args []string
+		id   string
+	}{
+		"regular": {[]string{"--kind", "review"}, "review"},
+		"deep":    {[]string{"--kind", "review", "--depth", "deep"}, "review-deep"},
+		"alias":   {[]string{"--kind", "review-deep"}, "review-deep"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			k, _ := workflow.LookupKind(tc.id)
+			out := depthCLI(t, t.TempDir(), append([]string{"create", "--no-driver", "--goal", "Inspect the change", "--repo", creationRepo(t)}, tc.args...)...)
+			if !strings.Contains(out, "agents: "+k.Agents()+"\n") {
+				t.Errorf("creation says other agents than %s:\n%s", k.Agents(), out)
+			}
+		})
+	}
+}
+
+// mixedWorkflowList creates a workflow of several kinds in one profile and
+// returns their ids by kind.
+func mixedWorkflowList(t *testing.T, home string) map[string]string {
+	t.Helper()
+	repo, ids := creationRepo(t), map[string]string{}
+	for kind, args := range map[string][]string{
+		"review": nil, "research": nil,
+		"code":        {"--check", "unit=true"},
+		"refactoring": {"--done-when", "it still works"},
+		"feature":     {"--check", "unit=true", "--code", "codex", "--review", "claude"},
+	} {
+		w := depthObject(t, depthCLI(t, home, append([]string{"create", "--no-driver", "--json", "--kind", kind, "--repo", repo,
+			"--goal", "Inspect the " + kind + " row"}, args...)...))
+		ids[kind], _ = w["id"].(string)
+	}
+	return ids
+}
+
+// Only a review gained a depth: the rows of the other kinds keep exactly
+// the fields they had, next to a review too.
+func TestWorkflowReviewDepthOtherRowsInList(t *testing.T) {
+	home := t.TempDir()
+	ids := mixedWorkflowList(t, home)
+	fields := []string{"base_commit", "created_at", "fix_limit", "id", "paused", "phase", "profile", "profile_digest", "reason", "repo",
+		"result_branch", "result_commit", "roles", "state", "target", "title", "updated_at", "verification"}
+	rows := map[string]map[string]any{}
+	for _, r := range depthList(t, home, "list", "--json") {
+		rows[r["id"].(string)] = r
+	}
+	text := depthCLI(t, home, "list")
+	for kind, id := range ids {
+		r := rows[id]
+		if r == nil {
+			t.Fatalf("%s is not in the list", kind)
+		}
+		var got []string
+		for f := range r {
+			got = append(got, f)
+		}
+		sort.Strings(got)
+		if kind != "review" && !reflect.DeepEqual(got, fields) {
+			t.Errorf("fields of a %s row: %v, want %v", kind, got, fields)
+		}
+		line := regexp.MustCompile("(?m)^" + id + " .*$").FindString(text)
+		for _, v := range []string{r["state"].(string), r["phase"].(string)} {
+			if !strings.Contains(line, " "+v+" ") {
+				t.Errorf("text row of %s lacks %q: %q", kind, v, line)
+			}
+		}
+		if !strings.HasSuffix(line, "  Inspect the "+kind+" row") {
+			t.Errorf("text row of %s does not end with its title: %q", kind, line)
+		}
+	}
+}
+
+// The text list names the kind of every row in the column before the title.
+func TestWorkflowReviewDepthChangeListNamesKinds(t *testing.T) {
+	home := t.TempDir()
+	ids := mixedWorkflowList(t, home)
+	text := depthCLI(t, home, "list")
+	for kind, id := range ids {
+		line := regexp.MustCompile("(?m)^" + id + " .*$").FindString(text)
+		cols := regexp.MustCompile(`\s{2,}`).Split(line, -1)
+		if len(cols) != 5 || !strings.HasPrefix(cols[3], kind) || strings.Contains(cols[3], "regular") != (kind == "review") {
+			t.Errorf("text row of %s: %q", kind, line)
+		}
 	}
 }

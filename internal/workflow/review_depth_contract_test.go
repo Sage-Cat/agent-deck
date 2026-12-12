@@ -31,19 +31,21 @@ func TestReviewDepthSlots(t *testing.T) {
 	opus := Slot{Label: "opus", Assignment: Assignment{Tool: "claude", Model: "claude-opus-5-5", Effort: "xhigh"}}
 	astra := Slot{Label: "astra", Assignment: Assignment{Tool: "codex", Model: "gpt-6.2-astra", Effort: "xhigh"}}
 	for _, tc := range []struct {
-		id, price           string
-		lead, second, check Slot
+		id, title, summary, price string
+		lead, second, check       Slot
 	}{
-		{"review", "~$0.80, +$0.36 with targeted checks", opus, sonnet, astra},
-		{"review-deep", "~$1.30, +$0.18 with targeted checks", astra, opus, opus},
+		{"review", "Review", "Sol and Sonnet review independently; Opus maps the risks first, rules on every finding and writes the report",
+			"~$0.80, +$0.36 with targeted checks", opus, sonnet, astra},
+		{"review-deep", "Deep review", "for state machines, timers, concurrency and recovery: Sol and Opus review independently; Astra maps the risks, rules and writes the report",
+			"~$1.30, +$0.18 with targeted checks", astra, opus, opus},
 	} {
 		k, ok := LookupKind(tc.id)
 		first, second := sol, tc.second
 		first.Focus = "states, the order of events, object lifetime, resource cleanup and repeated calls"
 		second.Focus = "contracts between components, assumptions about the environment, failures, recovery, and whether it meets the real need"
 		sameSlot := func(a, b Slot) bool { return a.Label == b.Label && a.Assignment == b.Assignment && a.Focus == b.Focus }
-		if !ok || k.Price != tc.price || !sameSlot(k.Lead, tc.lead) || !sameSlot(k.Probe, tc.check) || !slices.EqualFunc(k.Peers, []Slot{first, second}, sameSlot) {
-			t.Fatalf("%s slots or price changed: %+v", tc.id, k)
+		if !ok || k.Title != tc.title || k.Summary != tc.summary || k.Price != tc.price || !sameSlot(k.Lead, tc.lead) || !sameSlot(k.Probe, tc.check) || !slices.EqualFunc(k.Peers, []Slot{first, second}, sameSlot) {
+			t.Fatalf("%s title, summary, price or slots changed: %+v", tc.id, k)
 		}
 	}
 }
@@ -147,6 +149,11 @@ func TestReviewDepthChangeConfiguredCourse(t *testing.T) {
 				addTestReviewDepth(t, name, k)
 			}
 			h, crew := newReviewHarness(t)
+			// A depth is chosen by --depth alone: how its rows are named in
+			// the store gives it no second name to create it by.
+			if _, err := h.c.Create(context.Background(), depthOptions(t, h.repo, "review-"+name, "")); err == nil || !strings.Contains(err.Error(), "unknown workflow kind") {
+				t.Errorf("--kind review-%s: %v", name, err)
+			}
 			for _, p := range k.Peers {
 				crew.findings[p.Label] = []PeerFinding{{Claim: p.Focus, Location: "timer.c:1"}}
 				if name == "same-model" {
@@ -274,5 +281,37 @@ func TestReviewDepthChangePeerIdentity(t *testing.T) {
 	}
 	if !slices.Equal(peerResults(k, atts), atts) {
 		t.Error("a finished report was replaced by another from the same model")
+	}
+}
+
+// The report delivered by this build says which review it was, although the
+// workflow ended without a driver.
+func TestReviewDepthChangeDelivery(t *testing.T) {
+	for _, tc := range []struct{ name, kind, depth, want string }{
+		{"regular", "review", "", "regular"}, {"deep", "review", "deep", "deep"}, {"alias", "review-deep", "", "deep"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, _ := newReviewHarness(t)
+			w, err := h.c.Create(context.Background(), depthOptions(t, h.repo, tc.kind, tc.depth))
+			if err != nil {
+				t.Fatal(err)
+			}
+			out := filepath.Join(t.TempDir(), "delivered.json")
+			h.c.ReportCommand = []string{"/bin/sh", "-c", `cat > "$1"`, "report", out}
+			if _, err := h.c.Cancel(context.Background(), w.ID); err != nil {
+				t.Fatal(err)
+			}
+			b, err := os.ReadFile(out)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var r map[string]any
+			if err := json.Unmarshal(b, &r); err != nil {
+				t.Fatal(err)
+			}
+			if r["kind"] != "review" || r["depth"] != tc.want {
+				t.Errorf("delivered kind %v depth %v, want review %s", r["kind"], r["depth"], tc.want)
+			}
+		})
 	}
 }

@@ -174,6 +174,37 @@ func TestReviewDepthStoredActions(t *testing.T) {
 	}
 }
 
+// What an action refused on an ended review it still refuses, and a second
+// cancel stops nothing again.
+func TestReviewDepthStoredRefusals(t *testing.T) {
+	for _, kind := range []string{"review", "review-deep"} {
+		t.Run(kind+"/ready", func(t *testing.T) {
+			h, _, v := storedReview(t, kind, "done")
+			if v.Workflow.State != StateReady {
+				t.Fatalf("fixture is %s", v.Workflow.State)
+			}
+			if _, err := h.c.Retry(context.Background(), v.Workflow.ID, RetryOptions{}); err == nil || !strings.Contains(err.Error(), "is "+string(StateReady)) {
+				t.Errorf("retry of a finished review: %v", err)
+			}
+		})
+		t.Run(kind+"/cancelled", func(t *testing.T) {
+			h, _, v := storedReview(t, kind, "running")
+			if _, err := h.c.Cancel(context.Background(), v.Workflow.ID); err != nil {
+				t.Fatal(err)
+			}
+			if res, err := h.c.Cancel(context.Background(), v.Workflow.ID); err != nil || len(res.Stopped) != 0 {
+				t.Errorf("second cancel: %+v, %v", res, err)
+			}
+			if err := h.c.Pause(v.Workflow.ID); err == nil || !strings.Contains(err.Error(), "is cancelled") {
+				t.Errorf("pause of a cancelled review: %v", err)
+			}
+			if _, err := h.c.Retry(context.Background(), v.Workflow.ID, RetryOptions{}); err == nil || !strings.Contains(err.Error(), "is cancelled") {
+				t.Errorf("retry of a cancelled review: %v", err)
+			}
+		})
+	}
+}
+
 func TestReviewDepthChangeDeepTitleCollision(t *testing.T) {
 	h, _, old := storedReview(t, "review-deep", "review")
 	o := depthOptions(t, h.repo, "review", "deep")
