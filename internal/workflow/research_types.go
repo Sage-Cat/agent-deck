@@ -121,8 +121,8 @@ type ResearchOptions struct {
 	Format                             string // desired output format
 	Language                           string // output language; "" is the question's
 	// AllowChanges authorizes state-changing operations (experiments,
-	// configuration changes, restarts, flashing) and says on what; "" is
-	// read only.
+	// configuration changes, restarts, flashing) and says on what: when it
+	// names some of Hosts, it covers only those; "" is read only.
 	AllowChanges string
 	// Limits override the depth's; zero keeps it.
 	MaxWaves, MaxParallel, MaxJobs, MaxRevisions, MaxSteps int

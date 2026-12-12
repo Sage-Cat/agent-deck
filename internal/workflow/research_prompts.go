@@ -59,7 +59,11 @@ func (c *Controller) questionFile(w *Workflow, spec *ResearchSpec) (string, erro
 	if spec.AllowChanges == "" {
 		b.WriteString("The research is read only. Nothing may be changed anywhere: no experiments that change state, no configuration changes, restarts, flashing, commits, comments or posts.\n")
 	} else {
-		fmt.Fprintf(&b, "The user authorized these state-changing operations, and only these, on the machines and devices named above: %s\nOnly a runtime job marked active may perform them. Everything else is read only.\n", spec.AllowChanges)
+		on := "the machines and devices named above"
+		if named := hostsNamed(spec.AllowChanges, spec.Hosts); len(named) > 0 {
+			on = strings.Join(named, ", ") + " only, the machines and devices the authorization names"
+		}
+		fmt.Fprintf(&b, "The user authorized these state-changing operations, and only these, on %s: %s\nOnly a runtime job marked active, whose targets are all among them, may perform them. Everything else is read only.\n", on, spec.AllowChanges)
 	}
 	dir := filepath.Join(c.researchDir(w), "context")
 	if err := os.MkdirAll(dir, 0o755); err != nil {

@@ -729,7 +729,8 @@ func jobSourceKey(s string, norm func(string) string) string {
 // targeted job must say what triggered it, why it matters and what would
 // resolve it; a first-wave job names its sources only by where to look
 // (sourceLocator); a runtime job may only reach the machines the user
-// named, and changes their state only when the user authorized changes.
+// named, and changes their state only when the user authorized changes
+// there (hostsNamed).
 func checkJobRequest(j JobRequest, targeted bool, spec *ResearchSpec, evidence map[string]bool) error {
 	if !isResearcherRole(j.Role) {
 		return fmt.Errorf("role %q is not one of %s", j.Role, strings.Join(researcherRoles, ", "))
@@ -776,8 +777,36 @@ func checkJobRequest(j JobRequest, targeted bool, spec *ResearchSpec, evidence m
 		if j.Active && strings.TrimSpace(spec.AllowChanges) == "" {
 			return fmt.Errorf("it changes the state of %s, and the user authorized no changes: research is read only", strings.Join(j.Targets, ", "))
 		}
+		if named := hostsNamed(spec.AllowChanges, spec.Hosts); j.Active && len(named) > 0 {
+			for _, t := range j.Targets {
+				if !containsFold(named, t) {
+					return fmt.Errorf("it changes the state of %s, and the user authorized changes only on %s", t, strings.Join(named, ", "))
+				}
+			}
+		}
 	}
 	return nil
+}
+
+// hostsNamed are the hosts of hosts that an authorization names, each as
+// a name of its own ("dut10" and "dut1.lan" do not name dut1), compared
+// without case. An authorization that names some of the user's hosts
+// covers only those; one that names none covers every host the user named.
+func hostsNamed(allow string, hosts []string) []string {
+	var out []string
+	for _, h := range hosts {
+		name := strings.TrimSpace(h)
+		if name == "" {
+			continue
+		}
+		// Before it no letter, digit, _, -, . or :; after it none but a
+		// closing . or : that no letter or digit follows.
+		re := regexp.MustCompile(`(?i)(?:^|[^\pL\pN_.:-])` + regexp.QuoteMeta(name) + `(?:$|[^\pL\pN_.:-]|[.:]+(?:$|[^\pL\pN]))`)
+		if re.MatchString(allow) {
+			out = append(out, h)
+		}
+	}
+	return out
 }
 
 // sourceLocator reports whether s names only where to look: a URL, a path,

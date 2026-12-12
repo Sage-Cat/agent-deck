@@ -6474,7 +6474,7 @@ Error: flag: help requested
 ```text
 Usage of workflow create:
   -allow-changes string
-    	Research only: the state-changing operations authorized on --hosts (default: read only)
+    	Research only: the state-changing operations authorized on --hosts, or only on the hosts of them it names (default: read only)
   -check value
     	Extra check NAME=SHELL-COMMAND, run by the verifier (repeatable)
   -code string
@@ -6746,7 +6746,7 @@ Error: flag: help requested
 ```text
 Usage of workflow create:
   -allow-changes string
-    	Research only: the state-changing operations authorized on --hosts (default: read only)
+    	Research only: the state-changing operations authorized on --hosts, or only on the hosts of them it names (default: read only)
   -check value
     	Extra check NAME=SHELL-COMMAND, run by the verifier (repeatable)
   -code string

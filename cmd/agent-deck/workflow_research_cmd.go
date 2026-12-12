@@ -30,7 +30,7 @@ func addResearchFlags(fs *flag.FlagSet) *researchFlags {
 	r.restrict = fs.String("restrict", "", "Research only: source restrictions, e.g. which sources not to use")
 	r.format = fs.String("format", "", "Research only: the desired output format")
 	r.language = fs.String("language", "", "Research only: the answer's language (default: the question's)")
-	r.allowChanges = fs.String("allow-changes", "", "Research only: the state-changing operations authorized on --hosts (default: read only)")
+	r.allowChanges = fs.String("allow-changes", "", "Research only: the state-changing operations authorized on --hosts, or only on the hosts of them it names (default: read only)")
 	fs.Var(&r.repos, "repos", "Research only: repositories to investigate; repeatable or comma-separated")
 	fs.Var(&r.paths, "paths", "Research only: local directories and documents; repeatable or comma-separated")
 	fs.Var(&r.urls, "urls", "Research only: URLs to start from; repeatable or comma-separated")
