@@ -123,6 +123,30 @@ func TestPlainClaudeCommand(t *testing.T) {
 	}
 }
 
+// A launcher runs on the account agent-deck chose only when it reads the
+// variable that names that account's config dir.
+func TestClaudeCommandTakesAccount(t *testing.T) {
+	bin := t.TempDir()
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	for name, body := range map[string]string{
+		"takes-account": "#!/bin/sh\nexport CLAUDE_CONFIG_DIR=\"$AGENTDECK_RESOLVED_CONFIG_DIR\"\nexec claude \"$@\"\n",
+		"own-account":   "#!/bin/sh\n# ignores AGENTDECK_RESOLVED_CONFIG_DIR\nCLAUDE_CONFIG_DIR=/x exec claude \"$@\"\n",
+	} {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for cmd, want := range map[string]bool{
+		"claude": true, "claude --debug": true, "takes-account": true, "takes-account --debug": true, filepath.Join(bin, "takes-account"): true,
+		"CLAUDE_CONFIG_DIR=$AGENTDECK_RESOLVED_CONFIG_DIR claude": true,
+		"own-account": false, "no-such-launcher": false, "CLAUDE_CONFIG_DIR=/x claude": false, "": false, "claude 'unterminated": false,
+	} {
+		if got := ClaudeCommandTakesAccount(cmd); got != want {
+			t.Errorf("ClaudeCommandTakesAccount(%q) = %v, want %v", cmd, got, want)
+		}
+	}
+}
+
 // A [claude].command that adds flags to the claude binary still runs the
 // named account: agent-deck exports its config dir.
 func TestNamedAccountWithFlagsInTheClaudeCommand(t *testing.T) {
