@@ -378,3 +378,53 @@ func TestPreAcceptLaunchTrust_ReadDirs(t *testing.T) {
 		t.Errorf("trust entries: %s", body)
 	}
 }
+
+// Claude reads its trust from the profile the session runs on: the home
+// root only when no config dir is set for it. A launcher may run the
+// standard profile without naming it, so there either file counts.
+func TestUntrustedClaudeDirs_ReadsTheSessionsOwnProfile(t *testing.T) {
+	for _, tt := range []struct {
+		name, configDir, command, env string // configDir and env are below home
+		trusted                       string // the file that trusts the directory, below home
+		asks                          bool
+	}{
+		{"no config dir, home root", "", "", "", ".claude.json", false},
+		{"standard config dir, home root", ".claude", "", "", ".claude.json", true},
+		{"standard config dir, its own file", ".claude", "", "", ".claude/.claude.json", false},
+		{"standard config dir under a launcher", ".claude", "my-claude", "", ".claude.json", false},
+		{"another .claude under a launcher", "work/.claude", "my-claude", "", ".claude.json", true},
+		{"the caller's own profile", "", "", "other", "other/.claude.json", true},
+		{"the caller's own profile, home root", "", "", "other", ".claude.json", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			home := newInstallWithConfig(t, nil)
+			t.Setenv("CLAUDE_CONFIG_DIR", "")
+			if tt.env != "" {
+				t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, tt.env))
+			}
+			conf := "[claude]\n"
+			if tt.configDir != "" {
+				conf += "config_dir = \"" + filepath.Join(home, tt.configDir) + "\"\n"
+			}
+			if tt.command != "" {
+				conf += "command = \"" + tt.command + "\"\n"
+			}
+			writeTestFile(t, xdgConfigTOML(home), conf+"[security]\nauto_trust_folders = false\n")
+			ClearUserConfigCache()
+			dir := projectDir(t, home)
+			file := filepath.Join(home, tt.trusted)
+			if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if real, err := filepath.EvalSymlinks(dir); err == nil {
+				dir = real
+			}
+			if err := PreAcceptClaudeTrust(file, dir); err != nil {
+				t.Fatal(err)
+			}
+			if got := len(UntrustedClaudeDirs(&Instance{Tool: "claude", GroupPath: "g"}, []string{dir})) > 0; got != tt.asks {
+				t.Errorf("asks %v, want %v", got, tt.asks)
+			}
+		})
+	}
+}
