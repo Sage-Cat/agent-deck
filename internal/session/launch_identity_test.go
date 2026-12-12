@@ -113,6 +113,8 @@ func TestLaunchIdentity_ClaudeConfigDirIsTheOneEveryPathRunsIn(t *testing.T) {
 // of a credential too (another key may be another account or payer), and
 // no value of a secret is in it.
 func TestLaunchIdentity_EverySettingThatMovesTheAccount(t *testing.T) {
+	providerKey := "model_provider = \"gateway\"\n[model_providers.gateway]\nbase_url = \"https://gateway.example.invalid/v1\"\nenv_key = \"GATEWAY_KEY\"\n" +
+		"env_http_headers = { \"X-Team\" = \"GATEWAY_TEAM\" }\n[model_providers.other]\nbase_url = \"https://other.example.invalid/v1\"\nenv_key = \"OTHER_KEY\"\n"
 	type change struct {
 		name, tool, account string
 		before, after       string // config.toml, %[1]s is a temp dir
@@ -158,6 +160,17 @@ func TestLaunchIdentity_EverySettingThatMovesTheAccount(t *testing.T) {
 			after: "[groups.\"research\".claude.env]\nANTHROPIC_API_KEY = \"secret:personal\"\n", key: "ANTHROPIC_API_KEY in"},
 		{name: "another key in a group env", tool: "claude", before: "[groups.\"research\".claude.env]\nANTHROPIC_API_KEY = \"sk-secret-11\"\n",
 			after: "[groups.\"research\".claude.env]\nANTHROPIC_API_KEY = \"sk-secret-12\"\n", key: "ANTHROPIC_API_KEY in"},
+		// A Codex provider names the variables its credentials are in.
+		{name: "another key the provider reads", tool: "codex", before: "[codex]\nconfig_dir = \"%[1]s\"\nenv_file = \"%[1]s/codex.env\"\n", after: "[codex]\nconfig_dir = \"%[1]s\"\nenv_file = \"%[1]s/codex.env\"\n",
+			files: map[string][2]string{"config.toml": {providerKey, providerKey}, "codex.env": {"GATEWAY_KEY=sk-secret-20\n", "GATEWAY_KEY=sk-secret-21\n"}}, key: "GATEWAY_KEY in"},
+		{name: "another header the provider reads", tool: "codex", before: "[codex]\nconfig_dir = \"%[1]s\"\ncommand = \"GATEWAY_TEAM=sk-secret-22 codex\"\n", after: "[codex]\nconfig_dir = \"%[1]s\"\ncommand = \"GATEWAY_TEAM=sk-secret-23 codex\"\n",
+			files: map[string][2]string{"config.toml": {providerKey, providerKey}}, key: "GATEWAY_TEAM in"},
+		{name: "another header in an inline init script", tool: "codex", before: "[codex]\nconfig_dir = \"%[1]s\"\n[shell]\ninit_script = \"export GATEWAY_TEAM=sk-secret-26\"\n", after: "[codex]\nconfig_dir = \"%[1]s\"\n[shell]\ninit_script = \"export GATEWAY_TEAM=sk-secret-27\"\n",
+			files: map[string][2]string{"config.toml": {providerKey, providerKey}}, key: "GATEWAY_TEAM in"},
+		{name: "a key of a provider that is not used", tool: "codex", before: "[codex]\nconfig_dir = \"%[1]s\"\nenv_file = \"%[1]s/codex.env\"\n", after: "[codex]\nconfig_dir = \"%[1]s\"\nenv_file = \"%[1]s/codex.env\"\n",
+			files: map[string][2]string{"config.toml": {providerKey, providerKey}, "codex.env": {"OTHER_KEY=sk-secret-24\n", "OTHER_KEY=sk-secret-25\n"}}},
+		{name: "another codex access token", tool: "codex", before: "[codex]\nenv_file = \"%[1]s/codex.env\"\n", after: "[codex]\nenv_file = \"%[1]s/codex.env\"\n",
+			files: map[string][2]string{"codex.env": {"CODEX_ACCESS_TOKEN=at-sk-secret-1\n", "CODEX_ACCESS_TOKEN=at-sk-secret-2\n"}}, key: "CODEX_ACCESS_TOKEN in"},
 		// A variable that picks nothing changes nothing.
 		{name: "an unrelated variable", tool: "claude", before: "[claude]\nenv_file = \"%[1]s/claude.env\"\n", after: "[claude]\nenv_file = \"%[1]s/claude.env\"\n",
 			files: map[string][2]string{"claude.env": {"ANTHROPIC_API_KEY=sk-secret-13\nFOO=1\n", "ANTHROPIC_API_KEY=sk-secret-13\nFOO=2\n"}}},
@@ -337,11 +350,23 @@ func TestLaunchIdentity_ProviderAndAccountInsideTheConfigDir(t *testing.T) {
 		{"codex forced login", "codex", map[string][2]string{"codex/config.toml": {"", "forced_login_method = \"api\"\n"}}, "forced_login_method in"},
 		{"codex login account", "codex", map[string][2]string{"codex/auth.json": {chatgpt("acct-1", "tok-secret-1"), chatgpt("acct-2", "tok-secret-1")}}, "account in"},
 		{"codex API key login", "codex", map[string][2]string{"codex/auth.json": {chatgpt("acct-1", "tok-secret-1"), `{"OPENAI_API_KEY": "sk-secret-7"}`}}, "login in"},
+		{"codex API key replaced", "codex", map[string][2]string{"codex/auth.json": {
+			`{"auth_mode": "apikey", "OPENAI_API_KEY": "sk-secret-13"}`, `{"auth_mode": "apikey", "OPENAI_API_KEY": "sk-secret-14"}`}}, "OPENAI_API_KEY in"},
+		{"codex access token replaced", "codex", map[string][2]string{"codex/auth.json": {
+			`{"personal_access_token": "at-secret-1"}`, `{"personal_access_token": "at-secret-2"}`}}, "personal_access_token in"},
+		{"codex Bedrock key replaced", "codex", map[string][2]string{"codex/auth.json": {
+			`{"bedrock_api_key": {"api_key": "bk-secret-1", "region": "r"}}`, `{"bedrock_api_key": {"api_key": "bk-secret-2", "region": "r"}}`}}, "bedrock_api_key in"},
+		{"codex key in the home's .env", "codex", map[string][2]string{"codex/.env": {"OPENAI_API_KEY=sk-secret-15\n", "OPENAI_API_KEY=sk-secret-16\n"}}, "OPENAI_API_KEY in"},
+		// Codex ignores its own CODEX_ variables there.
+		{"codex home in the home's .env", "codex", map[string][2]string{"codex/.env": {"", "CODEX_HOME=/elsewhere\n"}}, ""},
+		{"codex login rewritten with the same key", "codex", map[string][2]string{"codex/auth.json": {
+			`{"OPENAI_API_KEY": "sk-secret-17", "last_refresh": "2026-01-01T00:00:00Z"}`, `{"OPENAI_API_KEY": "sk-secret-17", "last_refresh": "2026-01-02T00:00:00Z"}`}}, ""},
 		{"codex refreshed token", "codex", map[string][2]string{"codex/auth.json": {chatgpt("acct-1", "tok-secret-1"), chatgpt("acct-1", "tok-secret-2")}}, ""},
 		{"codex model", "codex", map[string][2]string{"codex/config.toml": {"model_provider = \"a\"\n" + providers, "model = \"m2\"\nmodel_provider = \"a\"\n" + providers}}, ""},
 		{"claude login account", "claude", map[string][2]string{"claude/.claude.json": {claudeLogin("u-1", "o-1"), claudeLogin("u-2", "o-1")}}, "account in"},
 		{"claude login organization", "claude", map[string][2]string{"claude/.claude.json": {claudeLogin("u-1", "o-1"), claudeLogin("u-1", "o-2")}}, "account in"},
 		{"claude API key login", "claude", map[string][2]string{"claude/.claude.json": {claudeLogin("u-1", "o-1"), `{"primaryApiKey": "sk-secret-8"}`}}, "account in"},
+		{"claude API key replaced", "claude", map[string][2]string{"claude/.claude.json": {`{"primaryApiKey": "sk-secret-18"}`, `{"primaryApiKey": "sk-secret-19"}`}}, "primaryApiKey in"},
 		{"claude other state", "claude", map[string][2]string{"claude/.claude.json": {claudeLogin("u-1", "o-1"), strings.Replace(claudeLogin("u-1", "o-1"), "3", "4", 1)}}, ""},
 		{"claude managed provider", "claude", map[string][2]string{"managed-settings.json": {`{}`, `{"env": {"CLAUDE_CODE_USE_BEDROCK": "1"}}`}}, "CLAUDE_CODE_USE_BEDROCK in"},
 		{"claude managed key helper", "claude", map[string][2]string{"managed-settings.json": {`{}`, `{"apiKeyHelper": "/usr/local/bin/key"}`}}, "apiKeyHelper in"},
