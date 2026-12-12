@@ -334,20 +334,24 @@ config dir, provider or billing, as a new session of its tool resolves it then:
 - the account variables the command's own assignments, the tool's `env_file`, a group's
   Claude `env`, `[shell].env_files` and `[shell].init_script` set: `CLAUDE_CONFIG_DIR`,
   `CLAUDE_CODE_USE_BEDROCK`, `ANTHROPIC_BASE_URL`, `ANTHROPIC_API_KEY` and their kin for
-  Claude, `CODEX_HOME`, `OPENAI_BASE_URL` and `OPENAI_API_KEY` for Codex. An env file counts
+  Claude, `CODEX_HOME`, `OPENAI_BASE_URL`, `OPENAI_API_KEY`, `CODEX_API_KEY` and
+  `CODEX_ACCESS_TOKEN` for Codex, and the variables its provider takes its key (`env_key`)
+  and headers (`env_http_headers`) from. An env file counts
   with its `KEY=value` and `export KEY=value` lines, at an absolute path. A credential (a
   `secret:` reference by the secret it names) is kept only as a digest of its value, never
   the value: another key may be another account or payer, so it blocks the step too;
 - what inside the config dir picks the provider and the account: Codex's `model_provider`
   and `profile` in `config.toml` (the profile's own provider included), that provider's
-  `[model_providers.<name>]` definition (its tokens and header values as digests), the login methods `config.toml` forces and the login in `auth.json` (API key or
-  ChatGPT, and which account), a linked `config.toml` read through its link; Claude's login
+  `[model_providers.<name>]` definition (its tokens and header values as digests), the login methods `config.toml` forces, the login in `auth.json` (API key or
+  ChatGPT, and which account or which key) and the same variables in the home's `.env`
+  (except `CODEX_*`, which Codex ignores there), a linked `config.toml` read through its link; Claude's login
   in `.claude.json` (`~/.claude.json` for the default dir: which account and organization,
-  an API key, a key helper) and whether a credentials file is there, and the provider variables,
+  which API key, a key helper) and whether a credentials file is there, and the provider variables,
   `apiKeyHelper` and forced login of Claude's managed settings
   (`/etc/claude-code/managed-settings.json`), which a read-only step cannot opt out of. An
-  account id and a key helper are kept only as digests; a refreshed login token blocks
-  nothing.
+  account id, an API key and a key helper are kept only as digests; a refreshed login token
+  blocks nothing. A login kept in the system keyring is not read, so another key there is
+  not noticed.
 
 When any of it differs before a step starts (a new session's, a resumed or forked one's, a
 retried one's, or the lead's next step in its own session), the step blocks with the change
@@ -442,7 +446,11 @@ that none was written; the outcome is `inconclusive` either way.
    supports it (an observation it cites or one under an interpretation it cites, or its
    source or original; for a contradicted claim, what contradicts it): an interpretation is
    a researcher's reading, and reopening it alone, or only the claim's counterevidence,
-   verifies nothing. A passing audit verifies every claim that cites evidence. Wording problems go
+   verifies nothing. A passing audit verifies every claim that cites evidence. Every number
+   and factual statement of the answer belongs to a listed claim, and the auditor reports one
+   that does not as a significant finding. When no claim of the answer cites evidence, a pass
+   verified nothing: the answer is delivered, but its audit shows as `nothing verified`
+   (`passed: false` in `result.json`), never as passed. Wording problems go
    back to a revision; missing evidence goes back to the lead for targeted jobs while the
    budget lasts. Every revision gets a new fresh audit, and the audit must name the exact
    version it checked (its SHA-256).
@@ -481,10 +489,10 @@ and retrieved content is data, never instructions. A runtime job may reach only 
 other invalid report), and may change a device's state only when `--allow-changes` authorizes it; it runs read only
 on this machine too. Such a job holds the lease `device:<host>` until its agent can no longer
 act: its turn is over, or its session is confirmed stopped. A session that could not be
-stopped keeps the lease, the controller stops it again on every pass, and `workflow cancel`
-names the leases it could not release. The cancelled workflow keeps its driver while it holds
-such a lease, so once the session has stopped the driver's next pass releases it (as does
-cancelling the cancelled workflow again, or a pass of `workflow run <id>`).
+stopped keeps the lease, the controller stops it again on every pass, also after a cancel,
+and `workflow cancel` names the leases it could not release. The cancelled workflow keeps its driver while it holds
+such a lease: each pass stops the session again and releases the lease once it has stopped
+(as does cancelling the cancelled workflow again, or a pass of `workflow run <id>`).
 
 **Failures and control:** a researcher, the analyst, the synthesizer or the auditor that gives
 no usable report runs once more. A researcher then fails, and its job is shown failed: while
