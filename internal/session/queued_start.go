@@ -301,30 +301,34 @@ func PreAcceptLaunchTrust(inst *Instance) *LaunchWarning {
 	if inst.Tool != "claude" {
 		return nil
 	}
-	trustDir := inst.EffectiveWorkingDir()
-	if real, err := filepath.EvalSymlinks(trustDir); err == nil {
-		trustDir = real
-	}
-	if folderTrustAllowed(inst, trustDir) == "" {
-		folderTrustSkipped("claude", inst, trustDir)
-		fmt.Fprintln(os.Stderr, folderTrustHint(trustDir))
-		return folderNotTrustedWarning(trustDir)
-	}
-	targets := []string{GetUserMCPRootPath()}
-	if IsClaudeConfigDirExplicitForInstance(inst) {
-		if dir := GetClaudeConfigDirForInstance(inst); dir != "" {
-			if p := filepath.Join(dir, ".claude.json"); p != targets[0] {
-				targets = append(targets, p)
+	// Claude asks the same question about each directory added to a session
+	// (--read-dir); one it trusts already needs no entry of its own.
+	dirs := []string{inst.EffectiveWorkingDir()}
+	if opts := inst.GetClaudeOptions(); opts != nil {
+		for _, dir := range opts.ReadDirs {
+			if !claudeTrusts(inst, dir) {
+				dirs = append(dirs, dir)
 			}
 		}
 	}
-	for _, claudeJSON := range targets {
-		if claudeJSON == "" {
+	var warning *LaunchWarning
+	for _, trustDir := range dirs {
+		if real, err := filepath.EvalSymlinks(trustDir); err == nil {
+			trustDir = real
+		}
+		if folderTrustAllowed(inst, trustDir) == "" {
+			folderTrustSkipped("claude", inst, trustDir)
+			fmt.Fprintln(os.Stderr, folderTrustHint(trustDir))
+			if warning == nil {
+				warning = folderNotTrustedWarning(trustDir)
+			}
 			continue
 		}
-		if err := PreAcceptClaudeTrust(claudeJSON, trustDir); err != nil {
-			fmt.Fprintf(os.Stderr, "Warning: folder trust pre-seed for %q in %s failed (Claude launch may stall on the trust prompt): %v\n", trustDir, claudeJSON, err)
+		for _, claudeJSON := range ClaudeTrustJSONPaths(inst) {
+			if err := PreAcceptClaudeTrust(claudeJSON, trustDir); err != nil {
+				fmt.Fprintf(os.Stderr, "Warning: folder trust pre-seed for %q in %s failed (Claude launch may stall on the trust prompt): %v\n", trustDir, claudeJSON, err)
+			}
 		}
 	}
-	return nil
+	return warning
 }

@@ -101,7 +101,16 @@ func LaunchArgs(spec LaunchSpec) []string {
 	return args
 }
 
+// Launch starts a session. One that would stop at Claude's question
+// whether to trust a directory it reads is not started: nobody answers it
+// there, and the launch would wait for the agent until it timed out.
 func (s *AgentDeckSessions) Launch(ctx context.Context, spec LaunchSpec) (LaunchResult, error) {
+	if session.IsClaudeCompatible(spec.Tool) {
+		if ask := session.UntrustedClaudeDirs(&session.Instance{Tool: spec.Tool, Account: spec.Account, GroupPath: spec.Group}, spec.ReadDirs); len(ask) > 0 {
+			return LaunchResult{}, fmt.Errorf("launch %s: Claude does not trust %s yet and would stop to ask: start claude there once and accept, or add it to [security] trusted_folders in config.toml, then retry",
+				spec.Title, strings.Join(ask, ", "))
+		}
+	}
 	stdout, stderr, err := s.run(ctx, LaunchArgs(spec)...)
 	var res struct {
 		Success        bool   `json:"success"`
