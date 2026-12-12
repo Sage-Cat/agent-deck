@@ -280,6 +280,9 @@ func judgeSeries(pc PlanCheck, o CheckOutcome, runs []Receipt, baseline GateChec
 			continue
 		}
 		missing := lostCases(pc, baseline, r.Cases)
+		if r.Outcome == OutcomeFail && executed(r.Cases) == 0 {
+			missing = nil // a crash before any case is judged as the failure it is
+		}
 		lose(missing)
 		switch {
 		case r.Outcome == OutcomeFail || hasFailure(r.Cases):
@@ -331,12 +334,17 @@ func judgeSeries(pc PlanCheck, o CheckOutcome, runs []Receipt, baseline GateChec
 	return s
 }
 
-// unsteadyCases are the cases that ran in some of the runs only. A run that
-// shows no case at all (it crashed, or left no report) says nothing about
-// them.
+// unsteadyCases are the cases that ran in some of the judged runs only, or
+// in none of them (a hung run showed them). A run that shows no case at all
+// (it crashed, or left no report) says nothing about them.
 func unsteadyCases(runs []Receipt) []string {
 	judged, ran := 0, map[string]int{}
 	for _, r := range runs {
+		for _, cr := range r.Cases {
+			if cr.Outcome != CaseSkip {
+				ran[cr.ID] += 0
+			}
+		}
 		if (r.Outcome != OutcomePass && r.Outcome != OutcomeFail) || r.CasesError != "" || executed(r.Cases) == 0 {
 			continue
 		}
