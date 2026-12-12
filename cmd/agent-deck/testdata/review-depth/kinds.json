@@ -1,0 +1,40 @@
+{
+  "review": {
+    "agents": "lead Opus 5.5 (xhigh), review Sol 6.2 (xhigh), review Sonnet 5.5 (xhigh), checks Astra 6.2 (xhigh)",
+    "family": "review",
+    "id": "review",
+    "lead": {
+      "effort": "xhigh",
+      "model": "claude-opus-5-5",
+      "tool": "claude"
+    },
+    "needs": {
+      "checks": false,
+      "commit": false,
+      "git": true,
+      "target": true
+    },
+    "price": "~$0.80, +$0.36 with targeted checks",
+    "summary": "Sol and Sonnet review independently; Opus maps the risks first, rules on every finding and writes the report",
+    "title": "Review"
+  },
+  "review-deep": {
+    "agents": "lead Astra 6.2 (xhigh), review Sol 6.2 (xhigh), review Opus 5.5 (xhigh), checks Opus 5.5 (xhigh)",
+    "family": "review",
+    "id": "review-deep",
+    "lead": {
+      "effort": "xhigh",
+      "model": "gpt-6.2-astra",
+      "tool": "codex"
+    },
+    "needs": {
+      "checks": false,
+      "commit": false,
+      "git": true,
+      "target": true
+    },
+    "price": "~$1.30, +$0.18 with targeted checks",
+    "summary": "for state machines, timers, concurrency and recovery: Sol and Opus review independently; Astra maps the risks, rules and writes the report",
+    "title": "Deep review"
+  }
+}

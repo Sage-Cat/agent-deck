@@ -1,0 +1,51 @@
+{
+  "created": {
+    "base": "[head]",
+    "fix_limit": 2,
+    "preset": "",
+    "repo": "[repo]",
+    "roles": {
+      "code": {
+        "tool": "claude",
+        "model": "claude-opus-5-5",
+        "effort": "xhigh"
+      },
+      "review": {
+        "tool": "codex",
+        "model": "gpt-6.2-sol",
+        "effort": "xhigh"
+      }
+    },
+    "target": "main"
+  },
+  "kind": "code",
+  "roles": {
+    "code": {
+      "tool": "claude",
+      "model": "claude-opus-5-5",
+      "effort": "xhigh"
+    },
+    "review": {
+      "tool": "codex",
+      "model": "gpt-6.2-sol",
+      "effort": "xhigh"
+    }
+  },
+  "spec": {
+    "goal": "Inspect",
+    "done_when": "Record the result",
+    "kind": "code"
+  },
+  "steps": [
+    {
+      "Role": "code",
+      "Key": "[id]-01/code",
+      "Title": "Code - Inspect",
+      "Assignment": {
+        "tool": "claude",
+        "model": "claude-opus-5-5",
+        "effort": "xhigh"
+      }
+    }
+  ]
+}

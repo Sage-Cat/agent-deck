@@ -1,0 +1,55 @@
+{
+  "created": {
+    "agents": "lead: writer and integrator Opus 5.5 (xhigh, own account), evidence Sol 6.2 (xhigh), science review Astra 6.2 (xhigh), claims review Sol 6.2 (xhigh), editing review Sonnet 5.5 (xhigh, own account), validation Astra 6.2 (xhigh)",
+    "base": "[head]",
+    "kind": "scientific-writing",
+    "manuscript": "paper.md",
+    "materials": null,
+    "prompt_version": 1,
+    "repo": "[repo]",
+    "rules": ""
+  },
+  "kind": "scientific-writing",
+  "roles": {
+    "code": {
+      "tool": ""
+    },
+    "review": {
+      "tool": ""
+    }
+  },
+  "spec": {
+    "goal": "Inspect",
+    "done_when": "Record the result",
+    "kind": "scientific-writing",
+    "head": "[head]",
+    "manuscript": "paper.md",
+    "accounts": {
+      "opus": "fixture",
+      "sonnet": "fixture"
+    }
+  },
+  "steps": [
+    {
+      "Role": "lead",
+      "Key": "[id]-01/lead/opus",
+      "Title": "Writing_publication - Inspect",
+      "Assignment": {
+        "tool": "claude",
+        "account": "fixture",
+        "model": "claude-opus-5-5",
+        "effort": "xhigh"
+      }
+    },
+    {
+      "Role": "evidence",
+      "Key": "[id]-02/evidence/sol",
+      "Title": "[id]-02-evidence-sol",
+      "Assignment": {
+        "tool": "codex",
+        "model": "gpt-6.2-sol",
+        "effort": "xhigh"
+      }
+    }
+  ]
+}

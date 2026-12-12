@@ -1,0 +1,265 @@
+{
+  "create": {
+    "agents": "lead Opus 5.5 (xhigh), review Sol 6.2 (xhigh), review Sonnet 5.5 (xhigh), checks Astra 6.2 (xhigh)",
+    "base_commit": "",
+    "base_ref": "",
+    "driver": {
+      "running": false,
+      "started": false,
+      "state": "not running"
+    },
+    "head": "<head>",
+    "id": "<id>",
+    "kind": "review",
+    "repo": "<repo>",
+    "result": "<root>/<id>/result.md",
+    "state": "active",
+    "success": true,
+    "target": "",
+    "title": "Inspect the change"
+  },
+  "list": {
+    "base_commit": "",
+    "created_at": "<timestamp>",
+    "fix_limit": 0,
+    "id": "<id>",
+    "paused": false,
+    "phase": "review",
+    "profile": "",
+    "profile_digest": "sha256:c12ec30a52430b2924def40e308da81667ffa78c98ded74c1161dba0a2e1f925",
+    "reason": "",
+    "repo": "<repo>",
+    "result_branch": "",
+    "result_commit": "",
+    "roles": {
+      "code": {
+        "tool": ""
+      },
+      "review": {
+        "tool": ""
+      }
+    },
+    "state": "active",
+    "target": "",
+    "title": "Inspect the change",
+    "updated_at": "<timestamp>",
+    "verification": ""
+  },
+  "report": {
+    "attempts": [
+      {
+        "artifacts_dir": "<root>/<id>/attempts/01-lead",
+        "assignment": {
+          "effort": "xhigh",
+          "model": "claude-opus-5-5",
+          "tool": "claude"
+        },
+        "candidate_commit": "<head>",
+        "exec_state": "queued",
+        "finished_at": "0001-01-01T00:00:00Z",
+        "id": "<id>-01",
+        "phase": "riskmap",
+        "role": "lead",
+        "session_title": "Review - Inspect the change",
+        "started_at": "0001-01-01T00:00:00Z",
+        "verdict": "pending"
+      },
+      {
+        "artifacts_dir": "<root>/<id>/attempts/02-peer",
+        "assignment": {
+          "effort": "xhigh",
+          "model": "gpt-6.2-sol",
+          "tool": "codex"
+        },
+        "candidate_commit": "<head>",
+        "exec_state": "queued",
+        "finished_at": "0001-01-01T00:00:00Z",
+        "id": "<id>-02",
+        "phase": "review",
+        "role": "peer",
+        "session_title": "<id>-02-review-sol",
+        "started_at": "0001-01-01T00:00:00Z",
+        "verdict": "pending"
+      },
+      {
+        "artifacts_dir": "<root>/<id>/attempts/03-peer",
+        "assignment": {
+          "effort": "xhigh",
+          "model": "claude-sonnet-5-5",
+          "tool": "claude"
+        },
+        "candidate_commit": "<head>",
+        "exec_state": "queued",
+        "finished_at": "0001-01-01T00:00:00Z",
+        "id": "<id>-03",
+        "phase": "review",
+        "role": "peer",
+        "session_title": "<id>-03-review-sonnet",
+        "started_at": "0001-01-01T00:00:00Z",
+        "verdict": "pending"
+      }
+    ],
+    "base_commit": "",
+    "events": [
+      {
+        "detail": {
+          "against": "",
+          "agents": "lead Opus 5.5 (xhigh), review Sol 6.2 (xhigh), review Sonnet 5.5 (xhigh), checks Astra 6.2 (xhigh)",
+          "base": "",
+          "head": "<head>",
+          "head_ref": "",
+          "kind": "review",
+          "prompt_version": 3,
+          "repo": "<repo>",
+          "scope": "subject"
+        },
+        "id": 1,
+        "kind": "created",
+        "ts": "<timestamp>",
+        "workflow_id": "<id>"
+      }
+    ],
+    "fix_iterations": 0,
+    "generated_at": "<timestamp>",
+    "goal": "Inspect the change",
+    "kind": "review",
+    "phase": "review",
+    "profile_digest": "sha256:c12ec30a52430b2924def40e308da81667ffa78c98ded74c1161dba0a2e1f925",
+    "repo": "<repo>",
+    "report_type": "workflow",
+    "result_file": "<root>/<id>/result.md",
+    "roles": {
+      "code": {
+        "tool": ""
+      },
+      "review": {
+        "tool": ""
+      }
+    },
+    "schema_version": 1,
+    "state": "active",
+    "target": "",
+    "title": "Inspect the change",
+    "workflow_id": "<id>"
+  },
+  "status": {
+    "attempts": [
+      {
+        "artifacts_dir": "<root>/<id>/attempts/01-lead",
+        "assignment": {
+          "effort": "xhigh",
+          "model": "claude-opus-5-5",
+          "tool": "claude"
+        },
+        "branch": "",
+        "candidate_commit": "<head>",
+        "dispatch_state": "",
+        "exec_state": "queued",
+        "findings": null,
+        "id": "<id>-01",
+        "independence": "",
+        "phase": "riskmap",
+        "reason": "",
+        "receipts": null,
+        "role": "lead",
+        "seq": 1,
+        "session_id": "",
+        "session_title": "Review - Inspect the change",
+        "snapshot_id": "",
+        "verdict": "pending",
+        "workspace": "<root>/<id>/ws/lead"
+      },
+      {
+        "artifacts_dir": "<root>/<id>/attempts/02-peer",
+        "assignment": {
+          "effort": "xhigh",
+          "model": "gpt-6.2-sol",
+          "tool": "codex"
+        },
+        "branch": "",
+        "candidate_commit": "<head>",
+        "dispatch_state": "",
+        "exec_state": "queued",
+        "findings": null,
+        "id": "<id>-02",
+        "independence": "",
+        "phase": "review",
+        "reason": "",
+        "receipts": null,
+        "role": "peer",
+        "seq": 2,
+        "session_id": "",
+        "session_title": "<id>-02-review-sol",
+        "snapshot_id": "",
+        "verdict": "pending",
+        "workspace": "<root>/<id>/ws/02-peer"
+      },
+      {
+        "artifacts_dir": "<root>/<id>/attempts/03-peer",
+        "assignment": {
+          "effort": "xhigh",
+          "model": "claude-sonnet-5-5",
+          "tool": "claude"
+        },
+        "branch": "",
+        "candidate_commit": "<head>",
+        "dispatch_state": "",
+        "exec_state": "queued",
+        "findings": null,
+        "id": "<id>-03",
+        "independence": "",
+        "phase": "review",
+        "reason": "",
+        "receipts": null,
+        "role": "peer",
+        "seq": 3,
+        "session_id": "",
+        "session_title": "<id>-03-review-sonnet",
+        "snapshot_id": "",
+        "verdict": "pending",
+        "workspace": "<root>/<id>/ws/03-peer"
+      }
+    ],
+    "base_commit": "",
+    "base_ref": "",
+    "created_at": "<timestamp>",
+    "driver": {
+      "running": false,
+      "started": false,
+      "state": "not running"
+    },
+    "fix_limit": 0,
+    "head": "<head>",
+    "id": "<id>",
+    "kind": "review",
+    "paused": false,
+    "phase": "review",
+    "profile": "",
+    "profile_digest": "sha256:c12ec30a52430b2924def40e308da81667ffa78c98ded74c1161dba0a2e1f925",
+    "reason": "",
+    "repo": "<repo>",
+    "result": "<root>/<id>/result.md",
+    "result_branch": "",
+    "result_commit": "",
+    "roles": {
+      "code": {
+        "tool": ""
+      },
+      "review": {
+        "tool": ""
+      }
+    },
+    "state": "active",
+    "target": "",
+    "task": {
+      "acceptance": "pending",
+      "exec_state": "running",
+      "fix_iterations": 0,
+      "id": "<id>-t1",
+      "phase": "review"
+    },
+    "title": "Inspect the change",
+    "updated_at": "<timestamp>",
+    "verification": ""
+  }
+}

@@ -1,0 +1,68 @@
+{
+  "created": {
+    "agents": "lead Opus 5.5 (xhigh), web and literature research Opus 5.5 (xhigh), internal research Astra 6.2 (xhigh), code and history research Astra 6.2 (xhigh), runtime research Astra 6.2 (xhigh), gaps and contradictions Astra 6.2 (xhigh), synthesis Opus 5.5 (xhigh), evidence audit Astra 6.2 (xhigh)",
+    "budget": {
+      "max_waves": 2,
+      "max_parallel": 4,
+      "max_jobs": 8,
+      "max_revisions": 2,
+      "max_steps": 28
+    },
+    "depth": "deep",
+    "directory": "[repo]",
+    "kind": "research",
+    "prompt_version": 3,
+    "question": "Inspect"
+  },
+  "kind": "research",
+  "roles": {
+    "code": {
+      "tool": ""
+    },
+    "review": {
+      "tool": ""
+    }
+  },
+  "spec": {
+    "goal": "Inspect",
+    "done_when": "Record the result",
+    "kind": "research",
+    "launch": {
+      "claude:": {
+        "account": "",
+        "command": "claude",
+        "config_dir": "[home]/.claude",
+        "config_files": "digests+keys"
+      },
+      "codex:": {
+        "command": "codex",
+        "config_dir": "",
+        "config_files": "digests+keys"
+      }
+    },
+    "research": {
+      "question": "Inspect",
+      "depth": "deep",
+      "budget": {
+        "max_waves": 2,
+        "max_parallel": 4,
+        "max_jobs": 8,
+        "max_revisions": 2,
+        "max_steps": 28
+      },
+      "directory": "[repo]"
+    }
+  },
+  "steps": [
+    {
+      "Role": "lead",
+      "Key": "[id]-01/lead/lead",
+      "Title": "Research - Inspect",
+      "Assignment": {
+        "tool": "claude",
+        "model": "claude-opus-5-5",
+        "effort": "xhigh"
+      }
+    }
+  ]
+}

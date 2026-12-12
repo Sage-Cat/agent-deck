@@ -1,0 +1,41 @@
+{
+  "created": {
+    "base": "[head]",
+    "fix_limit": 2,
+    "preset": "",
+    "repo": "[repo]",
+    "roles": {
+      "code": {
+        "tool": "codex"
+      },
+      "review": {
+        "tool": "claude"
+      }
+    },
+    "target": "main"
+  },
+  "kind": "docs",
+  "roles": {
+    "code": {
+      "tool": "codex"
+    },
+    "review": {
+      "tool": "claude"
+    }
+  },
+  "spec": {
+    "goal": "Inspect",
+    "done_when": "Record the result",
+    "kind": "docs"
+  },
+  "steps": [
+    {
+      "Role": "code",
+      "Key": "[id]-01/code",
+      "Title": "[id]-01-code",
+      "Assignment": {
+        "tool": "codex"
+      }
+    }
+  ]
+}

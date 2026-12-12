@@ -1,0 +1,94 @@
+[
+  {
+    "phase": "review",
+    "sql": [
+      "INSERT INTO wf_workflows (base_commit, created_at, done_when, fix_limit, goal, id, paused, phase, profile_digest, profile_json, profile_name, reason, repo_identity, repo_path, result_branch, result_commit, rev, roles_json, state, target_ref, title, updated_at, verification) VALUES ('@BASE@', 1700000000000, 'every significant finding has a status', 0, 'review the timer change', '@ID@', 0, 'review', 'sha256:c12ec30a52430b2924def40e308da81667ffa78c98ded74c1161dba0a2e1f925', '{\"name\":\"\",\"checks\":null}', '', '', '@REPO@/.git#@BASE@', '@REPO@', '', '', 0, '{\"code\":{\"tool\":\"\"},\"review\":{\"tool\":\"\"}}', 'active', 'topic', 'review the timer change', 1700000000000, '');",
+      "INSERT INTO wf_tasks (acceptance, candidate_attempt_id, created_at, depends_on, exec_state, fix_iterations, id, kind, phase, reason, rev, spec_digest, spec_json, spec_version, title, updated_at, workflow_id) VALUES ('pending', '', 1700000000000, '', 'running', 0, '@ID@-t1', 'review-deep', 'review', '', 0, '@SPEC_DIGEST@', '{\"goal\":\"review the timer change\",\"done_when\":\"every significant finding has a status\",\"kind\":\"review-deep\",\"head\":\"@HEAD@\",\"against\":\"main\"}', 1, 'review the timer change', 1700000000000, '@ID@');",
+      "INSERT INTO wf_attempts (account, artifacts_dir, base_commit, branch, candidate_commit, candidate_tree, created_at, dispatch_at, dispatch_key, dispatch_state, effort, exec_state, finished_at, id, independence, model, phase, prev_attempt_id, reason, rev, role, seq, session_id, session_title, snapshot_id, started_at, subject_attempt_id, task_id, tool, updated_at, verdict, workflow_id, workspace) VALUES ('', '@ROOT@/@ID@/attempts/01-lead', '@BASE@', '', '@HEAD@', '', 1700000000000, 0, '@ID@-01/lead/astra', '', 'xhigh', 'queued', 0, '@ID@-01', '', 'gpt-6.2-astra', 'riskmap', '', '', 0, 'lead', 1, '', 'Deep_review - review the timer change', '', 0, '', '@ID@-t1', 'codex', 1700000000000, 'pending', '@ID@', '@ROOT@/@ID@/ws/lead');",
+      "INSERT INTO wf_attempts (account, artifacts_dir, base_commit, branch, candidate_commit, candidate_tree, created_at, dispatch_at, dispatch_key, dispatch_state, effort, exec_state, finished_at, id, independence, model, phase, prev_attempt_id, reason, rev, role, seq, session_id, session_title, snapshot_id, started_at, subject_attempt_id, task_id, tool, updated_at, verdict, workflow_id, workspace) VALUES ('', '@ROOT@/@ID@/attempts/02-peer', '@BASE@', '', '@HEAD@', '', 1700000000000, 0, '@ID@-02/peer/sol', '', 'xhigh', 'queued', 0, '@ID@-02', '', 'gpt-6.2-sol', 'review', '', '', 0, 'peer', 2, '', '@ID@-02-review-sol', '', 0, '', '@ID@-t1', 'codex', 1700000000000, 'pending', '@ID@', '@ROOT@/@ID@/ws/02-peer');",
+      "INSERT INTO wf_attempts (account, artifacts_dir, base_commit, branch, candidate_commit, candidate_tree, created_at, dispatch_at, dispatch_key, dispatch_state, effort, exec_state, finished_at, id, independence, model, phase, prev_attempt_id, reason, rev, role, seq, session_id, session_title, snapshot_id, started_at, subject_attempt_id, task_id, tool, updated_at, verdict, workflow_id, workspace) VALUES ('', '@ROOT@/@ID@/attempts/03-peer', '@BASE@', '', '@HEAD@', '', 1700000000000, 0, '@ID@-03/peer/opus', '', 'xhigh', 'queued', 0, '@ID@-03', '', 'claude-opus-5-5', 'review', '', '', 0, 'peer', 3, '', '@ID@-03-review-opus', '', 0, '', '@ID@-t1', 'claude', 1700000000000, 'pending', '@ID@', '@ROOT@/@ID@/ws/03-peer');",
+      "INSERT INTO wf_events (attempt_id, detail, kind, ts, workflow_id) VALUES ('', '{\"against\":\"main\",\"agents\":\"lead Astra 6.2 (xhigh), review Sol 6.2 (xhigh), review Opus 5.5 (xhigh), checks Opus 5.5 (xhigh)\",\"base\":\"@BASE@\",\"head\":\"@HEAD@\",\"head_ref\":\"topic\",\"kind\":\"review-deep\",\"prompt_version\":3,\"repo\":\"@REPO@\",\"scope\":\"change\"}', 'created', 1700000000000, '@ID@');"
+    ],
+    "files": {}
+  },
+  {
+    "phase": "running",
+    "sql": [
+      "UPDATE wf_attempts SET dispatch_at = 1700000000000, dispatch_state = 'transport_accepted', exec_state = 'running', rev = 1, session_id = 'sess-1', started_at = 1700000000000 WHERE id = '@ID@-01';",
+      "UPDATE wf_attempts SET dispatch_at = 1700000000000, dispatch_state = 'transport_accepted', exec_state = 'running', rev = 1, session_id = 'sess-2', started_at = 1700000000000 WHERE id = '@ID@-02';",
+      "UPDATE wf_attempts SET dispatch_at = 1700000000000, dispatch_state = 'transport_accepted', exec_state = 'running', rev = 1, session_id = 'sess-3', started_at = 1700000000000 WHERE id = '@ID@-03';",
+      "INSERT INTO wf_events (attempt_id, detail, kind, ts, workflow_id) VALUES ('@ID@-01', '{\"account\":\"\",\"adopted\":false,\"delivery\":\"transport_accepted\",\"effort\":\"xhigh\",\"model\":\"gpt-6.2-astra\",\"session_id\":\"sess-1\",\"title\":\"Deep_review - review the timer change\",\"tool\":\"codex\"}', 'dispatched', 1700000000000, '@ID@');",
+      "INSERT INTO wf_events (attempt_id, detail, kind, ts, workflow_id) VALUES ('@ID@-02', '{\"account\":\"\",\"adopted\":false,\"delivery\":\"transport_accepted\",\"effort\":\"xhigh\",\"model\":\"gpt-6.2-sol\",\"session_id\":\"sess-2\",\"title\":\"@ID@-02-review-sol\",\"tool\":\"codex\"}', 'dispatched', 1700000000000, '@ID@');",
+      "INSERT INTO wf_events (attempt_id, detail, kind, ts, workflow_id) VALUES ('@ID@-03', '{\"account\":\"\",\"adopted\":false,\"delivery\":\"transport_accepted\",\"effort\":\"xhigh\",\"model\":\"claude-opus-5-5\",\"session_id\":\"sess-3\",\"title\":\"@ID@-03-review-opus\",\"tool\":\"claude\"}', 'dispatched', 1700000000000, '@ID@');"
+    ],
+    "files": {
+      "attempts/01-lead/report.json": "{\"schema_version\":1,\"report_type\":\"riskmap\",\"workflow_id\":\"@ID@\",\"attempt_id\":\"@ID@-01\",\"status\":\"done\",\"summary\":\"\"}",
+      "attempts/01-lead/riskmap.md": "- timer lifetime\n",
+      "attempts/02-peer/report.json": "{\"schema_version\":1,\"report_type\":\"peer_review\",\"workflow_id\":\"@ID@\",\"attempt_id\":\"@ID@-02\",\"status\":\"done\",\"summary\":\"reviewed\",\"coverage\":{\"checked\":\"timer.c\"},\"findings\":[{\"claim\":\"the timer is armed twice on retry\",\"location\":\"timer.c:1\",\"trigger\":\"retry after failure\"}]}",
+      "attempts/03-peer/report.json": "{\"schema_version\":1,\"report_type\":\"peer_review\",\"workflow_id\":\"@ID@\",\"attempt_id\":\"@ID@-03\",\"status\":\"done\",\"summary\":\"reviewed\",\"coverage\":{\"checked\":\"timer.c\"},\"findings\":[{\"claim\":\"arm() ignores the clear request\",\"location\":\"timer.c:1\"}]}"
+    }
+  },
+  {
+    "phase": "arbitrate",
+    "sql": [
+      "UPDATE wf_workflows SET phase = 'arbitrate', rev = 1 WHERE id = '@ID@';",
+      "UPDATE wf_tasks SET phase = 'arbitrate', rev = 1 WHERE id = '@ID@-t1';",
+      "UPDATE wf_attempts SET exec_state = 'finished', finished_at = 1700000000000, rev = 2, verdict = 'accepted' WHERE id = '@ID@-01';",
+      "UPDATE wf_attempts SET exec_state = 'finished', finished_at = 1700000000000, rev = 2, verdict = 'accepted' WHERE id = '@ID@-02';",
+      "UPDATE wf_attempts SET exec_state = 'finished', finished_at = 1700000000000, rev = 2, verdict = 'accepted' WHERE id = '@ID@-03';",
+      "INSERT INTO wf_attempts (account, artifacts_dir, base_commit, branch, candidate_commit, candidate_tree, created_at, dispatch_at, dispatch_key, dispatch_state, effort, exec_state, finished_at, id, independence, model, phase, prev_attempt_id, reason, rev, role, seq, session_id, session_title, snapshot_id, started_at, subject_attempt_id, task_id, tool, updated_at, verdict, workflow_id, workspace) VALUES ('', '@ROOT@/@ID@/attempts/04-lead', '@BASE@', '', '@HEAD@', '', 1700000000000, 0, '@ID@-04/lead/astra', '', 'xhigh', 'queued', 0, '@ID@-04', '', 'gpt-6.2-astra', 'arbitrate', '', '', 0, 'lead', 4, '', 'Deep_review - review the timer change', '', 0, '', '@ID@-t1', 'codex', 1700000000000, 'pending', '@ID@', '@ROOT@/@ID@/ws/lead');",
+      "INSERT INTO wf_events (attempt_id, detail, kind, ts, workflow_id) VALUES ('@ID@-01', '{\"phase\":\"riskmap\",\"role\":\"lead\",\"status\":\"done\",\"summary\":\"\"}', 'finished', 1700000000000, '@ID@');",
+      "INSERT INTO wf_events (attempt_id, detail, kind, ts, workflow_id) VALUES ('@ID@-02', '{\"phase\":\"review\",\"role\":\"peer\",\"status\":\"done\",\"summary\":\"reviewed\"}', 'finished', 1700000000000, '@ID@');",
+      "INSERT INTO wf_events (attempt_id, detail, kind, ts, workflow_id) VALUES ('@ID@-03', '{\"phase\":\"review\",\"role\":\"peer\",\"status\":\"done\",\"summary\":\"reviewed\"}', 'finished', 1700000000000, '@ID@');",
+      "INSERT INTO wf_events (attempt_id, detail, kind, ts, workflow_id) VALUES ('@ID@-04', '{\"phase\":\"arbitrate\"}', 'phase', 1700000000000, '@ID@');"
+    ],
+    "files": {}
+  },
+  {
+    "phase": "probe",
+    "sql": [
+      "UPDATE wf_workflows SET phase = 'probe', rev = 2 WHERE id = '@ID@';",
+      "UPDATE wf_tasks SET phase = 'probe', rev = 2 WHERE id = '@ID@-t1';",
+      "UPDATE wf_attempts SET dispatch_at = 1700000000000, dispatch_state = 'transport_accepted', exec_state = 'finished', finished_at = 1700000000000, rev = 3, session_id = 'sess-1', started_at = 1700000000000, verdict = 'accepted' WHERE id = '@ID@-04';",
+      "INSERT INTO wf_attempts (account, artifacts_dir, base_commit, branch, candidate_commit, candidate_tree, created_at, dispatch_at, dispatch_key, dispatch_state, effort, exec_state, finished_at, id, independence, model, phase, prev_attempt_id, reason, rev, role, seq, session_id, session_title, snapshot_id, started_at, subject_attempt_id, task_id, tool, updated_at, verdict, workflow_id, workspace) VALUES ('', '@ROOT@/@ID@/attempts/05-probe', '@BASE@', '', '@HEAD@', '', 1700000000000, 0, '@ID@-05/probe/opus', '', 'xhigh', 'queued', 0, '@ID@-05', '', 'claude-opus-5-5', 'probe', '', '', 0, 'probe', 5, '', '@ID@-05-check-opus', '', 0, '', '@ID@-t1', 'claude', 1700000000000, 'pending', '@ID@', '@ROOT@/@ID@/ws/05-probe');",
+      "INSERT INTO wf_events (attempt_id, detail, kind, ts, workflow_id) VALUES ('@ID@-04', '{\"F1\":{\"reviewer\":\"R2\",\"attempt\":\"@ID@-03\",\"label\":\"opus\",\"model\":\"claude-opus-5-5\"},\"F2\":{\"reviewer\":\"R1\",\"attempt\":\"@ID@-02\",\"label\":\"sol\",\"model\":\"gpt-6.2-sol\"},\"R1\":{\"reviewer\":\"R1\",\"attempt\":\"@ID@-02\",\"label\":\"sol\",\"model\":\"gpt-6.2-sol\"},\"R2\":{\"reviewer\":\"R2\",\"attempt\":\"@ID@-03\",\"label\":\"opus\",\"model\":\"claude-opus-5-5\"}}', 'register', 1700000000000, '@ID@');",
+      "INSERT INTO wf_events (attempt_id, detail, kind, ts, workflow_id) VALUES ('@ID@-04', '{\"effort\":\"xhigh\",\"model\":\"gpt-6.2-astra\",\"session_id\":\"sess-1\",\"title\":\"Deep_review - review the timer change\",\"tool\":\"codex\",\"via\":\"send\"}', 'dispatched', 1700000000000, '@ID@');",
+      "INSERT INTO wf_events (attempt_id, detail, kind, ts, workflow_id) VALUES ('@ID@-04', '{\"phase\":\"arbitrate\",\"role\":\"lead\",\"status\":\"done\",\"summary\":\"ruled\"}', 'finished', 1700000000000, '@ID@');",
+      "INSERT INTO wf_events (attempt_id, detail, kind, ts, workflow_id) VALUES ('@ID@-05', '{\"phase\":\"probe\"}', 'phase', 1700000000000, '@ID@');"
+    ],
+    "files": {
+      "attempts/04-lead/register.json": "{\n  \"schema_version\": 1,\n  \"findings\": [\n    {\n      \"id\": \"F1\",\n      \"claim\": \"arm() ignores the clear request\",\n      \"location\": \"timer.c:1\"\n    },\n    {\n      \"id\": \"F2\",\n      \"claim\": \"the timer is armed twice on retry\",\n      \"location\": \"timer.c:1\",\n      \"trigger\": \"retry after failure\"\n    }\n  ],\n  \"coverage\": [\n    {\n      \"reviewer\": \"R1\",\n      \"complete\": true,\n      \"checked\": \"timer.c\"\n    },\n    {\n      \"reviewer\": \"R2\",\n      \"complete\": true,\n      \"checked\": \"timer.c\"\n    }\n  ]\n}",
+      "attempts/04-lead/report.json": "{\"schema_version\":1,\"report_type\":\"arbitration\",\"workflow_id\":\"@ID@\",\"attempt_id\":\"@ID@-04\",\"status\":\"done\",\"summary\":\"ruled\",\"findings\":[{\"id\":\"F1\",\"status\":\"confirmed\",\"significant\":true,\"reason\":\"seen in code\"},{\"id\":\"F2\",\"status\":\"confirmed\",\"significant\":true,\"reason\":\"seen in code\"}],\"gaps\":null,\"probes\":[{\"id\":\"P1\",\"question\":\"what happens on retry?\",\"finding_ids\":[\"F1\"]}]}"
+    }
+  },
+  {
+    "phase": "report",
+    "sql": [
+      "UPDATE wf_workflows SET phase = 'report', rev = 3 WHERE id = '@ID@';",
+      "UPDATE wf_tasks SET phase = 'report', rev = 3 WHERE id = '@ID@-t1';",
+      "UPDATE wf_attempts SET dispatch_at = 1700000000000, dispatch_state = 'transport_accepted', exec_state = 'finished', finished_at = 1700000000000, rev = 2, session_id = 'sess-4', started_at = 1700000000000, verdict = 'accepted' WHERE id = '@ID@-05';",
+      "INSERT INTO wf_attempts (account, artifacts_dir, base_commit, branch, candidate_commit, candidate_tree, created_at, dispatch_at, dispatch_key, dispatch_state, effort, exec_state, finished_at, id, independence, model, phase, prev_attempt_id, reason, rev, role, seq, session_id, session_title, snapshot_id, started_at, subject_attempt_id, task_id, tool, updated_at, verdict, workflow_id, workspace) VALUES ('', '@ROOT@/@ID@/attempts/06-lead', '@BASE@', '', '@HEAD@', '', 1700000000000, 0, '@ID@-06/lead/astra', '', 'xhigh', 'queued', 0, '@ID@-06', '', 'gpt-6.2-astra', 'report', '', '', 0, 'lead', 6, '', 'Deep_review - review the timer change', '', 0, '', '@ID@-t1', 'codex', 1700000000000, 'pending', '@ID@', '@ROOT@/@ID@/ws/lead');",
+      "INSERT INTO wf_events (attempt_id, detail, kind, ts, workflow_id) VALUES ('@ID@-05', '{\"account\":\"\",\"adopted\":false,\"delivery\":\"transport_accepted\",\"effort\":\"xhigh\",\"model\":\"claude-opus-5-5\",\"session_id\":\"sess-4\",\"title\":\"@ID@-05-check-opus\",\"tool\":\"claude\"}', 'dispatched', 1700000000000, '@ID@');",
+      "INSERT INTO wf_events (attempt_id, detail, kind, ts, workflow_id) VALUES ('@ID@-05', '{\"phase\":\"probe\",\"role\":\"probe\",\"status\":\"done\",\"summary\":\"\"}', 'finished', 1700000000000, '@ID@');",
+      "INSERT INTO wf_events (attempt_id, detail, kind, ts, workflow_id) VALUES ('@ID@-06', '{\"phase\":\"report\"}', 'phase', 1700000000000, '@ID@');"
+    ],
+    "files": {
+      "attempts/05-probe/probes.json": "{\n  \"probes\": [\n    {\n      \"id\": \"P1\",\n      \"question\": \"what happens on retry?\",\n      \"finding_ids\": [\n        \"F1\"\n      ]\n    }\n  ]\n}",
+      "attempts/05-probe/report.json": "{\"schema_version\":1,\"report_type\":\"probe\",\"workflow_id\":\"@ID@\",\"attempt_id\":\"@ID@-05\",\"status\":\"done\",\"summary\":\"\",\"results\":[{\"id\":\"P1\",\"outcome\":\"confirmed\",\"answer\":\"armed twice\"}]}"
+    }
+  },
+  {
+    "phase": "done",
+    "sql": [
+      "UPDATE wf_workflows SET phase = 'done', reason = 'result: @ROOT@/@ID@/result.md', rev = 4, state = 'ready_for_user' WHERE id = '@ID@';",
+      "UPDATE wf_tasks SET acceptance = 'accepted', exec_state = 'finished', phase = 'done', rev = 4 WHERE id = '@ID@-t1';",
+      "UPDATE wf_attempts SET dispatch_at = 1700000000000, dispatch_state = 'transport_accepted', exec_state = 'finished', finished_at = 1700000000000, rev = 3, session_id = 'sess-1', started_at = 1700000000000, verdict = 'accepted' WHERE id = '@ID@-06';",
+      "INSERT INTO wf_events (attempt_id, detail, kind, ts, workflow_id) VALUES ('@ID@-06', '{\"effort\":\"xhigh\",\"model\":\"gpt-6.2-astra\",\"session_id\":\"sess-1\",\"title\":\"Deep_review - review the timer change\",\"tool\":\"codex\",\"via\":\"send\"}', 'dispatched', 1700000000000, '@ID@');",
+      "INSERT INTO wf_events (attempt_id, detail, kind, ts, workflow_id) VALUES ('@ID@-06', '{\"phase\":\"report\",\"role\":\"lead\",\"status\":\"done\",\"summary\":\"\"}', 'finished', 1700000000000, '@ID@');",
+      "INSERT INTO wf_events (attempt_id, detail, kind, ts, workflow_id) VALUES ('@ID@-06', '{\"result\":\"@ROOT@/@ID@/result.md\"}', 'ready', 1700000000000, '@ID@');"
+    ],
+    "files": {
+      "attempts/06-lead/report.json": "{\"schema_version\":1,\"report_type\":\"final\",\"workflow_id\":\"@ID@\",\"attempt_id\":\"@ID@-06\",\"status\":\"done\",\"summary\":\"\"}"
+    }
+  }
+]

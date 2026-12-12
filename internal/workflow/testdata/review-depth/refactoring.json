@@ -1,0 +1,47 @@
+{
+  "created": {
+    "agents": "lead and implementer Opus 5.5 (xhigh), architecture review Astra 6.2 (xhigh), regression review Sol 6.2 (xhigh), reliability review Sonnet 5.5 (xhigh), test engineering Astra 6.2 (xhigh), final audit Astra 6.2 (xhigh), hardware tests Sol 6.2 (xhigh), checks by the agent-deck verifier",
+    "base": "[head]",
+    "kind": "refactoring",
+    "limits": {
+      "min_cycles": 3,
+      "max_cycles": 6,
+      "repairs_per_cycle": 3,
+      "integrations": 3,
+      "plan_rounds": 2
+    },
+    "notes": null,
+    "prompt_version": 1,
+    "repo": "[repo]",
+    "target": "main",
+    "user_checks": 1
+  },
+  "kind": "refactoring",
+  "roles": {
+    "code": {
+      "tool": ""
+    },
+    "review": {
+      "tool": ""
+    }
+  },
+  "spec": {
+    "goal": "Inspect",
+    "done_when": "Record the result",
+    "kind": "refactoring",
+    "head": "[head]",
+    "claude_config_dir": "[home]/.claude"
+  },
+  "steps": [
+    {
+      "Role": "lead",
+      "Key": "[id]-01/lead/lead/discover",
+      "Title": "Refactoring - Inspect",
+      "Assignment": {
+        "tool": "claude",
+        "model": "claude-opus-5-5",
+        "effort": "xhigh"
+      }
+    }
+  ]
+}
