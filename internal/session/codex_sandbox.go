@@ -1,15 +1,21 @@
 package session
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"al.essio.dev/pkg/shellescape"
 	"github.com/BurntSushi/toml"
+
+	"github.com/asheshgoplani/agent-deck/internal/childenv"
 )
 
 // codexNetworkKey is the Codex setting that lets the workspace-write
@@ -65,6 +71,45 @@ func codexNetworkConfigured(home, workdir, command string) bool {
 		}
 	}
 	return false
+}
+
+// codexSandboxProbeTimeout bounds CodexSandboxProblem's run of codex.
+const codexSandboxProbeTimeout = 15 * time.Second
+
+// CodexSandboxProblem says why Codex cannot start its workspace-write
+// sandbox for a session of inst in dir, or "" when it can. It runs nothing
+// but true in that sandbox. A host that denies bubblewrap its user
+// namespace (Ubuntu's AppArmor does by default) fails every command of such
+// a session. Anything else that goes wrong here is not the sandbox's answer
+// and reads as "": the session itself then shows it.
+func CodexSandboxProblem(ctx context.Context, inst *Instance, dir string) string {
+	command := inst.resolveCodexCommand(inst.Command)
+	args := []string{"sandbox", "-c", "sandbox_mode=" + CodexSandboxWorkspaceWrite}
+	if !codexNetworkConfigured(inst.codexHomeForCommand(command), dir, command) {
+		args = append(args, "-c", codexNetworkKey+"=true")
+	}
+	ctx, cancel := context.WithTimeout(ctx, codexSandboxProbeTimeout)
+	defer cancel()
+	// #nosec G204 -- the binary is the codex command the user configured.
+	cmd := exec.CommandContext(ctx, probeBinaryFromCommand(command, "codex"), append(args, "--", "true")...)
+	cmd.Dir = dir
+	cmd.Env = childenv.ForLaunch("")
+	if home := inst.codexHomeToExport(); home != "" {
+		cmd.Env = append(cmd.Env, "CODEX_HOME="+home)
+	}
+	cmd.Env = append(cmd.Env, probeEnvFromCommand(command)...)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	cmd.WaitDelay = 100 * time.Millisecond
+	if cmd.Run() == nil {
+		return ""
+	}
+	for _, line := range strings.Split(stderr.String(), "\n") {
+		if line = strings.TrimSpace(line); strings.HasPrefix(line, "bwrap: ") {
+			return line
+		}
+	}
+	return ""
 }
 
 func setsCodexNetwork(layer map[string]any) bool {

@@ -38,3 +38,45 @@ func TestLaunch_ADirectoryClaudeDoesNotTrust(t *testing.T) {
 		t.Fatalf("launch on a trusted directory: %+v, %v", res, err)
 	}
 }
+
+// A read-only Codex step does not start where Codex cannot start its
+// sandbox: every command it ran there would fail, and the step would end
+// without a report and without saying why.
+func TestLaunch_CodexCannotStartItsSandbox(t *testing.T) {
+	bin, log := t.TempDir(), filepath.Join(t.TempDir(), "args")
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Cleanup(session.ClearUserConfigCache)
+	session.ClearUserConfigCache()
+	script := func(name, body string) string {
+		path := filepath.Join(bin, name)
+		writeT(t, path, "#!/bin/sh\n"+body+"\n")
+		if err := os.Chmod(path, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	s := &AgentDeckSessions{Exe: script("agent-deck", `echo '{"success": true, "id": "s1"}'`), Profile: "p"}
+	for _, tt := range []struct {
+		name, codex string
+		readOnly    bool
+		refused     bool
+	}{
+		{"the sandbox does not start", `echo "$@" > ` + log + `; echo "bwrap: setting up uid map: Permission denied" >&2; exit 1`, true, true},
+		{"a session with no sandbox", `echo "bwrap: setting up uid map: Permission denied" >&2; exit 1`, false, false},
+		{"it starts", `exit 0`, true, false},
+		{"a codex without the command", `echo "error: unrecognized subcommand 'sandbox'" >&2; exit 2`, true, false},
+	} {
+		script("codex", tt.codex)
+		_, err := s.Launch(context.Background(), LaunchSpec{Path: t.TempDir(), Title: "code", Tool: "codex", Group: "g", ReadOnly: tt.readOnly})
+		if (err != nil) != tt.refused {
+			t.Errorf("%s: launch: %v, want refused %v", tt.name, err, tt.refused)
+		}
+		if tt.refused && (err == nil || !strings.Contains(err.Error(), "setting up uid map: Permission denied") || !strings.Contains(err.Error(), "sandbox")) {
+			t.Errorf("%s: the reason does not name the cause: %v", tt.name, err)
+		}
+	}
+	if args, _ := os.ReadFile(log); !strings.HasPrefix(string(args), "sandbox ") || !strings.Contains(string(args), "workspace-write") {
+		t.Errorf("codex was asked %q", args)
+	}
+}

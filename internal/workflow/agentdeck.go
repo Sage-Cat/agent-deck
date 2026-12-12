@@ -101,14 +101,21 @@ func LaunchArgs(spec LaunchSpec) []string {
 	return args
 }
 
-// Launch starts a session. One that would stop at Claude's question
-// whether to trust a directory it reads is not started: nobody answers it
-// there, and the launch would wait for the agent until it timed out.
+// Launch starts a session. Two kinds are not started, since their step could
+// only fail and would not say why: one that would stop at Claude's question
+// whether to trust a directory it reads, which nobody answers there, and a
+// read-only one whose Codex cannot start its sandbox on this machine.
 func (s *AgentDeckSessions) Launch(ctx context.Context, spec LaunchSpec) (LaunchResult, error) {
 	if session.IsClaudeCompatible(spec.Tool) {
 		if ask := session.UntrustedClaudeDirs(&session.Instance{Tool: spec.Tool, Account: spec.Account, GroupPath: spec.Group}, spec.ReadDirs); len(ask) > 0 {
 			return LaunchResult{}, fmt.Errorf("launch %s: Claude does not trust %s yet and would stop to ask: start claude there once and accept, or add it to [security] trusted_folders in config.toml, then retry",
 				spec.Title, strings.Join(ask, ", "))
+		}
+	}
+	if spec.ReadOnly && session.IsCodexCompatible(spec.Tool) {
+		if why := session.CodexSandboxProblem(ctx, &session.Instance{Tool: spec.Tool, Account: spec.Account, GroupPath: spec.Group}, spec.Path); why != "" {
+			return LaunchResult{}, fmt.Errorf("launch %s: Codex cannot start its sandbox on this machine, so a read-only step could run no command (%s): let bubblewrap create user namespaces (on Ubuntu, an AppArmor profile for bwrap), then retry",
+				spec.Title, why)
 		}
 	}
 	stdout, stderr, err := s.run(ctx, LaunchArgs(spec)...)
