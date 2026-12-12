@@ -743,9 +743,16 @@ creates no second job, and a late report of a superseded attempt changes nothing
 for byte (or, when the budget ended the research first, the newest answer unaudited, or a
 note that none was written), followed by the controller's record: outcome, audit and stop
 reason. The answer
-covers the executive summary, the direct answer, the current state, the history,
-implementations and alternatives, competing explanations, claims with their class and
-sources, contradictions, uncertainty and open questions, and the sources. `result.json` adds
+has these sections, in this order and under headings in its own language: Executive Summary,
+Direct Answer, Current State, Historical Evolution, Technical Details, Supporting Evidence
+(each claim with its class and evidence), Alternative Perspectives, Contradictions,
+Uncertainty and Limitations, Conclusions and Recommendations, References. One that does not
+apply to the question is left out, except the Executive Summary, the Direct Answer,
+Uncertainty and Limitations and the References, which come last. Evidence ids stand in
+brackets right after what they support (`[E1.2]`). The controller checks the citations in any
+language: an id in brackets that the evidence does not have, or a cited one that the last
+section does not list, sends the answer back once, told which. The sections, their headings
+and the class shown with a claim are the synthesizer's to write and the auditor's to check. `result.json` adds
 the budget used, the dropped jobs, source availability and the significant contradictions
 left unresolved (counted on the evidence, as the progress counts them, and listed in the
 controller's record of `result.md` too); `research/versions/` keeps every
