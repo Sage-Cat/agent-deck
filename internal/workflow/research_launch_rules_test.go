@@ -136,9 +136,9 @@ func TestResearch_ALeadMovedToAnotherConfigDirStopsTheWorkflow(t *testing.T) {
 }
 
 // A Claude command that is a launcher of its own (not the claude binary)
-// picks the account itself: a role with a named account cannot hold and
-// waits for the user, and a command changed since creation stops every
-// Claude step.
+// picks the account itself unless it reads the one agent-deck chose: a
+// role with a named account cannot hold and waits for the user, and a
+// command changed since creation stops every Claude step.
 func TestResearch_AClaudeLauncherCommand(t *testing.T) {
 	t.Run("named account", func(t *testing.T) {
 		h, crew := newResearchHarness(t)
@@ -155,6 +155,26 @@ func TestResearch_AClaudeLauncherCommand(t *testing.T) {
 		atts := h.attempts(w.ID)
 		if w.State != StateBlocked || len(h.f.launches) != 0 || !strings.Contains(atts[0].Reason, `"cdw"`) {
 			t.Fatalf("state %s, %d launches, reason %q", w.State, len(h.f.launches), atts[0].Reason)
+		}
+	})
+	t.Run("named account it takes from agent-deck", func(t *testing.T) {
+		h, crew := newResearchHarness(t)
+		crew.jobs = crew.jobs[:1]
+		t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+		t.Cleanup(session.ClearUserConfigCache)
+		launcher := filepath.Join(t.TempDir(), "claude-launcher")
+		writeT(t, launcher, "#!/bin/sh\nCLAUDE_CONFIG_DIR=$AGENTDECK_RESOLVED_CONFIG_DIR exec claude \"$@\"\n")
+		if err := os.Chmod(launcher, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeClaudeConfig(t, "[claude]\ncommand = \""+launcher+"\"\n[profiles.personal.claude]\nconfig_dir = \""+t.TempDir()+
+			"\"\n[workflow.accounts.research]\nlead = \"personal\"\n")
+		w, err := h.c.Create(context.Background(), CreateOptions{Repo: h.repo, Kind: KindResearch, Goal: researchQuestion})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if w = h.run(w.ID, 100); w.State != StateReady {
+			t.Fatalf("state %s: %s", w.State, w.Reason)
 		}
 	})
 	t.Run("changed", func(t *testing.T) {

@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/asheshgoplani/agent-deck/internal/atomicfile"
+	"github.com/asheshgoplani/agent-deck/internal/git"
 )
 
 // PreAcceptClaudeTrust adds a `projects[parentDir].hasTrustDialogAccepted = true`
@@ -77,6 +78,67 @@ func ClaudeTrustJSONPaths(inst *Instance) []string {
 		}
 	}
 	return out
+}
+
+// UntrustedClaudeDirs returns those of dirs at which a Claude session of inst
+// would stop and ask whether to trust them when they are added to it
+// (--add-dir): Claude does not trust them yet, and agent-deck may not mark
+// them trusted (folderTrustAllowed). Nobody answers that question in a
+// session a program started.
+func UntrustedClaudeDirs(inst *Instance, dirs []string) []string {
+	var out []string
+	for _, dir := range dirs {
+		if folderTrustAllowed(inst, dir) == "" && !claudeTrusts(inst, dir) {
+			out = append(out, dir)
+		}
+	}
+	return out
+}
+
+// claudeTrusts reports whether Claude already trusts dir for inst: dir
+// itself is marked trusted, or a directory above it up to the root of its
+// git repository (outside a repository, any), or the main checkout of the
+// repository a linked worktree belongs to.
+func claudeTrusts(inst *Instance, dir string) bool {
+	if real, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = real
+	}
+	root, err := git.GetRepoRoot(dir)
+	if err != nil {
+		root = ""
+	}
+	places := []string{dir}
+	for d := dir; d != root && d != filepath.Dir(d); {
+		d = filepath.Dir(d)
+		places = append(places, d)
+	}
+	if root != "" {
+		if main, err := git.GetMainWorktreePath(dir); err == nil && main != "" {
+			places = append(places, main)
+		}
+	}
+	files := ClaudeTrustJSONPaths(inst)
+	if n := len(files); n > 1 && filepath.Base(filepath.Dir(files[n-1])) != ".claude" {
+		// A session on an account of its own reads only that account's file.
+		files = files[n-1:]
+	}
+	for _, file := range files {
+		var cfg struct {
+			Projects map[string]struct {
+				Trusted bool `json:"hasTrustDialogAccepted"`
+			} `json:"projects"`
+		}
+		body, err := os.ReadFile(file)
+		if err != nil || json.Unmarshal(body, &cfg) != nil {
+			continue
+		}
+		for _, p := range places {
+			if cfg.Projects[p].Trusted {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // preAcceptClaudeTrustForInstance seeds trust for dir in every file

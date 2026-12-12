@@ -560,8 +560,9 @@ config dir, provider or billing, as a new session of its tool resolves it then:
 When any of it differs before a step starts (a new session's, a resumed or forked one's, a
 retried one's, or the lead's next step in its own session), the step blocks with the change
 named instead of starting. Undo the change and `workflow retry`. A launcher of your own (`cdw`, anything but
-`claude` itself with its flags) picks the account itself, so a role with a named account
-blocks under one. A role with a named account whose command or env layer sets the tool's
+`claude` itself with its flags) runs a role with a named account only when it reads
+`AGENTDECK_RESOLVED_CONFIG_DIR`, where agent-deck puts that account's config dir, in the
+command or in its script; any other picks the account itself, and the role blocks. A role with a named account whose command or env layer sets the tool's
 login dir (`CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `CLAUDE_SECURESTORAGE_CONFIG_DIR`) to another
 dir than the account's could not run on it: `workflow create` refuses it, and a step that
 meets it later blocks, naming the setting and both dirs. Each step starts in the workflow's group, not the group its lead was later
@@ -690,7 +691,12 @@ hooks; its status comes from its pane), refuses every permission bypass, has onl
 dontAsk`, so whatever its rules do not allow is refused without a prompt. It reads only its
 directory, the directory the research started from and the `--repos` and `--paths` sources
 (`launch --read-dir`), and the workflow's files except for a researcher, which reads only the
-question among them. A wrapper (`[<tool>].wrapper` or `launch --wrapper`) must keep the
+question among them. Claude asks whether to trust each of these directories unless it
+trusts it already (the directory, one above it inside the same repository, or the main
+checkout of a worktree). A launch answers that only for agent-deck's own directories and the
+folders your `[security]` settings allow; on any other the step blocks and names the
+directory. Start `claude` there once and accept, or add it to `[security] trusted_folders`,
+then `workflow retry`. A wrapper (`[<tool>].wrapper` or `launch --wrapper`) must keep the
 command as `{command}` and add no permission bypass, or the step does not start. Codex runs in the `workspace-write` sandbox,
 never asking: the extra `writable_roots` of your Codex configuration are dropped, and the
 network is open unless that configuration (`~/.codex/config.toml`, the directory's
