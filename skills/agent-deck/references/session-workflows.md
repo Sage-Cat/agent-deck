@@ -329,12 +329,15 @@ dir blocks instead. The workflow never switches account, model or effort on its 
    with a stable id, the user's mandatory, each with the place it is shown (Docker, device or
    review). The test engineer writes the test plan in parallel and the architecture reviewer
    reviews the design. The lead freezes contract and plan, and the regression reviewer
-   validates the frozen version. Only test files may change before the baseline: a changed
+   validates the frozen version. Before the baseline the branch may only add test files; a
+   change to an original test comes after it, where the reviewers judge it. An added
    file counts as a test when a `test_paths` glob matches it and it also lives in a test
    directory (`test`, `tests`, `testdata`, `spec`, `__tests__`, `fixtures`, ...) or is named
    like one (`x_test.go`, `test_x.py`, `x.spec.ts`, `XTest.java`); a glob that matches every
    file, such as `*`, is refused. The verifier then runs the baseline in Docker on the
-   original code. Cases are compared by case id and failure signature, not by suite name. A
+   original code. An external input of the plan that changes after the baseline blocks the
+   workflow until its content is back: both sides are compared on the same data. Cases are
+   compared by case id and failure signature, not by suite name. A
    failure the plan did not expect holds the workflow until `approve --gate baseline`
    accepts exactly those failures.
 2. **Implementation.** The lead implements on the workflow's branch.
@@ -349,22 +352,35 @@ dir blocks instead. The workflow never switches account, model or effort on its 
    is closed and the checks pass on the cycle's candidate.
 4. **Integration and final audit.** The candidate is merged into a private branch
    (`wf/<id>-integration`) cut from the target's current tip; the user's checkout and the
-   target branch are never changed. A fresh auditor and the full Docker suite judge exactly
-   that commit. A conflict, an audit failure or a full-suite failure goes back to the lead and
+   target branch are never changed. A fresh auditor and the full Docker suite (the final
+   checks and every check of the cycles) judge exactly that commit. A conflict, an audit failure or a full-suite failure goes back to the lead and
    through a further complete cycle and a new integration. The target tip is checked again at
    the end: if it moved, the work is integrated and checked again.
 5. **Device gate.** When the plan says the task needs hardware, the hardware engineer
    prepares the device suite after the Docker gate passes. It runs only after
-   `approve --gate device`, leases every device the plan names in `hardware.targets` before
-   any device command runs, and runs each preflight first. A plan with device checks needs
-   one marked `"identity": true`; that identity check prints, on every run, a line `RUNNING_BUILD=<commit id>` with the build the device reports (12 hex
-   digits at least); a missing line or another build makes it inconclusive. A device check
-   that ends without a product verdict (a lost link, a timeout, a voided run) leaves the
-   device in an unknown state: the workflow blocks with its leases kept, and `workflow retry`
-   is refused until you have checked the device and freed it with `workflow release-lease`. A
-   device failure goes back to the lead and through full revalidation. A required device that
-   is unavailable blocks the workflow. A task without hardware records `not_applicable` with
-   its reason; a criterion the contract places on a device cannot be shown without one.
+   `approve --gate device`, which covers exactly these commands and targets on exactly this
+   integrated tree: after a repair or a new integration the suite needs another approval. It
+   leases every device the plan names in `hardware.targets` before any device command runs,
+   and runs each preflight first. Every target of a device suite gives its address
+   (`access`), an `identity` command and an end state:
+   - The program runs the `identity` command itself after the device checks, outside the
+     checkout. It names the `access` address, asks the device and prints a line
+     `RUNNING_BUILD=<commit id>` with the build the device reports (12 hex digits at least); a
+     missing line or another build makes it inconclusive. It may not use the checkout or the
+     candidate's id, so the build has to record that id on the device.
+   - `restore` is a command the program runs after the suite, whatever its result; it exits 0
+     only once it has seen the device restored. `leave` gives instead the reason the
+     candidate stays on the device.
+
+   A device is freed only in that end state. When a restore command fails, a device that keeps
+   the candidate does not report it, or a device check ends without a product verdict (a lost
+   link, a timeout, a voided or cancelled run), the workflow blocks with its leases kept, and
+   `workflow retry` is refused until you have checked the device and freed it with `workflow
+   release-lease`. A device failure goes back to the lead and through full revalidation. A
+   required device that is unavailable blocks the workflow; when the frozen plan has no
+   device commands, create another workflow once the device is there. A task without hardware
+   records `not_applicable` with its reason; a criterion the contract places on a device
+   cannot be shown without one.
 
 **Limits** (defaults; an exhausted limit blocks with a message naming it, and `workflow retry`
 allows one more, recorded in the result): `min_cycles` 3, `max_cycles` 6, `repairs_per_cycle`
@@ -376,12 +392,13 @@ counted, and a retry or restart of the driver counts nothing twice. A check's re
 of `passed`, `regression`, `known_baseline_failure`, `flaky`, `inconclusive`,
 `infrastructure_failure`, `blocked` or `not_applicable`; zero executed cases never pass.
 Every check of the plan gives its cases as `go-test-json` or `junit:<path>`; a check judged
-by its exit code alone shows no criterion. Each criterion is shown where the contract places
+by its exit code alone shows no criterion, a run that reports a failing case fails even when
+it exits 0, and a JUnit file counts only when that run wrote it. Each criterion is shown where the contract places
 it: on a device by a device check, in Docker by a Docker check of the final gate. A known
 baseline failure is the same check, case, failure signature and environment (image); a
 signature keeps every value of the output but times, durations, addresses, temporary paths,
 goroutine and process ids and local ports, so a test failing with 403 where it failed with
-503 is a regression. A run the verifier voided (the checkout changed under a check, a
+503 is a regression. Every failure of every run counts: a known one hides no other. A run the verifier voided (the checkout changed under a check, a
 process outlived it) is never accepted. The final gate checks again the receipts of the
 baseline, of the run each cycle passed on, of the audit, the full suite and the device
 suite. A verifier that ends without a summary blocks the workflow and keeps its device
