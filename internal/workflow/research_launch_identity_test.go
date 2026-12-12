@@ -79,6 +79,10 @@ func TestResearch_ACodexCommandThatMovesTheHomeStopsTheStep(t *testing.T) {
 	}
 }
 
+// codexKeyProvider is a config.toml whose provider takes its key from an
+// environment variable of its own.
+const codexKeyProvider = "model_provider = \"gateway\"\n[model_providers.gateway]\nbase_url = \"https://gateway.example.invalid/v1\"\nenv_key = \"GATEWAY_KEY\"\n"
+
 // Every setting that decides a role's account, config dir, provider or
 // billing stops the role's next step when it changes after creation, with
 // a reason that names it and no secret in it; put back, the step runs.
@@ -107,6 +111,12 @@ func TestResearch_EveryLaunchSettingThatMovesARoleStopsIt(t *testing.T) {
 			files: map[string][2]string{"claude.env": {"ANTHROPIC_API_KEY=sk-test-old\n", "ANTHROPIC_API_KEY=sk-test-new\n"}}, want: "ANTHROPIC_API_KEY in"},
 		{name: "another API key in the command", tool: "codex", before: "[codex]\ncommand = \"OPENAI_API_KEY=sk-test-old codex\"\n", after: "[codex]\ncommand = \"OPENAI_API_KEY=sk-test-new codex\"\n",
 			want: "OPENAI_API_KEY in"},
+		{name: "another API key in the codex login", tool: "codex", before: "[codex]\nconfig_dir = \"%[1]s/home\"\n", after: "[codex]\nconfig_dir = \"%[1]s/home\"\n",
+			files: map[string][2]string{"home/auth.json": {`{"auth_mode": "apikey", "OPENAI_API_KEY": "sk-test-old"}`, `{"auth_mode": "apikey", "OPENAI_API_KEY": "sk-test-new"}`}}, want: "OPENAI_API_KEY in"},
+		{name: "another key the codex provider reads", tool: "codex", before: "[codex]\nconfig_dir = \"%[1]s/home\"\nenv_file = \"%[1]s/codex.env\"\n", after: "[codex]\nconfig_dir = \"%[1]s/home\"\nenv_file = \"%[1]s/codex.env\"\n",
+			files: map[string][2]string{"home/config.toml": {codexKeyProvider, codexKeyProvider}, "codex.env": {"GATEWAY_KEY=sk-test-old\n", "GATEWAY_KEY=sk-test-new\n"}}, want: "GATEWAY_KEY in"},
+		{name: "another API key in the claude login", tool: "claude", before: "[claude]\nconfig_dir = \"%[1]s/claude\"\n", after: "[claude]\nconfig_dir = \"%[1]s/claude\"\n",
+			files: map[string][2]string{"claude/.claude.json": {`{"primaryApiKey": "sk-test-old"}`, `{"primaryApiKey": "sk-test-new"}`}}, want: "primaryApiKey in"},
 		{name: "an unrelated variable", tool: "claude", before: "[claude]\nenv_file = \"%[1]s/claude.env\"\n", after: "[claude]\nenv_file = \"%[1]s/claude.env\"\n",
 			files: map[string][2]string{"claude.env": {"ANTHROPIC_API_KEY=sk-test-old\nFOO=1\n", "ANTHROPIC_API_KEY=sk-test-old\nFOO=2\n"}}},
 	} {

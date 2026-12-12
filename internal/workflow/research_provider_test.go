@@ -192,3 +192,41 @@ func TestResearch_AnIdentityWithCredentialsAsSetStillRuns(t *testing.T) {
 		t.Errorf("a variable added since an older record was not seen: %q", why)
 	}
 }
+
+// An identity recorded before the API keys in a login file and the
+// variables a provider names counted lacks them although they were set:
+// that stops no step, and what it did record is still held to.
+func TestResearch_AnIdentityWithoutTheKeysStillRuns(t *testing.T) {
+	isolateLaunchConfig(t)
+	tmp := t.TempDir()
+	home, claude, env := filepath.Join(tmp, "codex"), filepath.Join(tmp, "claude"), filepath.Join(tmp, "codex.env")
+	login := func(account string) {
+		writeT(t, filepath.Join(home, "auth.json"), `{"OPENAI_API_KEY": "sk-test-1", "tokens": {"account_id": "`+account+`"}}`)
+		writeT(t, filepath.Join(claude, ".claude.json"), `{"primaryApiKey": "sk-test-2", "oauthAccount": {"accountUuid": "`+account+`"}}`)
+	}
+	login("first")
+	writeT(t, filepath.Join(home, "config.toml"), codexKeyProvider)
+	writeT(t, filepath.Join(home, ".env"), "OPENAI_API_KEY=sk-test-3\n")
+	writeT(t, env, "GATEWAY_KEY=sk-test-4\nCODEX_API_KEY=sk-test-5\nOPENAI_API_KEY=sk-test-6\n")
+	writeClaudeConfig(t, fmt.Sprintf("[claude]\nconfig_dir = %q\n[codex]\nconfig_dir = %q\nenv_file = %q\n", claude, home, env))
+	for tool, keys := range map[string]int{"codex": 4, "claude": 1} {
+		login("first")
+		old := session.NewSessionLaunchIdentity(tool, "", "research")
+		unrecorded := session.LaunchKeySettings(tool, old)
+		if len(unrecorded) != keys {
+			t.Fatalf("%s: settings not recorded before: %v, want %d", tool, unrecorded, keys)
+		}
+		for _, k := range unrecorded {
+			delete(old, k)
+		}
+		old[session.LaunchConfigFiles] = session.LaunchRecordedNoKeys
+		recorded := map[string]map[string]string{accountKey(tool, ""): old}
+		if why := launchMoved(recorded, tool, "", "research"); why != "" {
+			t.Errorf("%s: an identity recorded without the keys blocks: %s", tool, why)
+		}
+		login("second")
+		if why := launchMoved(recorded, tool, "", "research"); !strings.Contains(why, "account in") {
+			t.Errorf("%s: another account was not seen: %q", tool, why)
+		}
+	}
+}

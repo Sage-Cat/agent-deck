@@ -125,7 +125,7 @@ func TestResearch_NoUsableReportAtBudgetLimitDeliversInconclusive(t *testing.T) 
 		t.Fatalf("no further retry fits; reserved steps should synthesize and audit: state %s, phase %s, reason %q, result: %v", w.State, w.Phase, w.Reason, err)
 	}
 	res := h.researchResult(w)
-	if res.Outcome != OutcomeInconclusive || !res.Audit.Passed || res.Stop.Code != StopBudget || !strings.Contains(res.Stop.Detail, "wave 1") {
+	if res.Outcome != OutcomeInconclusive || res.Audit.Passed || res.Audit.Verdict != AuditPass || res.Stop.Code != StopBudget || !strings.Contains(res.Stop.Detail, "wave 1") {
 		t.Fatalf("expected an audited inconclusive report stopped by the budget at wave 1: %+v", res)
 	}
 	if _, err := os.Stat(h.c.ResultPath(w)); err != nil {
@@ -372,6 +372,63 @@ func TestResearch_ACancelledWorkflowKeepsItsDriverUntilTheLeaseGoes(t *testing.T
 	}
 	if w, _ = h.c.Store.View().Workflow(w.ID); !h.c.driverDone(w) {
 		t.Fatal("the driver is still needed after the lease went")
+	}
+}
+
+// The review's case: a cancelled job's session that ignored the first stop
+// is stopped again, by every pass (the driver's too) and by another cancel,
+// not only looked at; its device lease stays until the session has stopped
+// and goes then.
+func TestResearch_ACancelledJobsSessionIsStoppedAgain(t *testing.T) {
+	for _, by := range []string{"a pass", "the driver", "another cancel"} {
+		t.Run(by, func(t *testing.T) {
+			h, crew := newResearchHarness(t)
+			activeFixtureJob(crew)
+			crew.inTurn["researcher/runtime"] = true
+			w := h.createResearch(fixtureOptions())
+			h.run(w.ID, 4)
+			job := h.attempts(w.ID)[1]
+			if job.SessionID == "" || len(mustLeases(t, h.c)) != 1 {
+				t.Fatal("fixture needs a live job with a lease")
+			}
+			h.c.Sessions = &stopIgnored{fakeSessions: h.f, id: job.SessionID}
+			res, err := h.c.Cancel(context.Background(), w.ID)
+			if err != nil || len(res.Kept) != 1 {
+				t.Fatalf("fixture needs a cancel with a kept lease: %+v, %v", res, err)
+			}
+			if err := h.c.Tick(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if len(mustLeases(t, h.c)) != 1 {
+				t.Fatal("the lease went while the session still runs")
+			}
+			h.c.Sessions = h.f // a stop works now
+			switch by {
+			case "a pass":
+				err = h.c.Tick(context.Background())
+			case "the driver":
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancel()
+				if err = h.c.RunWorkflow(ctx, w.ID, time.Millisecond, false); err == nil {
+					err = ctx.Err()
+				}
+			case "another cancel":
+				res, err = h.c.Cancel(context.Background(), w.ID)
+				if len(res.Released) != 1 || len(res.Kept) != 0 {
+					t.Errorf("cancel again: %+v", res)
+				}
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			info, err := h.f.Info(context.Background(), job.SessionID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if leases := mustLeases(t, h.c); !sessionEnded(info) || len(leases) != 0 {
+				t.Fatalf("the cancelled job's session is %s and the workflow holds %+v", info.Status, leases)
+			}
+		})
 	}
 }
 

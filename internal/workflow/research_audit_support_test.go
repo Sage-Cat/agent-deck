@@ -3,6 +3,7 @@ package workflow
 import (
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -181,5 +182,113 @@ func TestResearch_AuditDoesNotVerifyFromAnInterpretationAlone(t *testing.T) {
 				t.Fatalf("the audit was not refused for C1's interpretation: %+v", audits)
 			}
 		})
+	}
+}
+
+// The review's case and its class: an answer none of whose claims cites
+// evidence (none listed at all, or one that cites nothing) states a number
+// in its text, and the audit passes it having verified nothing. The answer
+// is delivered, but never as audited with success, anywhere it is shown.
+func TestResearch_APassThatVerifiedNothingIsNoPassedAudit(t *testing.T) {
+	const number = "Exactly 79% of switch events cause a disconnect."
+	for _, c := range []struct {
+		name    string
+		claims  []Claim
+		checked []string
+		passed  bool
+	}{
+		{"no claim listed, nothing checked", nil, nil, false},
+		{"a claim that cites no evidence, not checked", []Claim{{ID: "C1", Statement: number, Class: ClassUnknown, Basis: "nothing was found"}}, nil, false},
+		{"a claim that cites no evidence, checked", []Claim{{ID: "C1", Statement: number, Class: ClassHypothesis, Basis: "nothing was found"}}, []string{"C1"}, false},
+		{"control: a claim verified by its evidence", []Claim{{ID: "C1", Statement: number, Class: ClassHypothesis, Supports: []string{"E1.1"}, Basis: "one observation"}}, []string{"C1"}, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h, crew := newResearchHarness(t)
+			crew.jobs = crew.jobs[:1]
+			if !c.passed {
+				crew.findings = func(job *ResearchJob, a *Attempt, _ int) *FindingsReport {
+					r := defaultFindings(job, a)
+					r.Status, r.Summary = "incomplete", "found no sources"
+					r.Sources, r.Observations, r.Interpretations = nil, nil, nil
+					return r
+				}
+			}
+			crew.synth = func(r *SynthesisReport, _ int) {
+				r.Outcome, r.Claims = OutcomeInconclusive, c.claims
+				r.Coverage = []QuestionCoverage{{Subquestion: "Q1", Status: "unanswered"}}
+			}
+			crew.audit = func(r *AuditReport, _ int) { r.Checked = c.checked }
+			h.f.agent = func(f *fakeSessions, s *fakeSession) {
+				crew.act(f, s)
+				if a := attemptForSession(t, h.c, s); a.Role == RoleSynthesizer {
+					writeT(t, draftPath(a), quoteBlock(researchQuestion)+"\n\n"+number+"\n")
+				}
+			}
+			w := h.createResearch(nil)
+			w = h.run(w.ID, 90)
+			if w.State != StateReady {
+				t.Fatalf("state %s: %s", w.State, w.Reason)
+			}
+			res := h.researchResult(w)
+			if res.Outcome != OutcomeInconclusive || res.Audit.Verdict != AuditPass || res.Audit.Passed != c.passed {
+				t.Fatalf("outcome %s, audit %+v, want passed %v", res.Outcome, res.Audit, c.passed)
+			}
+			body, err := os.ReadFile(h.c.ResultPath(w))
+			if err != nil || !strings.Contains(string(body), number) {
+				t.Fatalf("result.md (%v):\n%s", err, body)
+			}
+			p, err := h.c.ResearchProgress(w.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			events, err := h.c.Store.View().Events(w.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ready := events[len(events)-1]
+			if c.passed {
+				if !strings.Contains(string(body), "**passed**") || !strings.Contains(w.Reason, "passed") || p.Audit != "passed" || !strings.Contains(ready.Detail, `"audit":"pass"`) {
+					t.Errorf("a verified answer is not shown as passed: reason %q, progress %q, event %s\n%s", w.Reason, p.Audit, ready.Detail, body)
+				}
+				return
+			}
+			for where, text := range map[string]string{"result.md": string(body), "the reason": w.Reason, "the progress": p.Audit} {
+				if !strings.Contains(text, "nothing") || !strings.Contains(text, "verified") || strings.Contains(text, "**passed**") || strings.Contains(text, "answer passed") {
+					t.Errorf("%s does not say that nothing was verified:\n%s", where, text)
+				}
+			}
+			if ready.Kind != "ready" || strings.Contains(ready.Detail, `"audit":"pass"`) {
+				t.Errorf("the ready event calls it a pass: %s %s", ready.Kind, ready.Detail)
+			}
+		})
+	}
+}
+
+// What the audit verifies is the claims listed with their evidence: the
+// synthesizer is told that every number and fact of its text belongs to
+// one, and the auditor that one left out is a significant finding.
+func TestResearch_TheTextsNumbersBelongToClaims(t *testing.T) {
+	h, crew := newResearchHarness(t)
+	w := h.createResearch(&ResearchOptions{Depth: DepthQuick})
+	if w = h.run(w.ID, 80); w.State != StateReady {
+		t.Fatalf("state %s: %s", w.State, w.Reason)
+	}
+	for _, a := range h.attempts(w.ID) {
+		want := ""
+		switch a.Role {
+		case RoleSynthesizer:
+			want = "Every number and factual statement in the answer belongs to a claim listed in the report with its evidence"
+		case RoleAuditor:
+			want = "A number or factual statement in the answer that no listed claim carries is a significant finding"
+		default:
+			continue
+		}
+		b, err := os.ReadFile(filepath.Join(a.ArtifactsDir, PromptFile))
+		if err != nil || !strings.Contains(string(b), want) {
+			t.Errorf("%s (%v) is not told: %s", a.ID, err, want)
+		}
+	}
+	if len(crew.prompts) == 0 {
+		t.Fatal("fixture: no step ran")
 	}
 }
