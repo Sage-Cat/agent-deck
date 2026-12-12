@@ -53,7 +53,7 @@ func TestClaudeOptions_Restricted(t *testing.T) {
 	o := &ClaudeOptions{Restricted: true, SkipPermissions: true, AllowSkipPermissions: true, AutoMode: true,
 		Tools: ClaudeReadOnlyToolset, AllowedTools: ClaudeReadOnlyTools, ReadDirs: []string{"/w", "/docs/my notes"},
 		PermissionMode: ClaudePermissionDontAsk}
-	want := []string{"--restricted", "--tools=Read,Glob,Grep,WebSearch,WebFetch,Edit,Write",
+	want := []string{"--restricted", "--strict-mcp-config", "--tools=Read,Glob,Grep,WebSearch,WebFetch,Edit,Write",
 		"--allowedTools=Read,Glob,Grep,WebSearch,WebFetch", "--add-dir=/w", "--add-dir=/docs/my notes",
 		"--permission-mode", "dontAsk"}
 	for name, got := range map[string][]string{"ToArgs": o.ToArgs(), "ToArgsForFork": o.ToArgsForFork()} {

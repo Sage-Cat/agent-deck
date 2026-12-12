@@ -21,7 +21,7 @@ func TestApplyCLIReadOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	notes := t.TempDir()
-	if err := applyCLIReadOnly(claude, true, []string{notes}); err != nil {
+	if err := applyCLIReadOnly(claude, true, []string{notes}, ""); err != nil {
 		t.Fatal(err)
 	}
 	if o := claude.GetClaudeOptions(); o.SkipPermissions || o.AutoMode || o.AllowSkipPermissions || !o.Restricted ||
@@ -34,17 +34,17 @@ func TestApplyCLIReadOnly(t *testing.T) {
 	if err := codex.SetCodexOptions(&session.CodexOptions{YoloMode: &yes}); err != nil {
 		t.Fatal(err)
 	}
-	if err := applyCLIReadOnly(codex, true, nil); err != nil {
+	if err := applyCLIReadOnly(codex, true, nil, ""); err != nil {
 		t.Fatal(err)
 	}
 	if o := codex.GetCodexOptions(); o.YoloMode == nil || *o.YoloMode || o.Sandbox != session.CodexSandboxWorkspaceWrite {
 		t.Errorf("codex options %+v", o)
 	}
-	if err := applyCLIReadOnly(&session.Instance{Tool: "gemini"}, true, nil); err == nil {
+	if err := applyCLIReadOnly(&session.Instance{Tool: "gemini"}, true, nil, ""); err == nil {
 		t.Error("--read-only on a tool without a restricted mode")
 	}
 	plain := &session.Instance{Tool: "claude"}
-	if err := applyCLIReadOnly(plain, false, nil); err != nil || plain.GetClaudeOptions() != nil {
+	if err := applyCLIReadOnly(plain, false, nil, ""); err != nil || plain.GetClaudeOptions() != nil {
 		t.Errorf("without --read-only: %+v, %v", plain.GetClaudeOptions(), err)
 	}
 }
@@ -56,12 +56,12 @@ func TestApplyCLIReadOnly_Claude(t *testing.T) {
 	for _, extra := range []string{"--settings=/x.json", "--setting-sources", "--tools=Bash", "--allowedTools", "--allowed-tools=Bash",
 		"--permission-mode=auto"} {
 		inst := &session.Instance{Tool: "claude", ProjectPath: t.TempDir(), ExtraArgs: []string{extra}}
-		if err := applyCLIReadOnly(inst, true, nil); err == nil || !strings.Contains(err.Error(), strings.SplitN(extra, "=", 2)[0]) {
+		if err := applyCLIReadOnly(inst, true, nil, ""); err == nil || !strings.Contains(err.Error(), strings.SplitN(extra, "=", 2)[0]) {
 			t.Errorf("%s: %v", extra, err)
 		}
 	}
 	inst := &session.Instance{Tool: "claude", ProjectPath: t.TempDir(), ExtraArgs: []string{"--add-dir", "/elsewhere"}}
-	if err := applyCLIReadOnly(inst, true, nil); err != nil {
+	if err := applyCLIReadOnly(inst, true, nil, ""); err != nil {
 		t.Errorf("--add-dir, which only reads: %v", err)
 	}
 	file := filepath.Join(t.TempDir(), "notes.md")
@@ -70,7 +70,7 @@ func TestApplyCLIReadOnly_Claude(t *testing.T) {
 	}
 	for name, dir := range map[string]string{"missing": filepath.Join(t.TempDir(), "gone"), "a file": file} {
 		inst := &session.Instance{Tool: "claude", ProjectPath: t.TempDir()}
-		if err := applyCLIReadOnly(inst, true, []string{dir}); err == nil || !strings.Contains(err.Error(), "--read-dir") {
+		if err := applyCLIReadOnly(inst, true, []string{dir}, ""); err == nil || !strings.Contains(err.Error(), "--read-dir") {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -78,7 +78,7 @@ func TestApplyCLIReadOnly_Claude(t *testing.T) {
 	if err := os.Mkdir(odd, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := applyCLIReadOnly(&session.Instance{Tool: "claude", ProjectPath: odd}, true, nil); err == nil || !strings.Contains(err.Error(), odd) {
+	if err := applyCLIReadOnly(&session.Instance{Tool: "claude", ProjectPath: odd}, true, nil, ""); err == nil || !strings.Contains(err.Error(), odd) {
 		t.Errorf("a directory no rule can name: %v", err)
 	}
 	// A relative directory is read from the current one.
@@ -87,7 +87,7 @@ func TestApplyCLIReadOnly_Claude(t *testing.T) {
 		t.Fatal(err)
 	}
 	inst = &session.Instance{Tool: "claude", ProjectPath: t.TempDir()}
-	if err := applyCLIReadOnly(inst, true, []string{"docs"}); err != nil {
+	if err := applyCLIReadOnly(inst, true, []string{"docs"}, ""); err != nil {
 		t.Fatal(err)
 	}
 	if got := inst.GetClaudeOptions().ReadDirs; len(got) != 1 || !filepath.IsAbs(got[0]) || filepath.Base(got[0]) != "docs" {
@@ -184,7 +184,7 @@ func TestApplyCLIReadOnly_AWrapperKeepsTheCommand(t *testing.T) {
 		{"codex", "{command} --yolo", "--yolo"},
 	} {
 		inst := &session.Instance{Tool: c.tool, ProjectPath: t.TempDir(), Wrapper: c.wrapper}
-		err := applyCLIReadOnly(inst, true, nil)
+		err := applyCLIReadOnly(inst, true, nil, "")
 		switch {
 		case c.refusal == "" && err != nil:
 			t.Errorf("%s under %q: %v", c.tool, c.wrapper, err)
@@ -228,5 +228,35 @@ func TestWorkflowLaunchArgs_AStepStartsInTheWorkflowsGroup(t *testing.T) {
 	inherit := workflow.LaunchArgs(workflow.LaunchSpec{Title: "step", Path: t.TempDir(), Tool: "claude", Parent: "lead-id"})
 	if !slices.Contains(inherit, "--inherit-group") || slices.Contains(inherit, "-g") {
 		t.Errorf("without a group: %v", inherit)
+	}
+}
+
+// --sandbox-spec gives a read-only Codex session the profile of the file;
+// any other tool, and a file that does not say one, is refused.
+func TestApplyCLIReadOnly_SandboxSpec(t *testing.T) {
+	spec := filepath.Join(t.TempDir(), "p.json")
+	if err := os.WriteFile(spec, []byte(`{"hide": ["/data/plan"], "server": ["agent-deck"]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	inst := &session.Instance{Tool: "codex", ProjectPath: t.TempDir()}
+	if err := applyCLIReadOnly(inst, true, nil, spec); err != nil {
+		t.Fatal(err)
+	}
+	if o := inst.GetCodexOptions(); o == nil || o.Profile == nil || len(o.Profile.Hide) != 1 || o.Profile.Network || !inst.ReadOnly() {
+		t.Errorf("options %+v", o)
+	}
+	if err := applyCLIReadOnly(&session.Instance{Tool: "claude", ProjectPath: t.TempDir()}, true, nil, spec); err == nil || !strings.Contains(err.Error(), "--sandbox-spec") {
+		t.Errorf("claude: %v", err)
+	}
+	if err := applyCLIReadOnly(&session.Instance{Tool: "codex", ProjectPath: t.TempDir()}, true, nil, spec+".gone"); err == nil {
+		t.Error("a missing file passes")
+	}
+	fs := flag.NewFlagSet("launch", flag.ContinueOnError)
+	fs.String("sandbox-spec", "", "")
+	if err := fs.Parse([]string{"--sandbox-spec", spec}); err != nil {
+		t.Fatal(err)
+	}
+	if err := readOnlyConflict(fs, false); err == nil || !strings.Contains(err.Error(), "--read-only") {
+		t.Errorf("without --read-only: %v", err)
 	}
 }

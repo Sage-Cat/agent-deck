@@ -101,13 +101,15 @@ Options:
   -read-dir value
     	With --read-only: one more directory a Claude session may read but not write (repeatable; Codex reads everywhere already)
   -read-only
-    	Claude or Codex: no permission bypass; the tool may write only in the session's directory (Claude: --restricted without settings files, only the reading, web and file tools, --permission-mode dontAsk; Codex: workspace-write sandbox, network as its config sets it, open when unset); API keys and provider switches the tmux server would pass on are dropped, ones the configuration sets still apply. Persisted
+    	Claude or Codex: no permission bypass; the tool may write only in the session's directory (Claude: --restricted without settings files or configured MCP servers, only the reading, web and file tools, --permission-mode dontAsk; Codex: workspace-write sandbox, network as its config sets it, open when unset); API keys and provider switches the tmux server would pass on are dropped, ones the configuration sets still apply. Persisted
   -resume-session string
     	Claude session ID to resume
   -sandbox
     	Run session in Docker sandbox
   -sandbox-image string
     	Docker image for sandbox (overrides config default)
+  -sandbox-spec string
+    	With --read-only, Codex only: JSON file with a permission profile that replaces the workspace-write sandbox (hide: paths its commands cannot read; network: open it to them; server: the command of its one MCP server). A workflow writes it for its steps
   -skip-permissions
     	Claude: --dangerously-skip-permissions for this session (persisted; requires -c claude)
   -startup-query string
