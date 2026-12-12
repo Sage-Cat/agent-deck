@@ -1200,6 +1200,75 @@ func contradictionsNamed(body []byte, xs []Contradiction) error {
 	return nil
 }
 
+var (
+	evidenceCited = regexp.MustCompile(`(?:^|[^\pL\pN_.-])(E\d+\.\d+)\b`)
+	// evidenceInBrackets is the form the synthesizer is asked for: what
+	// looks like an id elsewhere in the text may be something else.
+	evidenceInBrackets = regexp.MustCompile(`\[E\d+\.\d+(?:[ ,;]+E\d+\.\d+)*\]`)
+	answerSection      = regexp.MustCompile(`^ {0,3}##[ \t]+\S`)
+	codeFence          = regexp.MustCompile("^ {0,3}(```|~~~)")
+)
+
+// citationsResolve checks the citations of an answer, whatever its
+// language: every evidence id in brackets is one of the ledger, and each
+// of the ledger's ids named before the last section, the references, is
+// named there too.
+func citationsResolve(body []byte, l Ledger) error {
+	known := map[string]bool{}
+	for _, e := range l.Evidence {
+		known[e.ID] = true
+	}
+	lines, refs, fence := strings.Split(string(body), "\n"), -1, ""
+	for i, line := range lines {
+		if m := codeFence.FindStringSubmatch(line); m != nil {
+			switch fence {
+			case "":
+				fence = m[1]
+			case m[1]:
+				fence = ""
+			}
+		} else if fence == "" && answerSection.MatchString(line) {
+			refs = i
+		}
+	}
+	// cited are the evidence ids in text, those of the ledger or not.
+	cited := func(text string) []string {
+		var ids []string
+		for _, m := range evidenceCited.FindAllStringSubmatch(text, -1) {
+			if !slices.Contains(ids, m[1]) {
+				ids = append(ids, m[1])
+			}
+		}
+		return ids
+	}
+	var unknown, unlisted []string
+	for _, group := range evidenceInBrackets.FindAllString(string(body), -1) {
+		for _, id := range cited(group) {
+			if !known[id] && !slices.Contains(unknown, id) {
+				unknown = append(unknown, id)
+			}
+		}
+	}
+	if len(unknown) > 0 {
+		return fmt.Errorf("the answer cites %s, which the evidence does not have", strings.Join(unknown, ", "))
+	}
+	var listed []string
+	if refs < 0 {
+		refs = len(lines)
+	} else {
+		listed = cited(strings.Join(lines[refs:], "\n"))
+	}
+	for _, id := range cited(strings.Join(lines[:refs], "\n")) {
+		if known[id] && !slices.Contains(listed, id) {
+			unlisted = append(unlisted, id)
+		}
+	}
+	if len(unlisted) > 0 {
+		return fmt.Errorf("the answer cites %s, which its last section (the last level-two heading), the references, does not list", strings.Join(unlisted, ", "))
+	}
+	return nil
+}
+
 func mandatory(l Ledger, id string) bool {
 	for _, q := range l.Question.Subquestions {
 		if q.ID == id {

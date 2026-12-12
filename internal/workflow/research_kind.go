@@ -1013,7 +1013,7 @@ func (c *Controller) observeResearch(ctx context.Context, k Kind, w *Workflow, t
 		if err == nil && r.Status == "done" {
 			l := c.researchLedger(w, run, atts)
 			if err = checkSynthesis(r, l); err == nil {
-				err = c.freezeVersion(w, run, a, r, mergeContradictions(l.Contradictions, r.Contradictions))
+				err = c.freezeVersion(w, run, a, l, mergeContradictions(l.Contradictions, r.Contradictions))
 			}
 		}
 		status, summary, accepted = r.Status, r.Summary, r
@@ -1471,7 +1471,7 @@ func draftPath(a *Attempt) string { return filepath.Join(a.ArtifactsDir, ResultF
 
 // freezeVersion copies a synthesis's draft to the workflow's versions: the
 // audit checks that copy, and the delivered answer is that copy.
-func (c *Controller) freezeVersion(w *Workflow, run *researchRun, a *Attempt, r SynthesisReport, xs []Contradiction) error {
+func (c *Controller) freezeVersion(w *Workflow, run *researchRun, a *Attempt, l Ledger, xs []Contradiction) error {
 	b, err := os.ReadFile(draftPath(a))
 	if err != nil || len(bytes.TrimSpace(b)) == 0 {
 		return fmt.Errorf("the answer %s is missing or empty", draftPath(a))
@@ -1482,6 +1482,9 @@ func (c *Controller) freezeVersion(w *Workflow, run *researchRun, a *Attempt, r 
 		}
 	}
 	if err := contradictionsNamed(b, xs); err != nil {
+		return err
+	}
+	if err := citationsResolve(b, l); err != nil {
 		return err
 	}
 	path := c.versionPath(w, a.ID)

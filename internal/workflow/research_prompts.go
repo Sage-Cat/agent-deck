@@ -210,7 +210,8 @@ Check every claim of the answer: one that cites evidence, for it or against it (
 - reopen the source where you can and see whether it says what the evidence entry says, at that place, for that version or period;
 - check that the source supports the claim as worded, not a stronger one; that the class fits the evidence (confirmed needs direct observation, likely needs good support); that independent support is not one original repeated;
 - look for counterevidence in the ledger the answer leaves out, and for alternative explanations it dismisses without evidence;
-- check that the outcome (answered, partial, inconclusive) fits the coverage of the mandatory subquestions, and that uncertainty is stated, not hidden.
+- check that the outcome (answered, partial, inconclusive) fits the coverage of the mandatory subquestions, and that uncertainty is stated, not hidden;
+- check that the evidence ids stand next to the statement it supports and lead to the right source in the references, and that a claim shows its class where it is stated (problem "citation" or "wording").
 A number or factual statement in the answer that no listed claim carries is a significant finding on "report" (problem "unsupported"; fix "synthesis" when the evidence is there or the statement should go, else "research"): never pass over it. A finding's fix is "synthesis" when the wording, the class or the interpretation is wrong and the evidence is there, "research" when evidence is missing. Mark it significant when it changes the answer or its reliability. A pass has no significant finding.
 
 %s
@@ -484,18 +485,20 @@ func (c *Controller) synthesisPrompt(b *strings.Builder, w *Workflow, run *resea
 
 Integrate the findings and explain how they relate and how things came to be. Separate intended or documented behaviour from actual behaviour. Compare the competing explanations and explain the contradictions, by version, configuration, time or conditions where the evidence allows. Give the strongest conclusion the evidence supports and state its uncertainty. Classify every claim: confirmed (direct observation, or independent primary sources), likely, hypothesis, contradicted or unknown; no numerical confidence. Several sources that repeat one original are one source. Every number and factual statement in the answer belongs to a claim listed in the report with its evidence: the audit verifies the claims, and an answer without one is delivered as not verified.
 
-Write the answer to %s in %s, as Markdown. Begin with the title and the question quoted verbatim, then these sections, translated into the answer's language, leaving out none that applies:
-1. Executive summary.
-2. Direct answer: to the question as asked.
-3. Current state.
-4. Historical development.
-5. Implementations and alternatives.
-6. Competing explanations.
-7. Evidence and claims: each claim with its id, class and evidence ids.
+Write the answer to %s in %s, as Markdown. Begin with the title and the question quoted verbatim, then these sections in this order, each under a level-two heading (##) translated into the answer's language. Adapt them to the question: leave out a section that does not apply, but always write 1, 2, 9 and 11, and keep the references last.
+1. Executive Summary.
+2. Direct Answer: to the question as asked.
+3. Current State.
+4. Historical Evolution.
+5. Technical Details: how it works, documented or intended behaviour apart from the actual one, and the implementations compared, if any.
+6. Supporting Evidence: each claim with its id, class, evidence ids and basis.
+7. Alternative Perspectives: the competing explanations, with what speaks for and against each.
 8. Contradictions: each significant one under its id, explained or unresolved.
-9. Uncertainty and open questions.
-10. Outcome: answered, partial or inconclusive, and why.
-11. Sources: every source cited, with its locator.
+9. Uncertainty and Limitations: the open questions, and what could not be reached or checked.
+10. Conclusions and Recommendations.
+11. References: every source cited, with its locator and the ids of the evidence taken from it.
+Cite at the place: put the ids of the evidence in brackets, like [E1.2], right after the sentence or paragraph they support, in every section, and list every id you cite in the references. Where you state a claim, let its class show in the wording or next to it: a likely claim never reads as a confirmed one.
+The outcome (answered, partial or inconclusive) belongs in your report; the workflow adds it to the answer, with why the research stopped.
 Do not state that the answer is verified: the audit comes after you, and the workflow adds its result.
 %s
 %s
