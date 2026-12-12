@@ -65,19 +65,10 @@ func (c *Controller) startRefactorVerify(ctx context.Context, w *Workflow, t *Ta
 		return true, c.blockAttempt(w, a, ExecBlocked, "the frozen plan has no check for the "+gate+" gate")
 	}
 	names := gateResources(plan, profile, gate)
-	err = c.Store.Update(func(tx *Tx) error {
-		for _, r := range names {
-			if err := tx.AcquireLease(r, w.ID, a.ID, "refactoring "+gate+" check"); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-	var held *LeaseHeldError
-	if errors.As(err, &held) {
-		return false, c.noteWaiting(a, "waiting for "+held.Error())
-	} else if err != nil {
+	if wait, err := c.takeLeases(w, a, "refactoring "+gate+" check", names); err != nil {
 		return false, err
+	} else if wait != "" {
+		return false, c.noteWaiting(a, wait)
 	}
 	if err := EnsureDetachedWorktree(ctx, w.RepoPath, a.Workspace, a.CandidateCommit); err != nil {
 		return true, c.blockAttempt(w, a, ExecBlocked, "preparing the verifier's checkout: "+err.Error())

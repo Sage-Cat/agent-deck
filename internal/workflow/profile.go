@@ -37,7 +37,8 @@ type Check struct {
 	// Default: verify and final_verify.
 	Phases []string `toml:"phases,omitempty" json:"phases,omitempty"`
 	// Resources are exclusive leases held while the check runs, e.g.
-	// "dut:demo-agent1". A check never runs while another attempt holds one.
+	// "dut:demo-agent1". A check never runs while another attempt holds
+	// one, in this profile or another.
 	Resources []string `toml:"resources,omitempty" json:"resources,omitempty"`
 	// Preflight runs before the check; a non-zero exit means the resources
 	// are not in a usable state and the step waits for the user instead of

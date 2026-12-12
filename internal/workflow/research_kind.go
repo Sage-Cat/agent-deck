@@ -961,19 +961,11 @@ func deviceResource(target string) string {
 // their state, all or none. It returns why the job must wait when another
 // step holds one.
 func (c *Controller) takeDeviceLeases(w *Workflow, a *Attempt, job *ResearchJob) (string, error) {
-	var held *LeaseHeldError
-	err := c.Store.Update(func(tx *Tx) error {
-		for _, target := range job.Request.Targets {
-			if err := tx.AcquireLease(deviceResource(target), w.ID, a.ID, "research job "+job.ID+" changes "+target); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-	if errors.As(err, &held) {
-		return fmt.Sprintf("waiting for %s: step %s of workflow %s holds it", held.Resource, held.AttemptID, held.WorkflowID), nil
+	var devices []string
+	for _, target := range job.Request.Targets {
+		devices = append(devices, deviceResource(target))
 	}
-	return "", err
+	return c.takeLeases(w, a, "research job "+job.ID+" changes its state", devices)
 }
 
 // observeResearch reads the report of a running step once its agent's turn

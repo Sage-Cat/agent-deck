@@ -27,6 +27,10 @@ type Controller struct {
 	// Root holds the workflows' worktrees and artifacts:
 	// <Root>/<workflow>/{ws,attempts}/...
 	Root string
+	// ProfilesDir holds the directories of all profiles, Root's own among
+	// them: a resource another profile's workflow holds is not free. ""
+	// looks at this profile only.
+	ProfilesDir string
 	// RunnerCommand returns the command line that runs the verifier on a
 	// check spec file (agent-deck workflow exec-check --spec <path>).
 	RunnerCommand func(specPath string) string
@@ -697,19 +701,10 @@ func (c *Controller) startVerify(ctx context.Context, w *Workflow, t *Task, atts
 		names = append(names, r)
 	}
 	sort.Strings(names)
-	err = c.Store.Update(func(tx *Tx) error {
-		for _, r := range names {
-			if err := tx.AcquireLease(r, w.ID, a.ID, "check"); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-	var held *LeaseHeldError
-	if errors.As(err, &held) {
-		return false, c.noteWaiting(a, "waiting for "+held.Error())
-	} else if err != nil {
+	if wait, err := c.takeLeases(w, a, "check", names); err != nil {
 		return false, err
+	} else if wait != "" {
+		return false, c.noteWaiting(a, wait)
 	}
 	if err := EnsureDetachedWorktree(ctx, w.RepoPath, a.Workspace, a.CandidateCommit); err != nil {
 		return true, c.blockAttempt(w, a, ExecBlocked, "preparing verify workspace: "+err.Error())
