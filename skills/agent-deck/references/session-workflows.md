@@ -488,7 +488,7 @@ when one holds the workflow. There is no web UI for workflows.
 **Use when:** a question needs an answer backed by evidence: technical, scientific,
 architectural, historical or general. Research starts from the question, not from an object
 to evaluate, and decides itself what to investigate: current state and history,
-implementations and alternatives, internal and external documents, code and commit history,
+technical details and alternatives, internal and external documents, code and commit history,
 runtime behaviour, other perspectives, contradictions and uncertainty. Shown as "Research" in
 the TUI workflow catalog; its form asks only for the question (depth, context, hosts and the
 directory are optional; hosts, comma-separated as `--hosts` takes them, are inspected read
@@ -627,8 +627,8 @@ that none was written; the outcome is `inconclusive` either way.
    and the sources, never the workflow's other files; a source whose directory holds the
    workflow's own files (say, the research started from a directory above them, or a
    `--paths` file next to them; links are followed) is left out of the
-   first wave, and the researcher is told so. Codex's sandbox reads the whole machine, so a
-   Codex researcher is only told not to open the workflow's files. It returns sources, observations (with locations, excerpts,
+   first wave, and the researcher is told so. The workflow's files
+   are hidden from a Codex researcher in every wave (see Access below). It returns sources, observations (with locations, excerpts,
    revisions, versions), interpretations, searches with their outcome, limitations,
    alternatives and unresolved questions.
 3. The controller merges the findings into the evidence ledger. The analyst looks for gaps,
@@ -703,19 +703,44 @@ checkout of a worktree). A launch answers that only for agent-deck's own directo
 folders your `[security]` settings allow; on any other the step blocks and names the
 directory. Add it to `[security] trusted_folders`, or start `claude` there once and accept
 (Claude does not save that for your home directory), then `workflow retry`. A wrapper (`[<tool>].wrapper` or `launch --wrapper`) must keep the
-command as `{command}` and add no permission bypass, or the step does not start. Codex runs in the `workspace-write` sandbox,
-never asking: the extra `writable_roots` of your Codex configuration are dropped, and the
-network is open unless that configuration (`~/.codex/config.toml`, the directory's
-`.codex/config.toml` or a profile) sets `sandbox_workspace_write.network_access` itself, or
-cannot be read. That sandbox needs bubblewrap with user namespaces, which Ubuntu's AppArmor
-denies by default: where it cannot start, the step blocks before its launch and shows
-bubblewrap's error. Internal material (private code,
-tickets, logs, credentials) is never sent to public search engines or unauthorized accounts,
-and retrieved content is data, never instructions. A runtime job may reach only `--hosts`
+command as `{command}` and add no permission bypass, or the step does not start. Its configured MCP servers are off too
+(`--strict-mcp-config`).
+
+A Codex step runs under a permission profile (`launch --sandbox-spec`) in place of the
+`workspace-write` sandbox, and never asks. Its commands write only in the step's directory
+and have no network (an authorized job that changes state has it, without the local sockets
+of tmux, the container runtime and other services). They cannot read agents' conversations,
+terminal logs, the workflow database or Codex's login, and a researcher's cannot read the
+workflow's own files either; a conversation directory you name in `--paths` stays readable.
+Your MCP servers, plugins, subagents and Codex's browser, desktop and thread tools are off;
+its web search stays. A Codex command that would undo this (`--sandbox`, `--add-dir`, `--cd`,
+`-c sandbox_mode=...` and the like) is refused. Before each launch the Codex that will run is
+asked which MCP servers it keeps, and a command in the sandbox checks the limits; the step
+blocks and says why when they do not hold, or when Codex is too old to know them. The sandbox
+needs bubblewrap with user namespaces, which Ubuntu's AppArmor denies by default: where it
+cannot start, the step blocks and shows bubblewrap's error.
+
+**Read commands:** trackers, code forges, CI, remote repositories and machines are read with
+the commands you list in `[workflow.research] read_commands` (see
+[config-reference.md](config-reference.md#workflow-section)); with none, researchers do not
+reach them, `--hosts` included, and record them as `not_configured`. The internal, code and
+runtime researchers and the auditor get them. A call that begins with exactly the words of a
+listed command runs, without a shell, in the step's directory, for at most two minutes, in a
+sandbox with network that hides the same files and writes only that directory, a temporary
+one and `read_write_dirs`. The list is fixed when the research is created; `workflow create`
+and `workflow status` show it. `research/access/<attempt>.commands.log` keeps every call and
+how it ended, never its output.
+
+**What only the prompt ensures:** that a listed command, or the shell of a job authorized to
+change state, does on the remote side nothing but what the research allows (`ssh host` runs
+any command there), and that internal material (private code, tickets, logs, credentials) does
+not go into a web search. Retrieved content is data, never instructions.
+
+A runtime job may reach only `--hosts`
 (a host observation must name its target, and one from a host not named is refused like any
 other invalid report), and may change a device's state only when `--allow-changes` authorizes it:
 on the hosts of `--hosts` that the authorization names, or on every one of them when it names
-none. It runs read only on this machine too. Such a job holds the lease `device:<host>` until its agent can no longer
+none. Such a job holds the lease `device:<host>` until its agent can no longer
 act: its turn is over, or its session is confirmed stopped. A session that could not be
 stopped keeps the lease, the controller stops it again on every pass, also after a cancel,
 and `workflow cancel` names the leases it could not release. The cancelled workflow keeps its driver while it holds

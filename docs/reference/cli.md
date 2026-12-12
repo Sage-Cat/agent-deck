@@ -283,6 +283,7 @@ For task-oriented examples see the [CLI guide](../../skills/agent-deck/reference
   - [`wf kinds`](#agent-deck-wf-kinds)
   - [`wf list`](#agent-deck-wf-list)
   - [`wf presets`](#agent-deck-wf-presets)
+  - [`wf read-commands`](#agent-deck-wf-read-commands)
   - [`wf report`](#agent-deck-wf-report)
   - [`wf retry`](#agent-deck-wf-retry)
   - [`wf run`](#agent-deck-wf-run)
@@ -297,6 +298,7 @@ For task-oriented examples see the [CLI guide](../../skills/agent-deck/reference
   - [`workflow kinds`](#agent-deck-workflow-kinds)
   - [`workflow list`](#agent-deck-workflow-list)
   - [`workflow presets`](#agent-deck-workflow-presets)
+  - [`workflow read-commands`](#agent-deck-workflow-read-commands)
   - [`workflow report`](#agent-deck-workflow-report)
   - [`workflow retry`](#agent-deck-workflow-retry)
   - [`workflow run`](#agent-deck-workflow-run)
@@ -2176,13 +2178,15 @@ Options:
   -read-dir value
     	With --read-only: one more directory a Claude session may read but not write (repeatable; Codex reads everywhere already)
   -read-only
-    	Claude or Codex: no permission bypass; the tool may write only in the session's directory (Claude: --restricted without settings files, only the reading, web and file tools, --permission-mode dontAsk; Codex: workspace-write sandbox, network as its config sets it, open when unset); API keys and provider switches the tmux server would pass on are dropped, ones the configuration sets still apply. Persisted
+    	Claude or Codex: no permission bypass; the tool may write only in the session's directory (Claude: --restricted without settings files or configured MCP servers, only the reading, web and file tools, --permission-mode dontAsk; Codex: workspace-write sandbox, network as its config sets it, open when unset); API keys and provider switches the tmux server would pass on are dropped, ones the configuration sets still apply. Persisted
   -resume-session string
     	Claude session ID to resume
   -sandbox
     	Run session in Docker sandbox
   -sandbox-image string
     	Docker image for sandbox (overrides config default)
+  -sandbox-spec string
+    	With --read-only, Codex only: JSON file with a permission profile that replaces the workspace-write sandbox (hide: paths its commands cannot read; network: open it to them; server: the command of its one MCP server). A workflow writes it for its steps
   -skip-permissions
     	Claude: --dangerously-skip-permissions for this session (persisted; requires -c claude)
   -startup-query string
@@ -6452,6 +6456,9 @@ Commands:
                once you have checked that it is free
   presets      List the role presets from [workflow.presets]
   exec-check   Run a verification (started by the controller in its own session)
+  read-commands
+               Serve a research step the read commands of its workflow
+               (started by the step's agent)
 
 Role assignments are tool[:account[:model[:effort]]], for example
   --code codex::gpt-6.2-sol:xhigh   --review claude:personal
@@ -6619,6 +6626,17 @@ Usage of workflow presets:
 Error: flag: help requested
 ```
 
+## agent-deck wf read-commands
+
+`--help` exits 1.
+
+```text
+Usage of workflow read-commands:
+  -spec string
+    	Read-command spec file written by the controller
+Error: flag: help requested
+```
+
 ## agent-deck wf report
 
 `--help` exits 1.
@@ -6747,6 +6765,9 @@ Commands:
                once you have checked that it is free
   presets      List the role presets from [workflow.presets]
   exec-check   Run a verification (started by the controller in its own session)
+  read-commands
+               Serve a research step the read commands of its workflow
+               (started by the step's agent)
 
 Role assignments are tool[:account[:model[:effort]]], for example
   --code codex::gpt-6.2-sol:xhigh   --review claude:personal
@@ -6911,6 +6932,17 @@ Error: flag: help requested
 Usage of workflow presets:
   -json
     	Output as JSON
+Error: flag: help requested
+```
+
+## agent-deck workflow read-commands
+
+`--help` exits 1.
+
+```text
+Usage of workflow read-commands:
+  -spec string
+    	Read-command spec file written by the controller
 Error: flag: help requested
 ```
 

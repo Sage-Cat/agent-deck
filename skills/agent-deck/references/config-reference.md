@@ -1656,6 +1656,11 @@ review = { tool = "claude", account = "personal" }
 [workflow.accounts.scientific-writing]  # opus = "<account>", sonnet = "<account>": agents on their own account
 
 [workflow.accounts.research]            # optional, by role: web = "<account>", lead = "<account>", ...
+
+[workflow.research]                     # what researchers may read remote sources with
+read_commands   = ["gh pr view", "gh run view", "git clone", "ssh testbed"]
+read_path       = ["~/tools/bin"]
+read_write_dirs = ["~/.cache/gh"]
 ```
 
 | Key | Type | Default | Description |
@@ -1671,6 +1676,9 @@ review = { tool = "claude", account = "personal" }
 | `presets.<name>.<role>.model` | string | tool default | Model of the role. |
 | `presets.<name>.<role>.effort` | string | tool default | Reasoning effort of the role. |
 | `accounts` | table | none | Per built-in workflow (`[workflow.accounts.<kind>]`), the account slot (`[profiles.<name>]`) of each agent that runs on its own account, keyed by the agent's label in `workflow kinds` (`opus` and `sonnet` of `scientific-writing`). Such a workflow refuses to start while one of its agents has no entry or names a slot that is not configured; it never falls back to a default account. `research` and `refactoring` are the exception: their entries are optional and keyed by role (research: `lead`, `web`, `internal`, `code`, `runtime`, `analyst`, `synthesizer`, `auditor`; refactoring: `lead`, `architecture`, `regression`, `reliability`, `tests`, `audit`, `hardware`); a Claude role without one runs on the account a new session gets at creation (`[claude].default_account`, or the logged-in account), a Codex role on Codex's default; an unknown role or slot is refused. The accounts are fixed when the workflow is created, and with them everything else that picks a role's account, config dir, provider or billing as a new session of its tool resolves it then: the Claude or Codex command (a `CLAUDE_CONFIG_DIR=` or `CODEX_HOME=` it sets first included), the config dir (its account's `config_dir`, else the group's, the profile's or the global one), and the account variables the tool's `env_file`, a group's Claude `env`, `[shell].env_files` and `[shell].init_script` set. A default changed later moves no step, and a step whose launch settings differ later blocks instead of starting; a credential counts only by whether it is set, so a new key for the same account blocks nothing. |
+| `research.read_commands` | array of strings | none | The commands with which the researchers and the auditor of a `research` workflow read remote sources: trackers, code forges, CI, remote repositories, machines. A call that begins with exactly these words runs, whatever follows; there is no shell, so no pipes or redirections. With none, they reach no remote source but the public web. List only commands that read: Agent Deck checks how a call begins, not what it does on the remote side. `ssh` needs a host, and `ssh testbed` then runs any command there: give it an account that can only read. What follows the host cannot be an option of `ssh`. The program must exist when the workflow is created, which fixes the list for that workflow. Credentials must come from files or the SSH agent; environment variables are not passed on. |
+| `research.read_path` | array of strings | none | Directories the read commands, and the programs they start, are found in before `PATH`. |
+| `research.read_write_dirs` | array of strings | none | Directories the read commands may write, such as their caches or an SSH agent's socket directory under `/run/user`. Besides these they write only the step's directory and a temporary one. |
 
 Flags of `workflow create` (`--think`, `--code`, `--review`, each `tool[:account[:model[:effort]]]`, `--think none`) override one role of the preset. A quota, auth or model error of a role blocks the step; the workflow never switches account, model or billing on its own.
 

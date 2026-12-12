@@ -617,6 +617,10 @@ What each key does, defaults and examples: the [config reference](../../skills/a
 | `workflow.presets.<name>.think.model` | `string` | is the model the role runs with. Empty: the tool's default. |
 | `workflow.presets.<name>.think.tool` | `string` | is the agent tool: claude, codex or another configured tool. |
 | `workflow.report_command` | `[]string` | receives the terminal workflow report as JSON on stdin. Its executable must be an absolute path in trusted user config. |
+| `workflow.research` | `WorkflowResearchSettings` | lists what the steps of a research workflow may run to read remote sources. |
+| `workflow.research.read_commands` | `[]string` | are the commands with which researchers read remote sources, such as "gh pr view" or "ssh testbed": a call that begins with exactly these words runs. Their own commands have no network, so with none (the default) they reach no tracker, CI server or machine. List only commands that read: Agent Deck d… |
+| `workflow.research.read_path` | `[]string` | are directories the read commands are found in, before PATH. |
+| `workflow.research.read_write_dirs` | `[]string` | are directories the read commands may write, such as their caches; the rest of the disk is read-only to them. |
 | `worktree` | `WorktreeSettings` | defines git worktree preferences |
 | `worktree.auto_cleanup` | `*bool` | AutoCleanup: remove worktree when session is deleted (default: true, nil = true) |
 | `worktree.branch_prefix` | `*string` | is the prefix for auto-generated branch names when creating worktree sessions. For example, "feature/" produces "feature/my-session". Set to "" to disable auto-prefixing (just the session name). Default: "feature/" when not set. |
