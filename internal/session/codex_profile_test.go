@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -49,10 +50,16 @@ func TestCodexProfile_Settings(t *testing.T) {
 		tomlAt(t, got, "shell_environment_policy", "set", "TMPDIR") != "/data/agent/step/.tmp" {
 		t.Errorf("settings %v", got)
 	}
-	for _, f := range []string{"plugins", "apps", "browser_use", "computer_use", "multi_agent"} {
+	for _, f := range []string{"plugins", "apps", "browser_use", "computer_use"} {
 		if tomlAt(t, got, "features", f) != false {
 			t.Errorf("the feature %s stays on", f)
 		}
+	}
+	if tomlAt(t, got, "agents", "enabled") != false {
+		t.Error("subagents stay on")
+	}
+	if out := fmt.Sprint(tomlAt(t, got, "features", "code_mode", "excluded_tool_namespaces")); out != "[codex_tui]" {
+		t.Errorf("namespaces the model is not offered: %s", out)
 	}
 	for _, name := range []string{"mail", "odd.na me", "codex_tui"} {
 		if tomlAt(t, got, "mcp_servers", name, "enabled") != false {
@@ -71,14 +78,30 @@ func TestCodexProfile_Settings(t *testing.T) {
 	}
 }
 
-// With the network open, the sockets of services that run programs for the
-// user are hidden; the name service and the SSH agent are not.
-func TestServiceSocketRules(t *testing.T) {
-	root, err := os.MkdirTemp("/tmp", "run") // short: a socket path has a limit
+// shortDir is a directory for sockets, whose paths have a limit, outside
+// /tmp, which the rules hide whole.
+func shortDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("/var/tmp", "ad")
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { os.RemoveAll(root) })
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	return dir
+}
+
+// With the network open, the sockets of services that run programs for the
+// user are hidden; the name service and the SSH agent are not.
+func TestServiceSocketRules(t *testing.T) {
+	// access is what the rules give path: those of the nearest directory.
+	access := func(rules map[string]string, path string) string {
+		for ; ; path = filepath.Dir(path) {
+			if rule, ok := rules[path]; ok || path == "/" {
+				return rule
+			}
+		}
+	}
+	root := shortDir(t)
 	old := runtimeRoot
 	runtimeRoot = root
 	t.Cleanup(func() { runtimeRoot = old })
@@ -98,15 +121,141 @@ func TestServiceSocketRules(t *testing.T) {
 	rules := ServiceSocketRules([]string{filepath.Join(root, "user/1000/other-agent")})
 	for path, want := range map[string]string{
 		"docker.sock": "deny", "dbus": "deny", "systemd/private": "deny", "user/1000/bus": "deny",
-		"systemd/resolve": "write", "user/1000/keyring": "write", "user/1000/other-agent": "write", // they lie in /tmp here, which is hidden
-		"motd": "", "systemd": "", "user": "",
+		"systemd/resolve": "write", "user/1000/keyring": "write", "user/1000/other-agent": "write", "motd": "",
 	} {
-		if got := rules[filepath.Join(root, path)]; got != want {
+		if got := access(rules, filepath.Join(root, path)); got != want {
 			t.Errorf("%s: %q, want %q", path, got, want)
 		}
 	}
 	if rules["/tmp"] != "deny" {
 		t.Errorf("/tmp, where tmux keeps its sockets: %q", rules["/tmp"])
+	}
+}
+
+// An agent whose socket lies straight in the user's runtime directory does
+// not open that directory.
+func TestServiceSocketRules_AnAgentAmongOtherServices(t *testing.T) {
+	root := shortDir(t)
+	old, oldSockets := runtimeRoot, unixSockets
+	runtimeRoot, unixSockets = root, filepath.Join(t.TempDir(), "unix")
+	t.Cleanup(func() { runtimeRoot, unixSockets = old, oldSockets })
+	user := filepath.Join(root, "user", "1000")
+	if err := os.MkdirAll(filepath.Join(user, "systemd"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"agent", "bus"} {
+		l, err := net.Listen("unix", filepath.Join(user, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer l.Close()
+	}
+	home := shortDir(t)
+	monitor, closed := filepath.Join(home, "vm", "qmp.sock"), filepath.Join(home, "closed.sock")
+	writeFileT(t, monitor, "")
+	writeFileT(t, closed, "")
+	writeFileT(t, unixSockets, "Num       RefCount Protocol Flags    Type St Inode Path\n"+
+		"0: 00000002 00000000 00010000 0001 01 1 "+monitor+"\n"+
+		"0: 00000002 00000000 00010000 0001 01 2 "+filepath.Join(user, "agent")+"\n"+
+		"0: 00000002 00000000 00010000 0001 01 3 @abstract\n"+
+		"0: 00000002 00000000 00010000 0001 01 4 "+filepath.Join(home, "gone.sock")+"\n"+
+		"0: 00000003 00000000 00000000 0001 03 5 "+closed+"\n")
+	// A socket named through a link, as /var/run is, counts by its real path.
+	link := filepath.Join(home, "var-run")
+	if err := os.Symlink(root, link); err != nil {
+		t.Fatal(err)
+	}
+	linked, err := os.ReadFile(unixSockets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFileT(t, unixSockets, string(linked)+"0: 00000002 00000000 00010000 0001 01 6 "+filepath.Join(link, "user", "1000", "bus")+"\n")
+	t.Setenv("SSH_AUTH_SOCK", filepath.Join(user, "agent"))
+	t.Setenv("XDG_RUNTIME_DIR", user)
+	t.Setenv("TMUX_TMPDIR", "")
+	rules := ServiceSocketRules(nil)
+	for path, want := range map[string]string{user: "", filepath.Join(user, "bus"): "deny", filepath.Join(user, "systemd"): "deny",
+		filepath.Join(user, "agent"): "", filepath.Dir(user): "", monitor: "deny", closed: "", filepath.Join(home, "gone.sock"): ""} {
+		if rules[path] != want {
+			t.Errorf("%s: %q, want %q", path, rules[path], want)
+		}
+	}
+	for path := range rules {
+		if strings.HasPrefix(path, link) {
+			t.Errorf("a rule of a path through a link: %s", path)
+		}
+	}
+	// An agent named by a link stays reachable where it listens.
+	agent := filepath.Join(shortDir(t), "agent")
+	if err := os.Symlink(monitor, agent); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SSH_AUTH_SOCK", agent)
+	if got := ServiceSocketRules(nil)[monitor]; got != "" {
+		t.Errorf("the agent behind a link: %q", got)
+	}
+}
+
+// The sandbox does not start with a rule for a path in a hidden directory,
+// such as a socket on which the agent-deck daemon listens there.
+func TestCodexFilesystemRules_NoneInsideAHiddenDirectory(t *testing.T) {
+	home := shortDir(t)
+	old := unixSockets
+	unixSockets = filepath.Join(t.TempDir(), "unix")
+	t.Cleanup(func() { unixSockets = old })
+	step, sock, open := filepath.Join(home, "wf", "step"), filepath.Join(home, "wf", "run", "daemon.sock"), filepath.Join(home, "vm.sock")
+	for _, f := range []string{filepath.Join(step, "x"), sock, open} {
+		writeFileT(t, f, "")
+	}
+	writeFileT(t, unixSockets, "Num       RefCount Protocol Flags    Type St Inode Path\n"+
+		"0: 00000002 00000000 00010000 0001 01 1 "+sock+"\n0: 00000002 00000000 00010000 0001 01 2 "+open+"\n")
+	p := &CodexProfile{Hide: []string{filepath.Join(home, "wf"), filepath.Join(home, "wf", "plan"), filepath.Join(step, "secret")}, Network: true}
+	rules, _ := tomlAt(t, parseCodexSettings(t, p.config(step, nil)), "permissions", codexProfileName, "filesystem").(map[string]any)
+	for path, want := range map[string]any{filepath.Join(home, "wf"): "deny", filepath.Join(home, "wf", "plan"): nil, sock: nil, open: "deny",
+		step: "write", filepath.Join(step, "secret"): "deny"} {
+		if rules[path] != want {
+			t.Errorf("%s: %v, want %v", path, rules[path], want)
+		}
+	}
+}
+
+// CODEX_HOME set only in an environment file is the home whose servers are
+// switched off and which the launch probe asks.
+func TestCodexProfile_AHomeFromAnEnvFile(t *testing.T) {
+	home := withTempHome(t)
+	t.Setenv("CODEX_HOME", "")
+	other := filepath.Join(t.TempDir(), "other")
+	writeFileT(t, filepath.Join(home, ".codex", "config.toml"), "[mcp_servers.here]\ncommand=\"a\"\n")
+	writeFileT(t, filepath.Join(other, "config.toml"), "[mcp_servers.there]\ncommand=\"a\"\n")
+	env := filepath.Join(t.TempDir(), "codex.env")
+	writeFileT(t, env, "export CODEX_HOME="+other+"\n")
+	if err := SaveUserConfig(&UserConfig{Codex: CodexSettings{EnvFile: env}}); err != nil {
+		t.Fatal(err)
+	}
+	ClearUserConfigCache()
+	t.Cleanup(ClearUserConfigCache)
+	inst := &Instance{ID: "e1", Title: "e", Tool: "codex", ProjectPath: t.TempDir()}
+	got := strings.Join(inst.codexProfileConfig(&CodexProfile{}, "codex", inst.ProjectPath), " ")
+	if LaunchedCodexHome(inst) != other || !strings.Contains(got, `"there"={enabled=false}`) || strings.Contains(got, `"here"`) {
+		t.Errorf("home %s, settings %s", LaunchedCodexHome(inst), got)
+	}
+	if h := inst.launchedCodexHome("CODEX_HOME=/x codex"); h != "/x" {
+		t.Errorf("the command's own home: %s", h)
+	}
+	// The file is shell, not a list of assignments.
+	for _, text := range []string{"[ -d " + other + " ] && export CODEX_HOME=" + other, "export A=1 CODEX_HOME=" + other, "CODEX_HOME=" + other + "; export CODEX_HOME",
+		"export CODEX_HOME=" + other + " # work", `BASE=` + filepath.Dir(other) + `; echo hi; export CODEX_HOME="${CODEX_HOME:-$BASE/other}"`} {
+		writeFileT(t, env, text+"\n")
+		if h := LaunchedCodexHome(inst); h != other {
+			t.Errorf("%s: home %s", text, h)
+		}
+	}
+	// One that only reads another file is noticed before the launch.
+	nested := filepath.Join(t.TempDir(), "nested.env")
+	writeFileT(t, nested, "export CODEX_HOME="+other+"\n")
+	writeFileT(t, env, "source "+nested+"\n")
+	if got := CodexSandboxProblem(context.Background(), inst, &CodexProfile{}, t.TempDir()); !strings.Contains(got, "sets CODEX_HOME="+other) {
+		t.Errorf("problem %q", got)
 	}
 }
 
@@ -133,7 +282,12 @@ func TestCodexCommands_KeepTheProfile(t *testing.T) {
 	inst.ProjectPath = t.TempDir()
 	writeFileT(t, filepath.Join(codexHome, "config.toml"), "[mcp_servers.mail]\ncommand = \"mail\"\n")
 	sid := uniqueSID(t)
-	seedCodexRolloutWithMeta(t, codexHome, sid, "user", "", false)
+	rollout := seedCodexRolloutWithMeta(t, codexHome, sid, "user", "", false)
+	b, err := os.ReadFile(rollout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFileT(t, rollout, strings.ReplaceAll(string(b), "/tmp/project", inst.ProjectPath)) // where the session runs
 	profiled := func() *Instance {
 		i := cloneCodexInst(inst)
 		no := false
@@ -150,6 +304,9 @@ func TestCodexCommands_KeepTheProfile(t *testing.T) {
 		t.Fatal(err)
 	}
 	cmds["fork"] = fork
+	if cmds["exact resume"], err = profiled().buildExactCodexResumeCommand(sid); err != nil {
+		t.Fatal(err)
+	}
 	if !profiled().ReadOnly() {
 		t.Error("a profiled session does not count as read only")
 	}
@@ -258,5 +415,11 @@ func TestReadOnlyBypassFlag_Codex(t *testing.T) {
 	}
 	if got := ReadOnlyBypassFlag("claude", []string{"claude", "-C", "x", "-c"}); got != "" {
 		t.Errorf("claude: %q", got)
+	}
+	for command, want := range map[string]string{"codex -p work -m x": "", "codex --enable plugins": "--enable", "{command} -c mcp_servers.x.command=a": "-c mcp_servers",
+		"codex -cfeatures.apps=true": "-c features", "codex --remote ws://h": "--remote", "codex -c agents.enabled=true": "-c agents"} {
+		if got := CodexProfileBypass(strings.Fields(command)); got != want {
+			t.Errorf("profile, %s: %q, want %q", command, got, want)
+		}
 	}
 }

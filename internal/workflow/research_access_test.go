@@ -117,6 +117,9 @@ func TestResearch_CodexStepsAreConfined(t *testing.T) {
 			continue
 		}
 		readers++
+		if !strings.Contains(prompt, "empty temporary directory") {
+			t.Errorf("%s is not told where its calls start", l.Title)
+		}
 		if len(l.Profile.Server) != 5 || !slices.Equal(l.Profile.Server[1:4], []string{"workflow", "read-commands", "--spec"}) {
 			t.Fatalf("%s: server %q", l.Title, l.Profile.Server)
 		}
@@ -230,7 +233,18 @@ func TestResearch_HiddenConversationsAndTheUsersSources(t *testing.T) {
 	writeT(t, named, "{}")
 	codexLogin := filepath.Join(home, ".codex", "auth.json")
 	writeT(t, codexLogin, "{}")
+	// An old version of a plan the lead wrote, and another account's login.
+	plan := filepath.Join(home, ".claude", "file-history", "s", "report@v1")
+	writeT(t, plan, "{}")
+	backup := filepath.Join(filepath.Dir(h.c.Root), stateFile+".bak-1")
+	writeT(t, backup, "db")
+	skill := filepath.Join(home, ".claude", "skills", "s.md")
+	writeT(t, skill, "skill")
 	writeT(t, filepath.Join(home, ".codex", "sessions", "2026", "x.jsonl"), "{}")
+	titles, codexSkill := filepath.Join(home, ".codex", "sqlite", "codex.db"), filepath.Join(home, ".codex", "skills", "s.md")
+	for _, f := range []string{titles, codexSkill, filepath.Join(home, ".codex", ".codex-global-state.json")} {
+		writeT(t, f, "{}")
+	}
 	w := h.createResearch(&ResearchOptions{Depth: DepthQuick, Paths: []string{named}})
 	lead := filepath.Join(projects, session.ConvertToClaudeDirName(filepath.Join(h.c.Root, w.ID, "attempts")), "lead.jsonl")
 	writeT(t, lead, "{}")
@@ -246,7 +260,8 @@ func TestResearch_HiddenConversationsAndTheUsersSources(t *testing.T) {
 	a := &Attempt{ID: "x", Role: RoleResearcher, Workspace: filepath.Join(h.c.Root, w.ID, "attempts", "02")}
 	a.Assignment.Tool = "codex"
 	hide, left := h.c.researchHidden(w, spec, run, a, "")
-	for path, want := range map[string]bool{named: false, lead: true, codexLogin: true,
+	for path, want := range map[string]bool{named: false, lead: true, codexLogin: true, plan: true, backup: true, skill: false,
+		titles: true, codexSkill: false, filepath.Join(home, ".codex", ".codex-global-state.json"): true, filepath.Join(home, ".codex", "archived_sessions", "later.jsonl"): true,
 		filepath.Join(home, ".codex", "sessions", "2026", "x.jsonl"): true, filepath.Join(h.c.Root, w.ID, "research", "jobs.json"): true} {
 		if covered(hide, path) != want {
 			t.Errorf("%s hidden %v, want %v (%v)", path, !want, want, hide)
@@ -254,6 +269,15 @@ func TestResearch_HiddenConversationsAndTheUsersSources(t *testing.T) {
 	}
 	if len(left) != 0 {
 		t.Errorf("left out %v", left)
+	}
+	// A source in the config dir that is no conversation opens none.
+	run.spec.Paths = []string{skill}
+	if hide, left = h.c.researchHidden(w, spec, run, a, ""); covered(hide, skill) || !covered(hide, named) || !covered(hide, plan) || len(left) != 0 {
+		t.Errorf("with a skill as source: hidden %v, left out %v", hide, left)
+	}
+	run.spec.Paths = []string{filepath.Join(home, ".codex", "sessions", "2026", "x.jsonl")}
+	if hide, left = h.c.researchHidden(w, spec, run, a, ""); !covered(hide, run.spec.Paths[0]) || len(left) != 1 || !covered(hide, skill) {
+		t.Errorf("with a Codex conversation as source: hidden %v, left out %v", hide, left)
 	}
 	run.spec.Paths = []string{codexLogin}
 	if hide, left = h.c.researchHidden(w, spec, run, a, ""); !slices.Equal(left, []string{codexLogin}) || !covered(hide, named) {
