@@ -159,7 +159,15 @@ func (c *Controller) liftHold(ctx context.Context, k Kind, w *Workflow, t *Task,
 	case HoldGate:
 		switch h.Gate {
 		case "device_unavailable":
-			// The user says the device is there now: the device gate runs.
+			// The user says the device is there now: the device gate runs,
+			// when the frozen plan has commands for it.
+			_, plan, err := c.frozenPlan(st)
+			if err != nil {
+				return nil, err
+			}
+			if len(gateChecks(plan, st.UserChecks, GateDevice)) == 0 {
+				return nil, errors.New(noDeviceCommands)
+			}
 			st.Device.State = "required"
 		}
 		if h.Redo != "" {

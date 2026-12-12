@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -49,10 +50,16 @@ func (c *Controller) startRefactorVerify(ctx context.Context, w *Workflow, t *Ta
 		return true, c.blockAttempt(w, a, ExecBlocked, "the frozen plan cannot be read: "+err.Error())
 	}
 	gate := verifyGate(a)
-	if gate == GateDevice && !st.approved("device", st.Device.Digest) {
+	if gate == GateDevice {
 		// The device gate never runs without the user's approval of exactly
-		// these commands and targets.
-		return true, c.blockAttempt(w, a, ExecWaitingInput, "the device tests need your approval: agent-deck workflow approve "+w.ID+" --gate device")
+		// these commands and targets on exactly this tree.
+		tree, err := TreeOf(ctx, w.RepoPath, a.CandidateCommit)
+		if err != nil {
+			return false, err
+		}
+		if !st.approved("device", deviceDigest(plan, st.UserChecks, tree)) {
+			return true, c.blockAttempt(w, a, ExecWaitingInput, "the device tests need your approval: agent-deck workflow approve "+w.ID+" --gate device")
+		}
 	}
 	profile := gateProfile(plan, st.UserChecks, gate)
 	if len(profile.Checks) == 0 {
@@ -94,6 +101,9 @@ func (c *Controller) startRefactorVerify(ctx context.Context, w *Workflow, t *Ta
 	a.SnapshotID = snap
 	spec := CheckRunSpec{WorkflowID: w.ID, TaskID: t.ID, AttemptID: a.ID, SnapshotID: snap, Phase: "verify",
 		Worktree: a.Workspace, Candidate: a.CandidateCommit, Artifacts: a.ArtifactsDir, Profile: profile, Manifest: man}
+	if gate == GateDevice {
+		spec.Restore, spec.Leave = deviceEnd(plan)
+	}
 	if err := os.MkdirAll(a.ArtifactsDir, 0o755); err != nil {
 		return false, fmt.Errorf("creating artifacts dir: %w", err)
 	}
@@ -207,6 +217,50 @@ func executed(cases []CaseResult) int {
 	return n
 }
 
+// runFailures are the distinct failures of a check's runs: each failing
+// case with each signature it failed with, and a failed run none of whose
+// cases failed under its whole signature. Every one counts, so a failure
+// known from the baseline never hides another in a later run.
+func runFailures(check string, runs []Receipt) []CaseFailure {
+	var out []CaseFailure
+	seen := map[CaseFailure]bool{}
+	add := func(f CaseFailure) {
+		if !seen[f] {
+			seen[f] = true
+			out = append(out, f)
+		}
+	}
+	for _, r := range runs {
+		for _, cr := range r.Cases {
+			if cr.Outcome == CaseFail {
+				add(CaseFailure{Check: check, Case: cr.ID, Signature: cr.Signature})
+			}
+		}
+		if r.Outcome == OutcomeFail && !hasFailure(r.Cases) {
+			add(CaseFailure{Check: check, Signature: r.Signature})
+		}
+	}
+	return out
+}
+
+// countFailedCases takes a run that reports a failing case for a failed run
+// whatever its exit code says: a command line that swallows the suite's
+// status (a pipe, "|| true") does not make its failure a pass.
+func countFailedCases(o CheckOutcome, runs []Receipt) CheckOutcome {
+	if o.Outcome != OutcomePass {
+		return o
+	}
+	for _, r := range runs {
+		if r.Outcome == OutcomePass && hasFailure(r.Cases) {
+			o.Passed--
+		}
+	}
+	if o.Passed < max(o.Required, 1) && slices.ContainsFunc(runs, func(r Receipt) bool { return hasFailure(r.Cases) }) {
+		o.Outcome = OutcomeFail
+	}
+	return o
+}
+
 // minCases is how many cases a check with a case list must execute.
 func minCases(pc PlanCheck) int {
 	if pc.Cases == "" {
@@ -247,6 +301,7 @@ func classifyGate(gate string, checks []PlanCheck, base *Baseline, sum Verificat
 		g := GateCheck{Name: pc.Name, Environment: checkEnvironment(pc)}
 		o, ran := outcomes[pc.Name]
 		runs := receipts[pc.Name]
+		o = countFailedCases(o, runs)
 		var casesErr string
 		g.Cases, g.Signature, casesErr = mergeCases(runs)
 		g.Executed = executed(g.Cases)
@@ -259,9 +314,11 @@ func classifyGate(gate string, checks []PlanCheck, base *Baseline, sum Verificat
 		case o.Outcome == OutcomeInfra || o.Outcome == OutcomeTimeout:
 			g.Class, g.Note = ClassInfra, "no product verdict ("+o.Outcome+")"
 		case gate == GateBaseline:
-			classifyBaseline(&g, pc, o, casesErr, &v)
+			classifyBaseline(&g, pc, o, casesErr, runs, &v)
+		case pc.Identity:
+			classifyIdentity(&g, o, runs, candidate)
 		default:
-			classifyCandidate(&g, pc, o, casesErr, baseChecks, exception, candidate, runs)
+			classifyCandidate(&g, pc, o, casesErr, baseChecks, exception, runs)
 		}
 		if g.Class == ClassKnown {
 			v.Known = true
@@ -310,7 +367,7 @@ func noteSuffix(n string) string {
 // classifyBaseline judges a check on the original code: a failure the plan
 // did not expect is recorded, case by case, for the user to approve or
 // reject; a run that executed no case is no baseline.
-func classifyBaseline(g *GateCheck, pc PlanCheck, o CheckOutcome, casesErr string, v *gateVerdict) {
+func classifyBaseline(g *GateCheck, pc PlanCheck, o CheckOutcome, casesErr string, runs []Receipt, v *gateVerdict) {
 	expect := pc.ExpectOnBase
 	if expect == "" {
 		expect = "pass"
@@ -329,23 +386,32 @@ func classifyBaseline(g *GateCheck, pc PlanCheck, o CheckOutcome, casesErr strin
 		g.Class, g.Note = ClassPassed, "fails on the original code as the plan expects"
 	default:
 		g.Class = ClassBaseFailure
-		failed := false
-		for _, cr := range g.Cases {
-			if cr.Outcome == CaseFail {
-				v.Unexpected = append(v.Unexpected, CaseFailure{Check: pc.Name, Case: cr.ID, Signature: cr.Signature})
-				failed = true
-			}
+		fs := runFailures(pc.Name, runs)
+		if len(fs) == 0 {
+			fs = []CaseFailure{{Check: pc.Name, Signature: g.Signature}}
 		}
-		if !failed {
-			v.Unexpected = append(v.Unexpected, CaseFailure{Check: pc.Name, Signature: g.Signature})
-		}
+		v.Unexpected = append(v.Unexpected, fs...)
 		g.Note = "fails on the original code"
+	}
+}
+
+// classifyIdentity judges a target's identity command: only the candidate
+// named on its output passes. Anything else is no product failure but a
+// suite that ran on an unknown build.
+func classifyIdentity(g *GateCheck, o CheckOutcome, runs []Receipt, candidate string) {
+	why := reportedBuild(runs, candidate)
+	if o.Outcome != OutcomePass {
+		why = "the identity command failed"
+	}
+	g.Class = ClassPassed
+	if why != "" {
+		g.Class, g.Note = ClassInconclusive, why+": the device may not run the candidate"
 	}
 }
 
 // classifyCandidate judges a check on a candidate against the baseline.
 func classifyCandidate(g *GateCheck, pc PlanCheck, o CheckOutcome, casesErr string, baseChecks map[string]GateCheck,
-	exception map[CaseFailure]bool, candidate string, runs []Receipt) {
+	exception map[CaseFailure]bool, runs []Receipt) {
 	var lost []string
 	if bc, ok := baseChecks[pc.Name]; ok && pc.Cases != "" {
 		now := map[string]bool{}
@@ -378,11 +444,6 @@ func classifyCandidate(g *GateCheck, pc PlanCheck, o CheckOutcome, casesErr stri
 		if o.Passed < len(nonPreflight(o.Runs)) {
 			g.Class, g.Note = ClassFlaky, fmt.Sprintf("passed %d of %d runs under its pass rule %s", o.Passed, len(nonPreflight(o.Runs)), o.PassRule)
 		}
-		if pc.Identity {
-			if why := reportedBuild(runs, candidate); why != "" {
-				g.Class, g.Note = ClassInconclusive, why+": the device may not run the candidate"
-			}
-		}
 		return
 	}
 	if bc, ok := baseChecks[pc.Name]; ok && bc.Environment != g.Environment {
@@ -391,31 +452,28 @@ func classifyCandidate(g *GateCheck, pc PlanCheck, o CheckOutcome, casesErr stri
 		g.Class, g.Note = ClassRegression, fmt.Sprintf("failed in the environment %s, not %s where the baseline ran: its approved failures do not apply", orDash(g.Environment), orDash(bc.Environment))
 		return
 	}
-	// A failure is known only when every failure is one the user approved
-	// on the baseline, with the same signature.
+	// A failure is known only when every failure of every run is one the
+	// user approved on the baseline, with the same signature.
+	fs := runFailures(pc.Name, runs)
+	if len(fs) == 0 {
+		fs = []CaseFailure{{Check: pc.Name, Signature: g.Signature}}
+	}
 	var news []string
-	if pc.Cases != "" && casesErr == "" {
-		for _, cr := range g.Cases {
-			if cr.Outcome == CaseFail && !exception[CaseFailure{Check: pc.Name, Case: cr.ID, Signature: cr.Signature}] {
-				news = append(news, cr.ID)
-			}
+	for _, f := range fs {
+		if !exception[f] {
+			news = append(news, firstNonEmpty(f.Case, "the whole run"))
 		}
-		if len(news) == 0 && hasFailure(g.Cases) {
-			g.Class, g.Note = ClassKnown, "only failures approved on the baseline, with the same signatures"
-			return
-		}
-	} else if exception[CaseFailure{Check: pc.Name, Signature: g.Signature}] {
-		g.Class, g.Note = ClassKnown, "the same failure signature as the approved baseline failure"
+	}
+	if len(news) == 0 {
+		g.Class, g.Note = ClassKnown, "only failures approved on the baseline, with the same signatures"
 		return
 	}
 	g.Class = ClassRegression
-	if len(news) > 0 {
-		g.Note = "new failures: " + strings.Join(limitList(news, 8), ", ")
-	} else if casesErr != "" {
+	if casesErr != "" {
 		g.Note = "failed, and its cases could not be read: " + casesErr
-	} else {
-		g.Note = "failed"
+		return
 	}
+	g.Note = "new failures: " + strings.Join(limitList(news, 8), ", ")
 }
 
 func hasFailure(cases []CaseResult) bool {
@@ -437,11 +495,12 @@ func nonPreflight(runs []RunRef) []RunRef {
 	return out
 }
 
-// BuildMarker starts the line on which a device check prints the build the
-// device reports it runs: RUNNING_BUILD=<commit id, 12 characters or more>.
+// BuildMarker starts the line on which a target's identity command prints
+// the build the device reports: RUNNING_BUILD=<commit id, 12 characters or
+// more>.
 const BuildMarker = "RUNNING_BUILD="
 
-// reportedBuild checks the builds a device check's runs report: every run
+// reportedBuild checks the builds an identity command's runs report: every run
 // prints at least one RUNNING_BUILD= line, and every such line names the
 // candidate (12 characters of it at least). The candidate named anywhere
 // else in the output proves nothing. It returns why not, or "".
@@ -540,7 +599,11 @@ func (c *Controller) observeRefactorVerify(ctx context.Context, w *Workflow, t *
 		switch {
 		case len(sum.Survivors) > 0:
 			a.ExecState, a.Verdict, a.Reason = ExecBlocked, AccInconclusive, sum.Reason+"; check the processes, then release-lease"
-		case gate == GateDevice && deviceStateUnknown(sum, v):
+		case gate == GateDevice && len(sum.Unsettled) > 0:
+			a.ExecState, a.Verdict, a.Reason = ExecBlocked, AccInconclusive, "nothing shows the devices back in their agreed state ("+
+				strings.Join(sum.Unsettled, ", ")+noteSuffix(firstNonEmpty(sum.Reason, v.Reason))+
+				"): check them, release each with `agent-deck workflow release-lease <resource>`, then retry"
+		case gate == GateDevice && deviceStateUnknown(plan, sum, v):
 			// A device command that ended without a verdict (a lost link, a
 			// timeout, a voided run) may have left the device in any state:
 			// it stays leased until the user has looked at it.
@@ -578,13 +641,22 @@ func (c *Controller) observeRefactorVerify(ctx context.Context, w *Workflow, t *
 }
 
 // deviceStateUnknown reports whether a device gate run ended without a
-// product verdict: the verifier voided it, or a check got none.
-func deviceStateUnknown(sum VerificationSummary, v gateVerdict) bool {
+// product verdict (the verifier voided it, or a check got none) or a
+// device that keeps the candidate was not shown to run it.
+func deviceStateUnknown(plan TestPlan, sum VerificationSummary, v gateVerdict) bool {
 	if sum.Verdict == VerdictInconclusive {
 		return true
 	}
+	ran := map[string]bool{}
+	for _, o := range sum.Checks {
+		ran[o.Name] = true
+	}
+	keeps := map[string]bool{}
+	for _, t := range plan.Hardware.Targets {
+		keeps[identityCheck(t)] = len(t.Restore) == 0
+	}
 	for _, g := range v.Checks {
-		if g.Class == ClassInfra {
+		if g.Class == ClassInfra || (keeps[g.Name] && ran[g.Name] && g.Class != ClassPassed) {
 			return true
 		}
 	}

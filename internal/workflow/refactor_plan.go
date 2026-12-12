@@ -89,15 +89,47 @@ func effectiveChecks(plan TestPlan, user []PlanCheck) []PlanCheck {
 	return out
 }
 
-// gateChecks are the effective checks of one gate, in plan order.
+// runsInCycle reports whether a check runs in any cycle.
+func (p PlanCheck) runsInCycle() bool {
+	return p.runsIn("cycle1") || p.runsIn("cycle2") || p.runsIn("cycle3")
+}
+
+// gateChecks are the effective checks of one gate, in plan order. The final
+// gate also runs every check of the cycles: the integrated tree holds the
+// target's own changes and later repairs, which no cycle's run has seen.
+// The device gate ends with each target's identity check.
 func gateChecks(plan TestPlan, user []PlanCheck, gate string) []PlanCheck {
 	var out []PlanCheck
 	for _, c := range effectiveChecks(plan, user) {
-		if c.runsIn(gate) {
+		if c.runsIn(gate) || (gate == GateFinal && c.runsInCycle()) {
 			out = append(out, c)
 		}
 	}
+	if gate == GateDevice && len(out) > 0 {
+		for _, t := range plan.Hardware.Targets {
+			out = append(out, PlanCheck{Name: identityCheck(t), Argv: t.Identity, Gates: []string{GateDevice}, Timeout: "5m",
+				Resources: []string{t.Resource}, Environment: EnvDevice, Identity: true, Source: "program"})
+		}
+	}
 	return out
+}
+
+// identityCheck and restoreCheck name the program's own runs of a target's
+// commands.
+func identityCheck(t DeviceTarget) string { return "identity-" + t.Name }
+func restoreCheck(t DeviceTarget) string  { return "restore-" + t.Name }
+
+// deviceEnd is how a device gate ends for its targets: the commands that
+// restore one, and the names of those that keep the candidate.
+func deviceEnd(plan TestPlan) (restore []Check, leave []string) {
+	for _, t := range plan.Hardware.Targets {
+		if len(t.Restore) > 0 {
+			restore = append(restore, Check{Name: restoreCheck(t), Argv: t.Restore, Resources: []string{t.Resource}})
+		} else {
+			leave = append(leave, t.Name)
+		}
+	}
+	return restore, leave
 }
 
 // gateProfile is the verifier's profile for one gate: each check records
@@ -107,7 +139,7 @@ func gateProfile(plan TestPlan, user []PlanCheck, gate string) Profile {
 	for _, c := range gateChecks(plan, user, gate) {
 		ch := Check{Name: c.Name, Argv: c.Argv, Timeout: c.Timeout, Phases: []string{"verify"},
 			Resources: c.Resources, Preflight: c.Preflight, Repeat: c.Repeat, PassRule: c.PassRule, FailExitCodes: c.FailExitCodes,
-			Cases: c.Cases, Signatures: true}
+			Cases: c.Cases, Signatures: true, Outside: c.Identity}
 		if c.Environment == EnvDocker {
 			ch.Container = &Container{Image: c.Image, Network: c.Network}
 		}
@@ -226,12 +258,13 @@ func planProblems(w *Workflow, ct AcceptanceContract, plan TestPlan, user []Plan
 	for _, u := range user {
 		userNames[u.Name] = true
 	}
-	targets := map[string]bool{}
+	targets, program := map[string]bool{}, map[string]bool{}
 	for _, t := range plan.Hardware.Targets {
 		if strings.TrimSpace(t.Resource) == "" {
 			add("device target %q names no resource to lease", t.Name)
 		}
 		targets[t.Resource] = true
+		program[identityCheck(t)], program[restoreCheck(t)] = true, true
 	}
 	checks := map[string]PlanCheck{}
 	for _, c := range plan.Checks {
@@ -248,6 +281,9 @@ func planProblems(w *Workflow, ct AcceptanceContract, plan TestPlan, user []Plan
 		checks[c.Name] = c
 		if !checkNameRE.MatchString(c.Name) {
 			add("check %q has an invalid name", c.Name)
+		}
+		if program[c.Name] {
+			add("check %s has the name of a target's own command: the program runs that one itself", c.Name)
 		}
 		if len(c.Argv) == 0 || strings.TrimSpace(c.Argv[0]) == "" {
 			add("check %s has no command", c.Name)
@@ -295,8 +331,8 @@ func planProblems(w *Workflow, ct AcceptanceContract, plan TestPlan, user []Plan
 		if c.MinCases < 0 {
 			add("check %s: min_cases %d is negative", c.Name, c.MinCases)
 		}
-		if c.Identity && !device {
-			add("check %s: only a device check proves the build identity", c.Name)
+		if c.Identity {
+			add("check %s sets identity: the build a device runs is shown by the identity command of its hardware target", c.Name)
 		}
 		if err := validCases(c.Cases); err != nil {
 			add("check %s: %v", c.Name, err)
@@ -338,13 +374,7 @@ func planProblems(w *Workflow, ct AcceptanceContract, plan TestPlan, user []Plan
 		}
 	}
 	if need[GateDevice] > 0 {
-		identity := false
-		for _, c := range all {
-			identity = identity || (c.runsIn(GateDevice) && c.Identity)
-		}
-		if !identity {
-			add("no check of the device gate proves the build the device runs: one sets identity: true and prints %s<commit id>", BuildMarker)
-		}
+		out = append(out, targetProblems(w, plan.Hardware.Targets)...)
 	}
 	for _, g := range []string{GateBaseline, "cycle1", "cycle2", "cycle3", GateFinal} {
 		docker := false
@@ -440,6 +470,44 @@ func planProblems(w *Workflow, ct AcceptanceContract, plan TestPlan, user []Plan
 	for _, g := range plan.TestPaths {
 		if catchAllGlob(g) {
 			add("test_paths %q is too broad: it matches production files too; name the tests, e.g. **/*_test.go or tests/**", g)
+		}
+	}
+	return out
+}
+
+// targetProblems lists what keeps a device suite from proving which build
+// its targets ran and how it leaves them.
+func targetProblems(w *Workflow, targets []DeviceTarget) []string {
+	var out []string
+	add := func(f string, a ...any) { out = append(out, fmt.Sprintf(f, a...)) }
+	names := map[string]bool{}
+	for _, t := range targets {
+		if !checkNameRE.MatchString(t.Name) {
+			add("device target %q has an invalid name", t.Name)
+		}
+		if names[t.Name] {
+			add("device target %s is defined twice", t.Name)
+		}
+		names[t.Name] = true
+		access := strings.TrimSpace(t.Access)
+		if access == "" {
+			add("device target %s does not say how it is reached (access)", t.Name)
+		}
+		if len(t.Identity) == 0 || strings.TrimSpace(t.Identity[0]) == "" {
+			add("device target %s has no identity command: it asks the device for its build and prints %s<commit id>", t.Name, BuildMarker)
+		} else if cmd := strings.Join(t.Identity, " "); access != "" && !strings.Contains(cmd, access) {
+			add("the identity command of %s does not name %s, the device it must ask", t.Name, access)
+		} else {
+			// The candidate's id is the program's to compare: a command
+			// that can learn it here shows nothing about the device.
+			for _, local := range []string{"{candidate}", "{worktree}", "{build_dir}", "{artifacts}", w.RepoPath, w.ID} {
+				if local != "" && strings.Contains(cmd, local) {
+					add("the identity command of %s uses %s: it may ask only the device", t.Name, local)
+				}
+			}
+		}
+		if (len(t.Restore) > 0) == (strings.TrimSpace(t.Leave) != "") {
+			add("device target %s needs either a restore command or the reason the candidate stays on it (leave)", t.Name)
 		}
 	}
 	return out
@@ -585,6 +653,27 @@ func productionChanges(ctx context.Context, repo, base, head string, testPaths [
 	return prod, nil
 }
 
+// changedTests are the files of base the branch changed or removed. The
+// baseline must show what the original tests show of the original code, so
+// before it the branch may only add files: a changed test could assert less
+// under the same case names.
+func changedTests(ctx context.Context, repo, base, head string) ([]string, error) {
+	if base == head {
+		return nil, nil
+	}
+	out, err := gitCmd(ctx, repo, "diff", "--name-only", "--no-renames", "--diff-filter=a", base, head)
+	if err != nil {
+		return nil, err
+	}
+	var changed []string
+	for _, p := range strings.Split(out, "\n") {
+		if p = strings.TrimSpace(p); p != "" {
+			changed = append(changed, p)
+		}
+	}
+	return changed, nil
+}
+
 // planDir is where version v of the contract and the plan are kept.
 func (c *Controller) planDir(w *Workflow, v int) string {
 	return filepath.Join(c.refactorDir(w), "plan", fmt.Sprintf("v%d", v))
@@ -671,12 +760,16 @@ func planInputs(v *PlanVersion, plan TestPlan) []Input {
 }
 
 // deviceDigest is what a device approval names: the device checks, their
-// commands, resources and preflights, and the targets.
-func deviceDigest(plan TestPlan, user []PlanCheck) string {
+// commands, resources and preflights, the targets with what is run on them
+// before and after, and the tree they run from. The commands start scripts
+// of the checkout and install what it builds, so another tree is another
+// suite, even under the same command lines.
+func deviceDigest(plan TestPlan, user []PlanCheck, tree string) string {
 	b, _ := json.Marshal(struct {
 		Checks  []PlanCheck    `json:"checks"`
 		Targets []DeviceTarget `json:"targets"`
-	}{gateChecks(plan, user, GateDevice), plan.Hardware.Targets})
+		Tree    string         `json:"tree"`
+	}{gateChecks(plan, user, GateDevice), plan.Hardware.Targets, tree})
 	return BytesSHA256(b)
 }
 
@@ -687,7 +780,10 @@ func failuresDigest(fs []CaseFailure) string {
 		if s[i].Check != s[j].Check {
 			return s[i].Check < s[j].Check
 		}
-		return s[i].Case < s[j].Case
+		if s[i].Case != s[j].Case {
+			return s[i].Case < s[j].Case
+		}
+		return s[i].Signature < s[j].Signature
 	})
 	b, _ := json.Marshal(s)
 	return BytesSHA256(b)

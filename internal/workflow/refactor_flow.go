@@ -236,7 +236,7 @@ func (c *Controller) afterFreeze(ctx context.Context, k Kind, w *Workflow, t *Ta
 	applyRulings(st, fr, r, "")
 	st.Plans = append(st.Plans, v)
 	st.FreezeCommit = fr.CandidateCommit
-	st.Device = deviceGate(plan, st.UserChecks)
+	st.Device = deviceGate(plan)
 	val := c.newRefactorAttempt(w, t, k, len(atts)+1, RolePeer, PhaseValidatePlan, k.peer(RefactorRegression),
 		fmt.Sprintf("plan-v%d", v.Version), st.FreezeCommit)
 	return c.refactorNext(w, t, st, PhaseValidatePlan, "plan_frozen", map[string]any{"version": v.Version, "contract": v.ContractSHA256,
@@ -244,16 +244,17 @@ func (c *Controller) afterFreeze(ctx context.Context, k Kind, w *Workflow, t *Ta
 		"device": st.Device}, val)
 }
 
-// deviceGate is the device gate's standing under a plan.
-func deviceGate(plan TestPlan, user []PlanCheck) DeviceGate {
+// deviceGate is the device gate's standing under a plan. What an approval
+// must name is known only once there is an integrated commit.
+func deviceGate(plan TestPlan) DeviceGate {
 	hw := plan.Hardware
 	switch {
 	case !hw.Required:
 		return DeviceGate{State: "not_applicable", Reason: hw.Reason}
 	case hw.Available != nil && !*hw.Available:
-		return DeviceGate{State: "unavailable", Reason: hw.Reason, Digest: deviceDigest(plan, user)}
+		return DeviceGate{State: "unavailable", Reason: hw.Reason}
 	}
-	return DeviceGate{State: "required", Reason: hw.Reason, Digest: deviceDigest(plan, user)}
+	return DeviceGate{State: "required", Reason: hw.Reason}
 }
 
 // applyRulings records a lead step's rulings on the findings it was given.
@@ -349,11 +350,29 @@ func (c *Controller) afterBaseline(k Kind, w *Workflow, t *Task, st *RefactorSta
 // --- the cycles -------------------------------------------------------------
 
 // snapshotOf pins the candidate and the frozen plan: the snapshot every
-// step of a round judges.
+// step of a round judges. An external input that changed since the baseline
+// is refused: the original code and the candidate would then be compared on
+// different data.
 func (c *Controller) snapshotOf(ctx context.Context, w *Workflow, t *Task, st *RefactorState, base, commit string) (string, error) {
 	_, plan, err := c.frozenPlan(st)
 	if err != nil {
 		return "", err
+	}
+	if st.Baseline != nil {
+		ba, err := c.Store.View().Attempt(st.Baseline.AttemptID)
+		if err != nil {
+			return "", err
+		}
+		var man Manifest
+		if err := readJSON(filepath.Join(ba.ArtifactsDir, "snapshot.json"), &man); err != nil {
+			return "", fmt.Errorf("the baseline's snapshot: %w", err)
+		}
+		if id, err := man.ID(); err != nil || id != ba.SnapshotID {
+			return "", fmt.Errorf("the baseline's snapshot.json is not the snapshot it ran on")
+		}
+		if name := man.VerifyInputs(); name != "" {
+			return "", fmt.Errorf("%s changed since the baseline, which ran the original code on its earlier content; put that content back", name)
+		}
 	}
 	man, err := BuildManifest(ctx, w.RepoPath, w.RepoIdentity, base, commit, t.SpecDigest, w.ProfileDigest, planInputs(st.plan(), plan))
 	if err != nil {
@@ -880,13 +899,38 @@ func (c *Controller) afterFinalAudit(ctx context.Context, k Kind, w *Workflow, t
 	case "not_applicable":
 		return c.refactorNext(w, t, st, PhaseFinalGate, "software_gates_passed", map[string]any{"integration": in.N, "device": "not_applicable"})
 	case "unavailable":
+		_, plan, err := c.frozenPlan(st)
+		if err != nil {
+			return false, err
+		}
+		next := "make the device available and retry, or cancel"
+		if len(gateChecks(plan, st.UserChecks, GateDevice)) == 0 {
+			next = noDeviceCommands
+		}
 		return c.hold(w, st, Hold{Kind: HoldGate, Gate: "device_unavailable", State: StateBlocked, Reason: "the user's criteria require a real device that is unavailable (" +
-			st.Device.Reason + "); the software gates passed, but the workflow is not ready without the device suite; make the device available and retry, or cancel"})
+			st.Device.Reason + "); the software gates passed, but the workflow is not ready without the device suite; " + next})
 	}
 	hw := c.newRefactorAttempt(w, t, k, len(atts)+1, RoleHardware, PhaseDevicePlan, k.Hardware, ref, in.Commit)
 	hw.SnapshotID = in.SnapshotID
 	in.DevicePlan = hw.ID
 	return c.refactorNext(w, t, st, PhaseDevicePlan, "software_gates_passed", map[string]any{"integration": in.N, "device": "required"}, hw)
+}
+
+// noDeviceCommands is what a plan frozen without device commands leaves the
+// user: the plan cannot grow once the baseline ran.
+const noDeviceCommands = "the frozen plan has no device commands, so this workflow cannot run one: cancel it and create another once the device is available"
+
+// deviceEndings says, for the approval, how each target is left.
+func deviceEndings(plan TestPlan) string {
+	var out []string
+	for _, t := range plan.Hardware.Targets {
+		if len(t.Restore) > 0 {
+			out = append(out, t.Name+" is restored by `"+strings.Join(t.Restore, " ")+"`")
+		} else {
+			out = append(out, t.Name+" keeps the candidate ("+t.Leave+")")
+		}
+	}
+	return strings.Join(out, ", ")
 }
 
 // auditFindings are the audit's findings, with a finding for every
@@ -924,10 +968,16 @@ func (c *Controller) afterDevicePlan(k Kind, w *Workflow, t *Task, st *RefactorS
 		return c.hold(w, st, Hold{Kind: HoldGate, Redo: hw.ID, State: StateWaitingInput, Reason: "the hardware engineer finds the lab not ready: " + r.Summary +
 			"; see " + filepath.Join(hw.ArtifactsDir, DevicePlanFile) + "; make it ready and retry, or cancel"})
 	}
+	_, plan, err := c.frozenPlan(st)
+	if err != nil {
+		return c.hold(w, st, Hold{Kind: HoldGate, State: StateBlocked, Reason: "the frozen plan cannot be read: " + err.Error()})
+	}
+	st.Device.Digest = deviceDigest(plan, st.UserChecks, in.Tree)
 	if !st.approved("device", st.Device.Digest) {
 		return c.hold(w, st, Hold{Kind: HoldApproval, Gate: "device", Digest: st.Device.Digest, State: StateWaitingInput,
-			Reason: "the device suite needs your approval of its exact commands and targets (see " + filepath.Join(hw.ArtifactsDir, DevicePlanFile) +
-				"); approve with `agent-deck workflow approve " + w.ID + " --gate device`, or cancel"})
+			Reason: "the device suite needs your approval of its exact commands, targets and integrated commit " + short(in.Commit) + " (see " +
+				filepath.Join(hw.ArtifactsDir, DevicePlanFile) + "); afterwards " + deviceEndings(plan) +
+				"; approve with `agent-deck workflow approve " + w.ID + " --gate device`, or cancel"})
 	}
 	st.Device.State = "approved"
 	dev := c.newRefactorAttempt(w, t, k, len(atts)+1, RoleVerify, PhaseDevice, Slot{}, fmt.Sprintf("i%dd%d", in.N, len(in.DeviceAttempts)+1), in.Commit)

@@ -199,8 +199,8 @@ type PlanCheck struct {
 	FailExitCodes []int    `json:"fail_exit_codes,omitempty"`
 	Resources     []string `json:"resources,omitempty"`
 	Preflight     []string `json:"preflight,omitempty"`
-	// Identity marks a device check whose output must name the candidate
-	// commit: proof that the device runs the candidate, not an old build.
+	// Identity marks the check the program makes of a device target's
+	// identity command; a plan never sets it.
 	Identity bool `json:"identity,omitempty"`
 	// ExpectOnBase is pass (default), fail (a test of an intended new
 	// behaviour, failing on the original code) or any.
@@ -257,7 +257,20 @@ type HardwarePlan struct {
 type DeviceTarget struct {
 	Name     string `json:"name"`
 	Resource string `json:"resource"`
-	Access   string `json:"access,omitempty"`
+	// Access is the address the device is reached at (a host, a serial
+	// port): its identity command names it.
+	Access string `json:"access,omitempty"`
+	// Identity asks the device which build it runs and prints it on a
+	// RUNNING_BUILD= line. The program runs it after the device checks,
+	// outside the checkout and without the candidate's id, which it
+	// compares itself: the plan is frozen before the candidate exists, so
+	// the right answer can only come from the device.
+	Identity []string `json:"identity,omitempty"`
+	// Restore puts the device back after the checks and exits 0 only once
+	// it has seen the restored state. Leave is the reason the candidate
+	// stays on the device instead. A target of a device suite has one.
+	Restore []string `json:"restore,omitempty"`
+	Leave   string   `json:"leave,omitempty"`
 }
 
 // --- reports -----------------------------------------------------------------

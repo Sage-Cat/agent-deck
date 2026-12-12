@@ -154,6 +154,14 @@ func (c *Controller) checkFreeze(ctx context.Context, w *Workflow, st *RefactorS
 		return "before the baseline the branch may change only test paths; it changes " + strings.Join(limitList(prod, 8), ", ") +
 			": move production changes after the baseline"
 	}
+	changed, err := changedTests(ctx, w.RepoPath, w.BaseCommit, head)
+	if err != nil {
+		return "reading the changes: " + err.Error()
+	}
+	if len(changed) > 0 {
+		return "before the baseline the branch may only add test files; it changes or removes " + strings.Join(limitList(changed, 8), ", ") +
+			": the baseline runs the original tests as they are; put new cases in new files and change an existing test after the baseline"
+	}
 	ids, err := registerIDs(a)
 	if err != nil {
 		return "the findings of this step cannot be read: " + err.Error()
