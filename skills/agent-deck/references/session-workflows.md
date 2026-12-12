@@ -356,8 +356,9 @@ config dir, provider or billing, as a new session of its tool resolves it then:
 When any of it differs before a step starts (a new session's, a resumed or forked one's, a
 retried one's, or the lead's next step in its own session), the step blocks with the change
 named instead of starting. Undo the change and `workflow retry`. A launcher of your own (`cdw`, anything but
-`claude` itself with its flags) picks the account itself, so a role with a named account
-blocks under one. A role with a named account whose command or env layer sets the tool's
+`claude` itself with its flags) runs a role with a named account only when it reads
+`AGENTDECK_RESOLVED_CONFIG_DIR`, where agent-deck puts that account's config dir, in the
+command or in its script; any other picks the account itself, and the role blocks. A role with a named account whose command or env layer sets the tool's
 login dir (`CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `CLAUDE_SECURESTORAGE_CONFIG_DIR`) to another
 dir than the account's could not run on it: `workflow create` refuses it, and a step that
 meets it later blocks, naming the setting and both dirs. Each step starts in the workflow's group, not the group its lead was later
