@@ -1,0 +1,1772 @@
+{
+ "bugfix": {
+  "create": {
+   "base_commit": "<head>",
+   "driver": {
+    "running": false,
+    "started": false,
+    "state": "not running"
+   },
+   "id": "<id>",
+   "preset": "",
+   "repo": "<repo>",
+   "roles": {
+    "code": {
+     "tool": "codex"
+    },
+    "review": {
+     "tool": "claude"
+    }
+   },
+   "state": "active",
+   "success": true,
+   "target": "master",
+   "title": "Inspect the bugfix row"
+  },
+  "list": {
+   "base_commit": "<head>",
+   "created_at": "<timestamp>",
+   "fix_limit": 2,
+   "id": "<id>",
+   "paused": false,
+   "phase": "implement",
+   "profile": "",
+   "profile_digest": "sha256:1a87c14722ec07f3606545d44474d6c117b8b25203f1ab3b44a0c451750d0429",
+   "reason": "",
+   "repo": "<repo>",
+   "result_branch": "",
+   "result_commit": "",
+   "roles": {
+    "code": {
+     "tool": "codex"
+    },
+    "review": {
+     "tool": "claude"
+    }
+   },
+   "state": "active",
+   "target": "master",
+   "title": "Inspect the bugfix row",
+   "updated_at": "<timestamp>",
+   "verification": ""
+  },
+  "report": {
+   "attempts": [
+    {
+     "artifacts_dir": "<root>/<id>/attempts/01-code",
+     "assignment": {
+      "tool": "codex"
+     },
+     "exec_state": "queued",
+     "finished_at": "0001-01-01T00:00:00Z",
+     "id": "<id>-01",
+     "phase": "implement",
+     "role": "code",
+     "session_title": "<id>-01-code",
+     "started_at": "0001-01-01T00:00:00Z",
+     "verdict": "pending"
+    }
+   ],
+   "base_commit": "<head>",
+   "events": [
+    {
+     "detail": {
+      "base": "<head>",
+      "fix_limit": 2,
+      "preset": "",
+      "repo": "<repo>",
+      "roles": {
+       "code": {
+        "tool": "codex"
+       },
+       "review": {
+        "tool": "claude"
+       }
+      },
+      "target": "master"
+     },
+     "id": 1,
+     "kind": "created",
+     "ts": "<timestamp>",
+     "workflow_id": "<id>"
+    }
+   ],
+   "fix_iterations": 0,
+   "generated_at": "<timestamp>",
+   "goal": "Inspect the bugfix row",
+   "phase": "implement",
+   "profile_digest": "sha256:1a87c14722ec07f3606545d44474d6c117b8b25203f1ab3b44a0c451750d0429",
+   "repo": "<repo>",
+   "report_type": "workflow",
+   "roles": {
+    "code": {
+     "tool": "codex"
+    },
+    "review": {
+     "tool": "claude"
+    }
+   },
+   "schema_version": 1,
+   "state": "active",
+   "target": "master",
+   "title": "Inspect the bugfix row",
+   "workflow_id": "<id>"
+  },
+  "report text": "# Workflow <id> — Inspect the bugfix row\n\n- Repository: `<repo>`, target `master`, base `<head>`\n- State: **active** (phase implement)\n- Fix iterations: 0\n- Profile: - (`sha256:1a87c14722ec07f3606545d44474d6c117b8b25203f1ab3b44a0c451750d0429`)\n\n## Goal\n\nInspect the bugfix row\n\n## Roles\n\n- code: codex / account default\n- review: claude / account default\n- verify: the agent-deck verifier (no model)\n\n## Attempts\n\n| # | Role | Phase | State | Verdict | Who | Candidate | Evidence |\n|---|---|---|---|---|---|---|---|\n| 1 | code | implement | queued | pending | codex / account default | `` | `<root>/<id>/attempts/01-code` |\n\n## Limits\n\n- Checks were run by the verifier itself; an agent's own test runs are not counted.\n- Review independence is procedural: a fresh session with a neutral context package, not a sandbox.\n- Hashes detect accidental change of evidence; they are not protection against a process with full access to this machine.\n- No review finding is not proof of the absence of defects.\n",
+  "status": {
+   "attempts": [
+    {
+     "artifacts_dir": "<root>/<id>/attempts/01-code",
+     "assignment": {
+      "tool": "codex"
+     },
+     "branch": "wf/<id>",
+     "candidate_commit": "",
+     "dispatch_state": "",
+     "exec_state": "queued",
+     "findings": null,
+     "id": "<id>-01",
+     "independence": "",
+     "phase": "implement",
+     "reason": "",
+     "receipts": null,
+     "role": "code",
+     "seq": 1,
+     "session_id": "",
+     "session_title": "<id>-01-code",
+     "snapshot_id": "",
+     "verdict": "pending",
+     "workspace": "<root>/<id>/ws/code"
+    }
+   ],
+   "base_commit": "<head>",
+   "created_at": "<timestamp>",
+   "driver": {
+    "running": false,
+    "started": false,
+    "state": "not running"
+   },
+   "fix_limit": 2,
+   "id": "<id>",
+   "paused": false,
+   "phase": "implement",
+   "profile": "",
+   "profile_digest": "sha256:1a87c14722ec07f3606545d44474d6c117b8b25203f1ab3b44a0c451750d0429",
+   "reason": "",
+   "repo": "<repo>",
+   "result_branch": "",
+   "result_commit": "",
+   "roles": {
+    "code": {
+     "tool": "codex"
+    },
+    "review": {
+     "tool": "claude"
+    }
+   },
+   "state": "active",
+   "target": "master",
+   "task": {
+    "acceptance": "pending",
+    "exec_state": "queued",
+    "fix_iterations": 0,
+    "id": "<id>-t1",
+    "phase": "implement"
+   },
+   "title": "Inspect the bugfix row",
+   "updated_at": "<timestamp>",
+   "verification": ""
+  },
+  "status text": "<id>  Inspect the bugfix row\n  repo     <repo>  (target master, base <head>)\n  state    active, phase implement\n  driver   not running\n\n  #  ROLE  PHASE      STATE   VERDICT  WHO            COMMIT  SESSION\n  1  code  implement  queued  pending  codex/default          <id>-01-code\n"
+ },
+ "code": {
+  "create": {
+   "base_commit": "<head>",
+   "driver": {
+    "running": false,
+    "started": false,
+    "state": "not running"
+   },
+   "id": "<id>",
+   "preset": "",
+   "repo": "<repo>",
+   "roles": {
+    "code": {
+     "effort": "xhigh",
+     "model": "claude-opus-5-5",
+     "tool": "claude"
+    },
+    "review": {
+     "effort": "xhigh",
+     "model": "gpt-6.2-sol",
+     "tool": "codex"
+    }
+   },
+   "state": "active",
+   "success": true,
+   "target": "master",
+   "title": "Inspect the code row"
+  },
+  "list": {
+   "base_commit": "<head>",
+   "created_at": "<timestamp>",
+   "fix_limit": 2,
+   "id": "<id>",
+   "paused": false,
+   "phase": "implement",
+   "profile": "",
+   "profile_digest": "sha256:1a87c14722ec07f3606545d44474d6c117b8b25203f1ab3b44a0c451750d0429",
+   "reason": "",
+   "repo": "<repo>",
+   "result_branch": "",
+   "result_commit": "",
+   "roles": {
+    "code": {
+     "effort": "xhigh",
+     "model": "claude-opus-5-5",
+     "tool": "claude"
+    },
+    "review": {
+     "effort": "xhigh",
+     "model": "gpt-6.2-sol",
+     "tool": "codex"
+    }
+   },
+   "state": "active",
+   "target": "master",
+   "title": "Inspect the code row",
+   "updated_at": "<timestamp>",
+   "verification": ""
+  },
+  "report": {
+   "attempts": [
+    {
+     "artifacts_dir": "<root>/<id>/attempts/01-code",
+     "assignment": {
+      "effort": "xhigh",
+      "model": "claude-opus-5-5",
+      "tool": "claude"
+     },
+     "exec_state": "queued",
+     "finished_at": "0001-01-01T00:00:00Z",
+     "id": "<id>-01",
+     "phase": "implement",
+     "role": "code",
+     "session_title": "Code - Inspect the code row",
+     "started_at": "0001-01-01T00:00:00Z",
+     "verdict": "pending"
+    }
+   ],
+   "base_commit": "<head>",
+   "events": [
+    {
+     "detail": {
+      "base": "<head>",
+      "fix_limit": 2,
+      "preset": "",
+      "repo": "<repo>",
+      "roles": {
+       "code": {
+        "effort": "xhigh",
+        "model": "claude-opus-5-5",
+        "tool": "claude"
+       },
+       "review": {
+        "effort": "xhigh",
+        "model": "gpt-6.2-sol",
+        "tool": "codex"
+       }
+      },
+      "target": "master"
+     },
+     "id": 1,
+     "kind": "created",
+     "ts": "<timestamp>",
+     "workflow_id": "<id>"
+    }
+   ],
+   "fix_iterations": 0,
+   "generated_at": "<timestamp>",
+   "goal": "Inspect the code row",
+   "kind": "code",
+   "phase": "implement",
+   "profile_digest": "sha256:1a87c14722ec07f3606545d44474d6c117b8b25203f1ab3b44a0c451750d0429",
+   "repo": "<repo>",
+   "report_type": "workflow",
+   "roles": {
+    "code": {
+     "effort": "xhigh",
+     "model": "claude-opus-5-5",
+     "tool": "claude"
+    },
+    "review": {
+     "effort": "xhigh",
+     "model": "gpt-6.2-sol",
+     "tool": "codex"
+    }
+   },
+   "schema_version": 1,
+   "state": "active",
+   "target": "master",
+   "title": "Inspect the code row",
+   "workflow_id": "<id>"
+  },
+  "report text": "# Workflow <id> — Inspect the code row\n\n- Repository: `<repo>`, target `master`, base `<head>`\n- State: **active** (phase implement)\n- Workflow: Code (code)\n- Fix iterations: 0\n- Profile: - (`sha256:1a87c14722ec07f3606545d44474d6c117b8b25203f1ab3b44a0c451750d0429`)\n\n## Goal\n\nInspect the code row\n\n## Agents\n\nlead and code Opus 5.5 (xhigh), review Sol 6.2 (xhigh), checks by the agent-deck verifier\n\n## Attempts\n\n| # | Role | Phase | State | Verdict | Who | Candidate | Evidence |\n|---|---|---|---|---|---|---|---|\n| 1 | code | implement | queued | pending | claude / account default / claude-opus-5-5 / effort xhigh | `` | `<root>/<id>/attempts/01-code` |\n\n## Limits\n\n- Checks were run by the verifier itself; an agent's own test runs are not counted.\n- Review independence is procedural: a fresh session with a neutral context package, not a sandbox.\n- Hashes detect accidental change of evidence; they are not protection against a process with full access to this machine.\n- No review finding is not proof of the absence of defects.\n",
+  "status": {
+   "attempts": [
+    {
+     "artifacts_dir": "<root>/<id>/attempts/01-code",
+     "assignment": {
+      "effort": "xhigh",
+      "model": "claude-opus-5-5",
+      "tool": "claude"
+     },
+     "branch": "wf/<id>",
+     "candidate_commit": "",
+     "dispatch_state": "",
+     "exec_state": "queued",
+     "findings": null,
+     "id": "<id>-01",
+     "independence": "",
+     "phase": "implement",
+     "reason": "",
+     "receipts": null,
+     "role": "code",
+     "seq": 1,
+     "session_id": "",
+     "session_title": "Code - Inspect the code row",
+     "snapshot_id": "",
+     "verdict": "pending",
+     "workspace": "<root>/<id>/ws/code"
+    }
+   ],
+   "base_commit": "<head>",
+   "created_at": "<timestamp>",
+   "driver": {
+    "running": false,
+    "started": false,
+    "state": "not running"
+   },
+   "fix_limit": 2,
+   "id": "<id>",
+   "kind": "code",
+   "paused": false,
+   "phase": "implement",
+   "profile": "",
+   "profile_digest": "sha256:1a87c14722ec07f3606545d44474d6c117b8b25203f1ab3b44a0c451750d0429",
+   "reason": "",
+   "repo": "<repo>",
+   "result_branch": "",
+   "result_commit": "",
+   "roles": {
+    "code": {
+     "effort": "xhigh",
+     "model": "claude-opus-5-5",
+     "tool": "claude"
+    },
+    "review": {
+     "effort": "xhigh",
+     "model": "gpt-6.2-sol",
+     "tool": "codex"
+    }
+   },
+   "state": "active",
+   "target": "master",
+   "task": {
+    "acceptance": "pending",
+    "exec_state": "queued",
+    "fix_iterations": 0,
+    "id": "<id>-t1",
+    "phase": "implement"
+   },
+   "title": "Inspect the code row",
+   "updated_at": "<timestamp>",
+   "verification": ""
+  },
+  "status text": "<id>  Inspect the code row\n  repo     <repo>  (target master, base <head>)\n  state    active, phase implement\n  driver   not running\n  kind     code\n\n  #  ROLE  PHASE      STATE   VERDICT  WHO                             COMMIT  SESSION\n  1  code  implement  queued  pending  claude/default/claude-opus-5-5          Code - Inspect the code row\n"
+ },
+ "docs": {
+  "create": {
+   "base_commit": "<head>",
+   "driver": {
+    "running": false,
+    "started": false,
+    "state": "not running"
+   },
+   "id": "<id>",
+   "preset": "",
+   "repo": "<repo>",
+   "roles": {
+    "code": {
+     "tool": "codex"
+    },
+    "review": {
+     "tool": "claude"
+    }
+   },
+   "state": "active",
+   "success": true,
+   "target": "master",
+   "title": "Inspect the docs row"
+  },
+  "list": {
+   "base_commit": "<head>",
+   "created_at": "<timestamp>",
+   "fix_limit": 2,
+   "id": "<id>",
+   "paused": false,
+   "phase": "implement",
+   "profile": "",
+   "profile_digest": "sha256:1a87c14722ec07f3606545d44474d6c117b8b25203f1ab3b44a0c451750d0429",
+   "reason": "",
+   "repo": "<repo>",
+   "result_branch": "",
+   "result_commit": "",
+   "roles": {
+    "code": {
+     "tool": "codex"
+    },
+    "review": {
+     "tool": "claude"
+    }
+   },
+   "state": "active",
+   "target": "master",
+   "title": "Inspect the docs row",
+   "updated_at": "<timestamp>",
+   "verification": ""
+  },
+  "report": {
+   "attempts": [
+    {
+     "artifacts_dir": "<root>/<id>/attempts/01-code",
+     "assignment": {
+      "tool": "codex"
+     },
+     "exec_state": "queued",
+     "finished_at": "0001-01-01T00:00:00Z",
+     "id": "<id>-01",
+     "phase": "implement",
+     "role": "code",
+     "session_title": "<id>-01-code",
+     "started_at": "0001-01-01T00:00:00Z",
+     "verdict": "pending"
+    }
+   ],
+   "base_commit": "<head>",
+   "events": [
+    {
+     "detail": {
+      "base": "<head>",
+      "fix_limit": 2,
+      "preset": "",
+      "repo": "<repo>",
+      "roles": {
+       "code": {
+        "tool": "codex"
+       },
+       "review": {
+        "tool": "claude"
+       }
+      },
+      "target": "master"
+     },
+     "id": 1,
+     "kind": "created",
+     "ts": "<timestamp>",
+     "workflow_id": "<id>"
+    }
+   ],
+   "fix_iterations": 0,
+   "generated_at": "<timestamp>",
+   "goal": "Inspect the docs row",
+   "phase": "implement",
+   "profile_digest": "sha256:1a87c14722ec07f3606545d44474d6c117b8b25203f1ab3b44a0c451750d0429",
+   "repo": "<repo>",
+   "report_type": "workflow",
+   "roles": {
+    "code": {
+     "tool": "codex"
+    },
+    "review": {
+     "tool": "claude"
+    }
+   },
+   "schema_version": 1,
+   "state": "active",
+   "target": "master",
+   "title": "Inspect the docs row",
+   "workflow_id": "<id>"
+  },
+  "report text": "# Workflow <id> — Inspect the docs row\n\n- Repository: `<repo>`, target `master`, base `<head>`\n- State: **active** (phase implement)\n- Fix iterations: 0\n- Profile: - (`sha256:1a87c14722ec07f3606545d44474d6c117b8b25203f1ab3b44a0c451750d0429`)\n\n## Goal\n\nInspect the docs row\n\n## Roles\n\n- code: codex / account default\n- review: claude / account default\n- verify: the agent-deck verifier (no model)\n\n## Attempts\n\n| # | Role | Phase | State | Verdict | Who | Candidate | Evidence |\n|---|---|---|---|---|---|---|---|\n| 1 | code | implement | queued | pending | codex / account default | `` | `<root>/<id>/attempts/01-code` |\n\n## Limits\n\n- Checks were run by the verifier itself; an agent's own test runs are not counted.\n- Review independence is procedural: a fresh session with a neutral context package, not a sandbox.\n- Hashes detect accidental change of evidence; they are not protection against a process with full access to this machine.\n- No review finding is not proof of the absence of defects.\n",
+  "status": {
+   "attempts": [
+    {
+     "artifacts_dir": "<root>/<id>/attempts/01-code",
+     "assignment": {
+      "tool": "codex"
+     },
+     "branch": "wf/<id>",
+     "candidate_commit": "",
+     "dispatch_state": "",
+     "exec_state": "queued",
+     "findings": null,
+     "id": "<id>-01",
+     "independence": "",
+     "phase": "implement",
+     "reason": "",
+     "receipts": null,
+     "role": "code",
+     "seq": 1,
+     "session_id": "",
+     "session_title": "<id>-01-code",
+     "snapshot_id": "",
+     "verdict": "pending",
+     "workspace": "<root>/<id>/ws/code"
+    }
+   ],
+   "base_commit": "<head>",
+   "created_at": "<timestamp>",
+   "driver": {
+    "running": false,
+    "started": false,
+    "state": "not running"
+   },
+   "fix_limit": 2,
+   "id": "<id>",
+   "paused": false,
+   "phase": "implement",
+   "profile": "",
+   "profile_digest": "sha256:1a87c14722ec07f3606545d44474d6c117b8b25203f1ab3b44a0c451750d0429",
+   "reason": "",
+   "repo": "<repo>",
+   "result_branch": "",
+   "result_commit": "",
+   "roles": {
+    "code": {
+     "tool": "codex"
+    },
+    "review": {
+     "tool": "claude"
+    }
+   },
+   "state": "active",
+   "target": "master",
+   "task": {
+    "acceptance": "pending",
+    "exec_state": "queued",
+    "fix_iterations": 0,
+    "id": "<id>-t1",
+    "phase": "implement"
+   },
+   "title": "Inspect the docs row",
+   "updated_at": "<timestamp>",
+   "verification": ""
+  },
+  "status text": "<id>  Inspect the docs row\n  repo     <repo>  (target master, base <head>)\n  state    active, phase implement\n  driver   not running\n\n  #  ROLE  PHASE      STATE   VERDICT  WHO            COMMIT  SESSION\n  1  code  implement  queued  pending  codex/default          <id>-01-code\n"
+ },
+ "feature": {
+  "create": {
+   "base_commit": "<head>",
+   "driver": {
+    "running": false,
+    "started": false,
+    "state": "not running"
+   },
+   "id": "<id>",
+   "preset": "",
+   "repo": "<repo>",
+   "roles": {
+    "code": {
+     "tool": "codex"
+    },
+    "review": {
+     "tool": "claude"
+    }
+   },
+   "state": "active",
+   "success": true,
+   "target": "master",
+   "title": "Inspect the feature row"
+  },
+  "list": {
+   "base_commit": "<head>",
+   "created_at": "<timestamp>",
+   "fix_limit": 2,
+   "id": "<id>",
+   "paused": false,
+   "phase": "implement",
+   "profile": "",
+   "profile_digest": "sha256:1a87c14722ec07f3606545d44474d6c117b8b25203f1ab3b44a0c451750d0429",
+   "reason": "",
+   "repo": "<repo>",
+   "result_branch": "",
+   "result_commit": "",
+   "roles": {
+    "code": {
+     "tool": "codex"
+    },
+    "review": {
+     "tool": "claude"
+    }
+   },
+   "state": "active",
+   "target": "master",
+   "title": "Inspect the feature row",
+   "updated_at": "<timestamp>",
+   "verification": ""
+  },
+  "report": {
+   "attempts": [
+    {
+     "artifacts_dir": "<root>/<id>/attempts/01-code",
+     "assignment": {
+      "tool": "codex"
+     },
+     "exec_state": "queued",
+     "finished_at": "0001-01-01T00:00:00Z",
+     "id": "<id>-01",
+     "phase": "implement",
+     "role": "code",
+     "session_title": "<id>-01-code",
+     "started_at": "0001-01-01T00:00:00Z",
+     "verdict": "pending"
+    }
+   ],
+   "base_commit": "<head>",
+   "events": [
+    {
+     "detail": {
+      "base": "<head>",
+      "fix_limit": 2,
+      "preset": "",
+      "repo": "<repo>",
+      "roles": {
+       "code": {
+        "tool": "codex"
+       },
+       "review": {
+        "tool": "claude"
+       }
+      },
+      "target": "master"
+     },
+     "id": 1,
+     "kind": "created",
+     "ts": "<timestamp>",
+     "workflow_id": "<id>"
+    }
+   ],
+   "fix_iterations": 0,
+   "generated_at": "<timestamp>",
+   "goal": "Inspect the feature row",
+   "phase": "implement",
+   "profile_digest": "sha256:1a87c14722ec07f3606545d44474d6c117b8b25203f1ab3b44a0c451750d0429",
+   "repo": "<repo>",
+   "report_type": "workflow",
+   "roles": {
+    "code": {
+     "tool": "codex"
+    },
+    "review": {
+     "tool": "claude"
+    }
+   },
+   "schema_version": 1,
+   "state": "active",
+   "target": "master",
+   "title": "Inspect the feature row",
+   "workflow_id": "<id>"
+  },
+  "report text": "# Workflow <id> — Inspect the feature row\n\n- Repository: `<repo>`, target `master`, base `<head>`\n- State: **active** (phase implement)\n- Fix iterations: 0\n- Profile: - (`sha256:1a87c14722ec07f3606545d44474d6c117b8b25203f1ab3b44a0c451750d0429`)\n\n## Goal\n\nInspect the feature row\n\n## Roles\n\n- code: codex / account default\n- review: claude / account default\n- verify: the agent-deck verifier (no model)\n\n## Attempts\n\n| # | Role | Phase | State | Verdict | Who | Candidate | Evidence |\n|---|---|---|---|---|---|---|---|\n| 1 | code | implement | queued | pending | codex / account default | `` | `<root>/<id>/attempts/01-code` |\n\n## Limits\n\n- Checks were run by the verifier itself; an agent's own test runs are not counted.\n- Review independence is procedural: a fresh session with a neutral context package, not a sandbox.\n- Hashes detect accidental change of evidence; they are not protection against a process with full access to this machine.\n- No review finding is not proof of the absence of defects.\n",
+  "status": {
+   "attempts": [
+    {
+     "artifacts_dir": "<root>/<id>/attempts/01-code",
+     "assignment": {
+      "tool": "codex"
+     },
+     "branch": "wf/<id>",
+     "candidate_commit": "",
+     "dispatch_state": "",
+     "exec_state": "queued",
+     "findings": null,
+     "id": "<id>-01",
+     "independence": "",
+     "phase": "implement",
+     "reason": "",
+     "receipts": null,
+     "role": "code",
+     "seq": 1,
+     "session_id": "",
+     "session_title": "<id>-01-code",
+     "snapshot_id": "",
+     "verdict": "pending",
+     "workspace": "<root>/<id>/ws/code"
+    }
+   ],
+   "base_commit": "<head>",
+   "created_at": "<timestamp>",
+   "driver": {
+    "running": false,
+    "started": false,
+    "state": "not running"
+   },
+   "fix_limit": 2,
+   "id": "<id>",
+   "paused": false,
+   "phase": "implement",
+   "profile": "",
+   "profile_digest": "sha256:1a87c14722ec07f3606545d44474d6c117b8b25203f1ab3b44a0c451750d0429",
+   "reason": "",
+   "repo": "<repo>",
+   "result_branch": "",
+   "result_commit": "",
+   "roles": {
+    "code": {
+     "tool": "codex"
+    },
+    "review": {
+     "tool": "claude"
+    }
+   },
+   "state": "active",
+   "target": "master",
+   "task": {
+    "acceptance": "pending",
+    "exec_state": "queued",
+    "fix_iterations": 0,
+    "id": "<id>-t1",
+    "phase": "implement"
+   },
+   "title": "Inspect the feature row",
+   "updated_at": "<timestamp>",
+   "verification": ""
+  },
+  "status text": "<id>  Inspect the feature row\n  repo     <repo>  (target master, base <head>)\n  state    active, phase implement\n  driver   not running\n\n  #  ROLE  PHASE      STATE   VERDICT  WHO            COMMIT  SESSION\n  1  code  implement  queued  pending  codex/default          <id>-01-code\n"
+ },
+ "menu": {
+  "json": [
+   {
+    "agents": "lead and code Opus 5.5 (xhigh), review Sol 6.2 (xhigh), checks by the agent-deck verifier",
+    "family": "code",
+    "id": "code",
+    "lead": {
+     "effort": "xhigh",
+     "model": "claude-opus-5-5",
+     "tool": "claude"
+    },
+    "needs": {
+     "checks": true,
+     "commit": true,
+     "git": true,
+     "target": true
+    },
+    "price": "~$1.35, +~$0.60 per fix round",
+    "summary": "Opus writes the change and fixes what the checks and Sol's review find; the result is a local commit on a workflow branch",
+    "title": "Code"
+   },
+   {
+    "agents": "lead: writer and integrator Opus 5.5 (xhigh, own account), evidence Sol 6.2 (xhigh), science review Astra 6.2 (xhigh), claims review Sol 6.2 (xhigh), editing review Sonnet 5.5 (xhigh, own account), validation Astra 6.2 (xhigh)",
+    "family": "writing",
+    "id": "scientific-writing",
+    "lead": {
+     "effort": "xhigh",
+     "model": "claude-opus-5-5",
+     "tool": "claude"
+    },
+    "needs": {
+     "checks": false,
+     "commit": true,
+     "git": true,
+     "target": true
+    },
+    "price": "~$4.00, +~$1.50 per fix round",
+    "summary": "an article or thesis chapter: Sol builds the evidence, Opus writes; Astra, Sol and Sonnet review one version in parallel; Opus integrates; a fresh Astra validates",
+    "title": "Writing publication"
+   },
+   {
+    "agents": "lead and implementer Opus 5.5 (xhigh), architecture review Astra 6.2 (xhigh), regression review Sol 6.2 (xhigh), reliability review Sonnet 5.5 (xhigh), test engineering Astra 6.2 (xhigh), final audit Astra 6.2 (xhigh), hardware tests Sol 6.2 (xhigh), checks by the agent-deck verifier",
+    "family": "refactoring",
+    "id": "refactoring",
+    "lead": {
+     "effort": "xhigh",
+     "model": "claude-opus-5-5",
+     "tool": "claude"
+    },
+    "needs": {
+     "checks": true,
+     "commit": true,
+     "git": true,
+     "target": true
+    },
+    "price": "estimate ~$12, +~$2.50 per extra cycle",
+    "summary": "restructures or replaces a subsystem from a goal and success criteria: Opus maps the old system and freezes an acceptance contract and a baseline, then writes the change; at least three cycles of independent reviews (architecture Astra, regression Sol, reliability Sonnet, tests Astra) with repairs and checks; a fresh Astra audits the integrated commit before the full and device suites",
+    "title": "Refactoring"
+   },
+   {
+    "agents": "lead Opus 5.5 (xhigh), web and literature research Opus 5.5 (xhigh), internal research Astra 6.2 (xhigh), code and history research Astra 6.2 (xhigh), runtime research Astra 6.2 (xhigh), gaps and contradictions Astra 6.2 (xhigh), synthesis Opus 5.5 (xhigh), evidence audit Astra 6.2 (xhigh)",
+    "family": "research",
+    "id": "research",
+    "lead": {
+     "effort": "xhigh",
+     "model": "claude-opus-5-5",
+     "tool": "claude"
+    },
+    "needs": {
+     "checks": false,
+     "commit": false,
+     "git": false,
+     "target": false
+    },
+    "price": "~$2 quick, ~$5 deep, ~$10 exhaustive",
+    "summary": "answers a question with evidence: Opus plans and directs waves of researchers it picks (web Opus; internal, code and runtime Astra); Astra looks for gaps and contradictions; Opus synthesizes; a fresh Astra audits every claim",
+    "title": "Research"
+   }
+  ],
+  "text": "        Code  ~$1.35, +~$0.60 per fix round\n  Opus writes the change and fixes what the checks and Sol's review find; the result is a local commit on a workflow branch\n  agents: lead and code Opus 5.5 (xhigh), review Sol 6.2 (xhigh), checks by the agent-deck verifier\n\nscientific-writing Writing publication  ~$4.00, +~$1.50 per fix round\n  an article or thesis chapter: Sol builds the evidence, Opus writes; Astra, Sol and Sonnet review one version in parallel; Opus integrates; a fresh Astra validates\n  agents: lead: writer and integrator Opus 5.5 (xhigh, own account), evidence Sol 6.2 (xhigh), science review Astra 6.2 (xhigh), claims review Sol 6.2 (xhigh), editing review Sonnet 5.5 (xhigh, own account), validation Astra 6.2 (xhigh)\n\nrefactoring  Refactoring  estimate ~$12, +~$2.50 per extra cycle\n  restructures or replaces a subsystem from a goal and success criteria: Opus maps the old system and freezes an acceptance contract and a baseline, then writes the change; at least three cycles of independent reviews (architecture Astra, regression Sol, reliability Sonnet, tests Astra) with repairs and checks; a fresh Astra audits the integrated commit before the full and device suites\n  agents: lead and implementer Opus 5.5 (xhigh), architecture review Astra 6.2 (xhigh), regression review Sol 6.2 (xhigh), reliability review Sonnet 5.5 (xhigh), test engineering Astra 6.2 (xhigh), final audit Astra 6.2 (xhigh), hardware tests Sol 6.2 (xhigh), checks by the agent-deck verifier\n\nresearch     Research  ~$2 quick, ~$5 deep, ~$10 exhaustive\n  answers a question with evidence: Opus plans and directs waves of researchers it picks (web Opus; internal, code and runtime Astra); Astra looks for gaps and contradictions; Opus synthesizes; a fresh Astra audits every claim\n  agents: lead Opus 5.5 (xhigh), web and literature research Opus 5.5 (xhigh), internal research Astra 6.2 (xhigh), code and history research Astra 6.2 (xhigh), runtime research Astra 6.2 (xhigh), gaps and contradictions Astra 6.2 (xhigh), synthesis Opus 5.5 (xhigh), evidence audit Astra 6.2 (xhigh)\n\nPrices are rough estimates at list API prices; subscription use is not billed this way.\n"
+ },
+ "refactor": {
+  "create": {
+   "base_commit": "<head>",
+   "driver": {
+    "running": false,
+    "started": false,
+    "state": "not running"
+   },
+   "id": "<id>",
+   "preset": "",
+   "repo": "<repo>",
+   "roles": {
+    "code": {
+     "tool": "codex"
+    },
+    "review": {
+     "tool": "claude"
+    }
+   },
+   "state": "active",
+   "success": true,
+   "target": "master",
+   "title": "Inspect the refactor row"
+  },
+  "list": {
+   "base_commit": "<head>",
+   "created_at": "<timestamp>",
+   "fix_limit": 2,
+   "id": "<id>",
+   "paused": false,
+   "phase": "implement",
+   "profile": "",
+   "profile_digest": "sha256:1a87c14722ec07f3606545d44474d6c117b8b25203f1ab3b44a0c451750d0429",
+   "reason": "",
+   "repo": "<repo>",
+   "result_branch": "",
+   "result_commit": "",
+   "roles": {
+    "code": {
+     "tool": "codex"
+    },
+    "review": {
+     "tool": "claude"
+    }
+   },
+   "state": "active",
+   "target": "master",
+   "title": "Inspect the refactor row",
+   "updated_at": "<timestamp>",
+   "verification": ""
+  },
+  "report": {
+   "attempts": [
+    {
+     "artifacts_dir": "<root>/<id>/attempts/01-code",
+     "assignment": {
+      "tool": "codex"
+     },
+     "exec_state": "queued",
+     "finished_at": "0001-01-01T00:00:00Z",
+     "id": "<id>-01",
+     "phase": "implement",
+     "role": "code",
+     "session_title": "<id>-01-code",
+     "started_at": "0001-01-01T00:00:00Z",
+     "verdict": "pending"
+    }
+   ],
+   "base_commit": "<head>",
+   "events": [
+    {
+     "detail": {
+      "base": "<head>",
+      "fix_limit": 2,
+      "preset": "",
+      "repo": "<repo>",
+      "roles": {
+       "code": {
+        "tool": "codex"
+       },
+       "review": {
+        "tool": "claude"
+       }
+      },
+      "target": "master"
+     },
+     "id": 1,
+     "kind": "created",
+     "ts": "<timestamp>",
+     "workflow_id": "<id>"
+    }
+   ],
+   "fix_iterations": 0,
+   "generated_at": "<timestamp>",
+   "goal": "Inspect the refactor row",
+   "phase": "implement",
+   "profile_digest": "sha256:1a87c14722ec07f3606545d44474d6c117b8b25203f1ab3b44a0c451750d0429",
+   "repo": "<repo>",
+   "report_type": "workflow",
+   "roles": {
+    "code": {
+     "tool": "codex"
+    },
+    "review": {
+     "tool": "claude"
+    }
+   },
+   "schema_version": 1,
+   "state": "active",
+   "target": "master",
+   "title": "Inspect the refactor row",
+   "workflow_id": "<id>"
+  },
+  "report text": "# Workflow <id> — Inspect the refactor row\n\n- Repository: `<repo>`, target `master`, base `<head>`\n- State: **active** (phase implement)\n- Fix iterations: 0\n- Profile: - (`sha256:1a87c14722ec07f3606545d44474d6c117b8b25203f1ab3b44a0c451750d0429`)\n\n## Goal\n\nInspect the refactor row\n\n## Roles\n\n- code: codex / account default\n- review: claude / account default\n- verify: the agent-deck verifier (no model)\n\n## Attempts\n\n| # | Role | Phase | State | Verdict | Who | Candidate | Evidence |\n|---|---|---|---|---|---|---|---|\n| 1 | code | implement | queued | pending | codex / account default | `` | `<root>/<id>/attempts/01-code` |\n\n## Limits\n\n- Checks were run by the verifier itself; an agent's own test runs are not counted.\n- Review independence is procedural: a fresh session with a neutral context package, not a sandbox.\n- Hashes detect accidental change of evidence; they are not protection against a process with full access to this machine.\n- No review finding is not proof of the absence of defects.\n",
+  "status": {
+   "attempts": [
+    {
+     "artifacts_dir": "<root>/<id>/attempts/01-code",
+     "assignment": {
+      "tool": "codex"
+     },
+     "branch": "wf/<id>",
+     "candidate_commit": "",
+     "dispatch_state": "",
+     "exec_state": "queued",
+     "findings": null,
+     "id": "<id>-01",
+     "independence": "",
+     "phase": "implement",
+     "reason": "",
+     "receipts": null,
+     "role": "code",
+     "seq": 1,
+     "session_id": "",
+     "session_title": "<id>-01-code",
+     "snapshot_id": "",
+     "verdict": "pending",
+     "workspace": "<root>/<id>/ws/code"
+    }
+   ],
+   "base_commit": "<head>",
+   "created_at": "<timestamp>",
+   "driver": {
+    "running": false,
+    "started": false,
+    "state": "not running"
+   },
+   "fix_limit": 2,
+   "id": "<id>",
+   "paused": false,
+   "phase": "implement",
+   "profile": "",
+   "profile_digest": "sha256:1a87c14722ec07f3606545d44474d6c117b8b25203f1ab3b44a0c451750d0429",
+   "reason": "",
+   "repo": "<repo>",
+   "result_branch": "",
+   "result_commit": "",
+   "roles": {
+    "code": {
+     "tool": "codex"
+    },
+    "review": {
+     "tool": "claude"
+    }
+   },
+   "state": "active",
+   "target": "master",
+   "task": {
+    "acceptance": "pending",
+    "exec_state": "queued",
+    "fix_iterations": 0,
+    "id": "<id>-t1",
+    "phase": "implement"
+   },
+   "title": "Inspect the refactor row",
+   "updated_at": "<timestamp>",
+   "verification": ""
+  },
+  "status text": "<id>  Inspect the refactor row\n  repo     <repo>  (target master, base <head>)\n  state    active, phase implement\n  driver   not running\n\n  #  ROLE  PHASE      STATE   VERDICT  WHO            COMMIT  SESSION\n  1  code  implement  queued  pending  codex/default          <id>-01-code\n"
+ },
+ "refactoring": {
+  "create": {
+   "agents": "lead and implementer Opus 5.5 (xhigh), architecture review Astra 6.2 (xhigh), regression review Sol 6.2 (xhigh), reliability review Sonnet 5.5 (xhigh), test engineering Astra 6.2 (xhigh), final audit Astra 6.2 (xhigh), hardware tests Sol 6.2 (xhigh), checks by the agent-deck verifier",
+   "base_commit": "<head>",
+   "driver": {
+    "running": false,
+    "started": false,
+    "state": "not running"
+   },
+   "id": "<id>",
+   "kind": "refactoring",
+   "repo": "<repo>",
+   "result": "<root>/<id>/result.md",
+   "state": "active",
+   "success": true,
+   "target": "master",
+   "title": "Inspect the refactoring row",
+   "user_checks": 0
+  },
+  "list": {
+   "base_commit": "<head>",
+   "created_at": "<timestamp>",
+   "fix_limit": 3,
+   "id": "<id>",
+   "paused": false,
+   "phase": "discover",
+   "profile": "",
+   "profile_digest": "sha256:c12ec30a52430b2924def40e308da81667ffa78c98ded74c1161dba0a2e1f925",
+   "reason": "",
+   "repo": "<repo>",
+   "result_branch": "",
+   "result_commit": "",
+   "roles": {
+    "code": {
+     "tool": ""
+    },
+    "review": {
+     "tool": ""
+    }
+   },
+   "state": "active",
+   "target": "master",
+   "title": "Inspect the refactoring row",
+   "updated_at": "<timestamp>",
+   "verification": ""
+  },
+  "report": {
+   "attempts": [
+    {
+     "artifacts_dir": "<root>/<id>/attempts/01-lead",
+     "assignment": {
+      "effort": "xhigh",
+      "model": "claude-opus-5-5",
+      "tool": "claude"
+     },
+     "candidate_commit": "<head>",
+     "exec_state": "queued",
+     "finished_at": "0001-01-01T00:00:00Z",
+     "id": "<id>-01",
+     "phase": "discover",
+     "role": "lead",
+     "session_title": "Refactoring - Inspect the refactoring row",
+     "started_at": "0001-01-01T00:00:00Z",
+     "verdict": "pending"
+    }
+   ],
+   "base_commit": "<head>",
+   "done_when": "it still works",
+   "events": [
+    {
+     "detail": {
+      "agents": "lead and implementer Opus 5.5 (xhigh), architecture review Astra 6.2 (xhigh), regression review Sol 6.2 (xhigh), reliability review Sonnet 5.5 (xhigh), test engineering Astra 6.2 (xhigh), final audit Astra 6.2 (xhigh), hardware tests Sol 6.2 (xhigh), checks by the agent-deck verifier",
+      "base": "<head>",
+      "kind": "refactoring",
+      "limits": {
+       "integrations": 3,
+       "max_cycles": 6,
+       "min_cycles": 3,
+       "plan_rounds": 2,
+       "repairs_per_cycle": 3
+      },
+      "notes": null,
+      "prompt_version": 1,
+      "repo": "<repo>",
+      "target": "master",
+      "user_checks": 0
+     },
+     "id": 1,
+     "kind": "created",
+     "ts": "<timestamp>",
+     "workflow_id": "<id>"
+    }
+   ],
+   "fix_iterations": 0,
+   "generated_at": "<timestamp>",
+   "goal": "Inspect the refactoring row",
+   "kind": "refactoring",
+   "phase": "discover",
+   "profile_digest": "sha256:c12ec30a52430b2924def40e308da81667ffa78c98ded74c1161dba0a2e1f925",
+   "repo": "<repo>",
+   "report_type": "workflow",
+   "result_file": "<root>/<id>/result.md",
+   "roles": {
+    "code": {
+     "tool": ""
+    },
+    "review": {
+     "tool": ""
+    }
+   },
+   "schema_version": 1,
+   "state": "active",
+   "target": "master",
+   "title": "Inspect the refactoring row",
+   "workflow_id": "<id>"
+  },
+  "report text": "# Workflow <id> — Inspect the refactoring row\n\n- Repository: `<repo>`, target `master`, base `<head>`\n- State: **active** (phase discover)\n- Workflow: Refactoring (refactoring); result: `<root>/<id>/result.md`\n- Profile: - (`sha256:c12ec30a52430b2924def40e308da81667ffa78c98ded74c1161dba0a2e1f925`)\n\n## Goal\n\nInspect the refactoring row\n\n## Done when\n\nit still works\n\n## Agents\n\nlead and implementer Opus 5.5 (xhigh), architecture review Astra 6.2 (xhigh), regression review Sol 6.2 (xhigh), reliability review Sonnet 5.5 (xhigh), test engineering Astra 6.2 (xhigh), final audit Astra 6.2 (xhigh), hardware tests Sol 6.2 (xhigh), checks by the agent-deck verifier\n\n## Attempts\n\n| # | Role | Phase | State | Verdict | Who | Candidate | Evidence |\n|---|---|---|---|---|---|---|---|\n| 1 | lead | discover | queued | pending | claude / account default / claude-opus-5-5 / effort xhigh | `<head>` | `<root>/<id>/attempts/01-lead` |\n\n## Limits\n\n- Checks were run by the verifier itself from the frozen test plan; an agent's own test runs are not counted.\n- The reviewers' independence and the neutral findings register are kept by the prompts and by what each agent is given, not by a sandbox.\n- Hashes detect accidental change of evidence; they are not protection against a process with full access to this machine.\n- No finding is not proof of the absence of defects; refactoring/report.json records every gate, finding and ruling.\n",
+  "status": {
+   "attempts": [
+    {
+     "artifacts_dir": "<root>/<id>/attempts/01-lead",
+     "assignment": {
+      "effort": "xhigh",
+      "model": "claude-opus-5-5",
+      "tool": "claude"
+     },
+     "branch": "wf/<id>",
+     "candidate_commit": "<head>",
+     "dispatch_state": "",
+     "exec_state": "queued",
+     "findings": null,
+     "id": "<id>-01",
+     "independence": "",
+     "phase": "discover",
+     "reason": "",
+     "receipts": null,
+     "role": "lead",
+     "seq": 1,
+     "session_id": "",
+     "session_title": "Refactoring - Inspect the refactoring row",
+     "snapshot_id": "",
+     "verdict": "pending",
+     "workspace": "<root>/<id>/ws/lead"
+    }
+   ],
+   "base_commit": "<head>",
+   "created_at": "<timestamp>",
+   "driver": {
+    "running": false,
+    "started": false,
+    "state": "not running"
+   },
+   "fix_limit": 3,
+   "id": "<id>",
+   "kind": "refactoring",
+   "paused": false,
+   "phase": "discover",
+   "profile": "",
+   "profile_digest": "sha256:c12ec30a52430b2924def40e308da81667ffa78c98ded74c1161dba0a2e1f925",
+   "reason": "",
+   "refactoring": {
+    "Agents": [
+     {
+      "effort": "xhigh",
+      "label": "lead",
+      "model": "claude-opus-5-5",
+      "role": "lead and implementer",
+      "tool": "claude"
+     },
+     {
+      "effort": "xhigh",
+      "label": "architecture",
+      "model": "gpt-6.2-astra",
+      "role": "architecture review",
+      "tool": "codex"
+     },
+     {
+      "effort": "xhigh",
+      "label": "regression",
+      "model": "gpt-6.2-sol",
+      "role": "regression review",
+      "tool": "codex"
+     },
+     {
+      "effort": "xhigh",
+      "label": "reliability",
+      "model": "claude-sonnet-5-5",
+      "role": "reliability review",
+      "tool": "claude"
+     },
+     {
+      "effort": "xhigh",
+      "label": "tests",
+      "model": "gpt-6.2-astra",
+      "role": "test engineering",
+      "tool": "codex"
+     },
+     {
+      "effort": "xhigh",
+      "label": "audit",
+      "model": "gpt-6.2-astra",
+      "role": "final audit",
+      "tool": "codex"
+     },
+     {
+      "effort": "xhigh",
+      "label": "hardware",
+      "model": "gpt-6.2-sol",
+      "role": "hardware tests",
+      "tool": "codex"
+     }
+    ],
+    "Baseline": "not run",
+    "Candidate": "",
+    "Coverage": "plan not frozen",
+    "Cycle": 0,
+    "CyclesPassed": 0,
+    "Device": "pending",
+    "Findings": {},
+    "Gates": null,
+    "Hold": "",
+    "MaxCycles": 6,
+    "MinCycles": 3,
+    "Notes": null,
+    "Open": 0,
+    "Phase": "discover",
+    "Repairs": 3,
+    "Round": 0
+   },
+   "repo": "<repo>",
+   "result": "<root>/<id>/result.md",
+   "result_branch": "",
+   "result_commit": "",
+   "roles": {
+    "code": {
+     "tool": ""
+    },
+    "review": {
+     "tool": ""
+    }
+   },
+   "state": "active",
+   "target": "master",
+   "task": {
+    "acceptance": "pending",
+    "exec_state": "running",
+    "fix_iterations": 0,
+    "id": "<id>-t1",
+    "phase": "discover"
+   },
+   "title": "Inspect the refactoring row",
+   "updated_at": "<timestamp>",
+   "verification": ""
+  },
+  "status text": "<id>  Inspect the refactoring row\n  repo     <repo>  (target master, base <head>)\n  state    active, phase discover\n  driver   not running\n  kind     refactoring\n  result   <root>/<id>/result.md\n  cycle    0 (passed 0 / minimum 3, at most 6), repair round 0 of 3\n  baseline not run\n  plan     plan not frozen\n  findings none; 0 blocking or unruled open\n  device   pending\n  agent    lead         claude Opus 5.5 (xhigh, default account)\n  agent    architecture codex Astra 6.2 (xhigh, default account)\n  agent    regression   codex Sol 6.2 (xhigh, default account)\n  agent    reliability  claude Sonnet 5.5 (xhigh, default account)\n  agent    tests        codex Astra 6.2 (xhigh, default account)\n  agent    audit        codex Astra 6.2 (xhigh, default account)\n  agent    hardware     codex Sol 6.2 (xhigh, default account)\n\n  #  ROLE  PHASE     STATE   VERDICT  WHO                             COMMIT        SESSION\n  1  lead  discover  queued  pending  claude/default/claude-opus-5-5  <head>  Refactoring - Inspect the refactoring row\n"
+ },
+ "research": {
+  "create": {
+   "agents": "lead Opus 5.5 (xhigh), web and literature research Opus 5.5 (xhigh), internal research Astra 6.2 (xhigh), code and history research Astra 6.2 (xhigh), runtime research Astra 6.2 (xhigh), gaps and contradictions Astra 6.2 (xhigh), synthesis Opus 5.5 (xhigh), evidence audit Astra 6.2 (xhigh)",
+   "budget": {
+    "max_jobs": 8,
+    "max_parallel": 4,
+    "max_revisions": 2,
+    "max_steps": 28,
+    "max_waves": 2
+   },
+   "depth": "deep",
+   "directory": "<repo>",
+   "driver": {
+    "running": false,
+    "started": false,
+    "state": "not running"
+   },
+   "evidence": "<root>/<id>/research/evidence.json",
+   "id": "<id>",
+   "kind": "research",
+   "question": "Inspect the research row",
+   "result": "<root>/<id>/result.md",
+   "state": "active",
+   "success": true,
+   "title": "Inspect the research row"
+  },
+  "list": {
+   "base_commit": "",
+   "created_at": "<timestamp>",
+   "fix_limit": 0,
+   "id": "<id>",
+   "paused": false,
+   "phase": "plan",
+   "profile": "",
+   "profile_digest": "sha256:c12ec30a52430b2924def40e308da81667ffa78c98ded74c1161dba0a2e1f925",
+   "reason": "",
+   "repo": "<repo>",
+   "result_branch": "",
+   "result_commit": "",
+   "roles": {
+    "code": {
+     "tool": ""
+    },
+    "review": {
+     "tool": ""
+    }
+   },
+   "state": "active",
+   "target": "",
+   "title": "Inspect the research row",
+   "updated_at": "<timestamp>",
+   "verification": ""
+  },
+  "report": {
+   "attempts": [
+    {
+     "artifacts_dir": "<root>/<id>/attempts/01-lead",
+     "assignment": {
+      "effort": "xhigh",
+      "model": "claude-opus-5-5",
+      "tool": "claude"
+     },
+     "exec_state": "queued",
+     "finished_at": "0001-01-01T00:00:00Z",
+     "id": "<id>-01",
+     "phase": "plan",
+     "role": "lead",
+     "session_title": "Research - Inspect the research row",
+     "started_at": "0001-01-01T00:00:00Z",
+     "verdict": "pending"
+    }
+   ],
+   "base_commit": "",
+   "events": [
+    {
+     "detail": {
+      "agents": "lead Opus 5.5 (xhigh), web and literature research Opus 5.5 (xhigh), internal research Astra 6.2 (xhigh), code and history research Astra 6.2 (xhigh), runtime research Astra 6.2 (xhigh), gaps and contradictions Astra 6.2 (xhigh), synthesis Opus 5.5 (xhigh), evidence audit Astra 6.2 (xhigh)",
+      "budget": {
+       "max_jobs": 8,
+       "max_parallel": 4,
+       "max_revisions": 2,
+       "max_steps": 28,
+       "max_waves": 2
+      },
+      "depth": "deep",
+      "directory": "<repo>",
+      "kind": "research",
+      "prompt_version": 3,
+      "question": "Inspect the research row"
+     },
+     "id": 1,
+     "kind": "created",
+     "ts": "<timestamp>",
+     "workflow_id": "<id>"
+    }
+   ],
+   "fix_iterations": 0,
+   "generated_at": "<timestamp>",
+   "goal": "Inspect the research row",
+   "kind": "research",
+   "phase": "plan",
+   "profile_digest": "sha256:c12ec30a52430b2924def40e308da81667ffa78c98ded74c1161dba0a2e1f925",
+   "repo": "<repo>",
+   "report_type": "workflow",
+   "result_file": "<root>/<id>/result.md",
+   "roles": {
+    "code": {
+     "tool": ""
+    },
+    "review": {
+     "tool": ""
+    }
+   },
+   "schema_version": 1,
+   "state": "active",
+   "target": "",
+   "title": "Inspect the research row",
+   "workflow_id": "<id>"
+  },
+  "report text": "# Workflow <id> — Inspect the research row\n\n- Directory: `<repo>` (research needs no repository)\n- State: **active** (phase plan)\n- Workflow: Research (research); result: `<root>/<id>/result.md`\n\n## Goal\n\nInspect the research row\n\n## Agents\n\nlead Opus 5.5 (xhigh), web and literature research Opus 5.5 (xhigh), internal research Astra 6.2 (xhigh), code and history research Astra 6.2 (xhigh), runtime research Astra 6.2 (xhigh), gaps and contradictions Astra 6.2 (xhigh), synthesis Opus 5.5 (xhigh), evidence audit Astra 6.2 (xhigh)\n\n## Attempts\n\n| # | Role | Phase | State | Verdict | Who | Candidate | Evidence |\n|---|---|---|---|---|---|---|---|\n| 1 | lead | plan | queued | pending | claude / account default / claude-opus-5-5 / effort xhigh | `` | `<root>/<id>/attempts/01-lead` |\n\n## Limits\n\n- Each researcher's independence and the neutral first wave are kept by the prompts and by what each agent is given, not by a sandbox.\n- The answer is only as good as the sources the agents could reach; result.json says which were unavailable or denied.\n- The audit checks the delivered version of the answer; an audit that did not pass is marked as such, never counted as verification.\n",
+  "status": {
+   "attempts": [
+    {
+     "artifacts_dir": "<root>/<id>/attempts/01-lead",
+     "assignment": {
+      "effort": "xhigh",
+      "model": "claude-opus-5-5",
+      "tool": "claude"
+     },
+     "branch": "",
+     "candidate_commit": "",
+     "dispatch_state": "",
+     "exec_state": "queued",
+     "findings": null,
+     "id": "<id>-01",
+     "independence": "",
+     "phase": "plan",
+     "reason": "",
+     "receipts": null,
+     "role": "lead",
+     "seq": 1,
+     "session_id": "",
+     "session_title": "Research - Inspect the research row",
+     "snapshot_id": "",
+     "verdict": "pending",
+     "workspace": "<root>/<id>/attempts"
+    }
+   ],
+   "base_commit": "",
+   "created_at": "<timestamp>",
+   "driver": {
+    "running": false,
+    "started": false,
+    "state": "not running"
+   },
+   "fix_limit": 0,
+   "id": "<id>",
+   "kind": "research",
+   "paused": false,
+   "phase": "plan",
+   "profile": "",
+   "profile_digest": "sha256:c12ec30a52430b2924def40e308da81667ffa78c98ded74c1161dba0a2e1f925",
+   "reason": "",
+   "repo": "<repo>",
+   "research": {
+    "active_directions": [],
+    "agents": [
+     {
+      "effort": "xhigh",
+      "label": "lead",
+      "model": "claude-opus-5-5",
+      "role": "research lead",
+      "tool": "claude"
+     },
+     {
+      "effort": "xhigh",
+      "label": "web",
+      "model": "claude-opus-5-5",
+      "role": "web and literature research",
+      "tool": "claude"
+     },
+     {
+      "effort": "xhigh",
+      "label": "internal",
+      "model": "gpt-6.2-astra",
+      "role": "internal research",
+      "tool": "codex"
+     },
+     {
+      "effort": "xhigh",
+      "label": "code",
+      "model": "gpt-6.2-astra",
+      "role": "code and history research",
+      "tool": "codex"
+     },
+     {
+      "effort": "xhigh",
+      "label": "runtime",
+      "model": "gpt-6.2-astra",
+      "role": "runtime research",
+      "tool": "codex"
+     },
+     {
+      "effort": "xhigh",
+      "label": "analyst",
+      "model": "gpt-6.2-astra",
+      "role": "gaps and contradictions",
+      "tool": "codex"
+     },
+     {
+      "effort": "xhigh",
+      "label": "synthesizer",
+      "model": "claude-opus-5-5",
+      "role": "synthesis",
+      "tool": "claude"
+     },
+     {
+      "effort": "xhigh",
+      "label": "auditor",
+      "model": "gpt-6.2-astra",
+      "role": "evidence audit",
+      "tool": "codex"
+     }
+    ],
+    "budget": {
+     "max_jobs": 8,
+     "max_parallel": 4,
+     "max_revisions": 2,
+     "max_steps": 28,
+     "max_waves": 2
+    },
+    "depth": "deep",
+    "evidence": "<root>/<id>/research/evidence.json",
+    "jobs": [],
+    "mandatory_answered": 0,
+    "mandatory_total": 0,
+    "needs_user": [],
+    "phase": "plan",
+    "question": "Inspect the research row",
+    "result": "<root>/<id>/result.md",
+    "result_json": "<root>/<id>/result.json",
+    "source_availability": {},
+    "unresolved_contradictions": 0,
+    "used": {
+     "jobs": 0,
+     "revisions": 0,
+     "steps": 1,
+     "waves": 0
+    },
+    "wave": 0
+   },
+   "result": "<root>/<id>/result.md",
+   "result_branch": "",
+   "result_commit": "",
+   "roles": {
+    "code": {
+     "tool": ""
+    },
+    "review": {
+     "tool": ""
+    }
+   },
+   "state": "active",
+   "target": "",
+   "task": {
+    "acceptance": "pending",
+    "exec_state": "running",
+    "fix_iterations": 0,
+    "id": "<id>-t1",
+    "phase": "plan"
+   },
+   "title": "Inspect the research row",
+   "updated_at": "<timestamp>",
+   "verification": ""
+  },
+  "status text": "<id>  Inspect the research row\n  dir      <repo>  (research, outside git)\n  state    active, phase plan\n  driver   not running\n  kind     research\n  result   <root>/<id>/result.md\n  question Inspect the research row\n           depth deep · phase plan · wave 0 of 2 · jobs 0 of 8 · steps 1 of 28\n           mandatory subquestions answered 0 of 0 · unresolved significant contradictions 0\n  agent    lead        claude Opus 5.5 (xhigh, default account)\n  agent    web         claude Opus 5.5 (xhigh, default account)\n  agent    internal    codex Astra 6.2 (xhigh, default account)\n  agent    code        codex Astra 6.2 (xhigh, default account)\n  agent    runtime     codex Astra 6.2 (xhigh, default account)\n  agent    analyst     codex Astra 6.2 (xhigh, default account)\n  agent    synthesizer claude Opus 5.5 (xhigh, default account)\n  agent    auditor     codex Astra 6.2 (xhigh, default account)\n  evidence <root>/<id>/research/evidence.json\n\n  #  ROLE  PHASE  STATE   VERDICT  WHO                             COMMIT  SESSION\n  1  lead  plan   queued  pending  claude/default/claude-opus-5-5          Research - Inspect the research row\n"
+ },
+ "scientific-writing": {
+  "create": {
+   "agents": "lead: writer and integrator Opus 5.5 (xhigh, own account), evidence Sol 6.2 (xhigh), science review Astra 6.2 (xhigh), claims review Sol 6.2 (xhigh), editing review Sonnet 5.5 (xhigh, own account), validation Astra 6.2 (xhigh)",
+   "base_commit": "<head>",
+   "base_ref": "",
+   "driver": {
+    "running": false,
+    "started": false,
+    "state": "not running"
+   },
+   "head": "<head>",
+   "id": "<id>",
+   "kind": "scientific-writing",
+   "manuscript": "paper.md",
+   "materials": null,
+   "repo": "<repo>",
+   "result": "<root>/<id>/result.md",
+   "rules": "",
+   "state": "active",
+   "success": true,
+   "target": "paper.md",
+   "title": "Inspect the scientific-writing row"
+  },
+  "list": {
+   "base_commit": "<head>",
+   "created_at": "<timestamp>",
+   "fix_limit": 0,
+   "id": "<id>",
+   "paused": false,
+   "phase": "evidence",
+   "profile": "",
+   "profile_digest": "sha256:c12ec30a52430b2924def40e308da81667ffa78c98ded74c1161dba0a2e1f925",
+   "reason": "",
+   "repo": "<repo>",
+   "result_branch": "",
+   "result_commit": "",
+   "roles": {
+    "code": {
+     "tool": ""
+    },
+    "review": {
+     "tool": ""
+    }
+   },
+   "state": "active",
+   "target": "paper.md",
+   "title": "Inspect the scientific-writing row",
+   "updated_at": "<timestamp>",
+   "verification": ""
+  },
+  "report": {
+   "attempts": [
+    {
+     "artifacts_dir": "<root>/<id>/attempts/01-lead",
+     "assignment": {
+      "account": "fixture",
+      "effort": "xhigh",
+      "model": "claude-opus-5-5",
+      "tool": "claude"
+     },
+     "candidate_commit": "<head>",
+     "exec_state": "queued",
+     "finished_at": "0001-01-01T00:00:00Z",
+     "id": "<id>-01",
+     "phase": "intake",
+     "role": "lead",
+     "session_title": "Writing_publication - Inspect the scientific-writing row",
+     "started_at": "0001-01-01T00:00:00Z",
+     "verdict": "pending"
+    },
+    {
+     "artifacts_dir": "<root>/<id>/attempts/02-evidence",
+     "assignment": {
+      "effort": "xhigh",
+      "model": "gpt-6.2-sol",
+      "tool": "codex"
+     },
+     "candidate_commit": "<head>",
+     "exec_state": "queued",
+     "finished_at": "0001-01-01T00:00:00Z",
+     "id": "<id>-02",
+     "phase": "evidence",
+     "role": "evidence",
+     "session_title": "<id>-02-evidence-sol",
+     "started_at": "0001-01-01T00:00:00Z",
+     "verdict": "pending"
+    }
+   ],
+   "base_commit": "<head>",
+   "events": [
+    {
+     "detail": {
+      "agents": "lead: writer and integrator Opus 5.5 (xhigh, own account), evidence Sol 6.2 (xhigh), science review Astra 6.2 (xhigh), claims review Sol 6.2 (xhigh), editing review Sonnet 5.5 (xhigh, own account), validation Astra 6.2 (xhigh)",
+      "base": "<head>",
+      "kind": "scientific-writing",
+      "manuscript": "paper.md",
+      "materials": null,
+      "prompt_version": 1,
+      "repo": "<repo>",
+      "rules": ""
+     },
+     "id": 1,
+     "kind": "created",
+     "ts": "<timestamp>",
+     "workflow_id": "<id>"
+    }
+   ],
+   "fix_iterations": 0,
+   "generated_at": "<timestamp>",
+   "goal": "Inspect the scientific-writing row",
+   "kind": "scientific-writing",
+   "phase": "evidence",
+   "profile_digest": "sha256:c12ec30a52430b2924def40e308da81667ffa78c98ded74c1161dba0a2e1f925",
+   "repo": "<repo>",
+   "report_type": "workflow",
+   "result_file": "<root>/<id>/result.md",
+   "roles": {
+    "code": {
+     "tool": ""
+    },
+    "review": {
+     "tool": ""
+    }
+   },
+   "schema_version": 1,
+   "state": "active",
+   "target": "paper.md",
+   "title": "Inspect the scientific-writing row",
+   "workflow_id": "<id>"
+  },
+  "report text": "# Workflow <id> — Inspect the scientific-writing row\n\n- Repository: `<repo>`, target `paper.md`, base `<head>`\n- State: **active** (phase evidence)\n- Workflow: Writing publication (scientific-writing); result: `<root>/<id>/result.md`\n\n## Goal\n\nInspect the scientific-writing row\n\n## Agents\n\nlead: writer and integrator Opus 5.5 (xhigh, own account), evidence Sol 6.2 (xhigh), science review Astra 6.2 (xhigh), claims review Sol 6.2 (xhigh), editing review Sonnet 5.5 (xhigh, own account), validation Astra 6.2 (xhigh)\n\n## Attempts\n\n| # | Role | Phase | State | Verdict | Who | Candidate | Evidence |\n|---|---|---|---|---|---|---|---|\n| 1 | lead | intake | queued | pending | claude / account fixture / claude-opus-5-5 / effort xhigh | `<head>` | `<root>/<id>/attempts/01-lead` |\n| 2 | evidence | evidence | queued | pending | codex / account default / gpt-6.2-sol / effort xhigh | `<head>` | `<root>/<id>/attempts/02-evidence` |\n\n## Limits\n\n- The reviewers' independence and the neutral register are kept by the prompts and by what each agent is given, not by a sandbox.\n- No finding is not proof of the absence of defects; an incomplete review is marked as such.\n",
+  "status": {
+   "attempts": [
+    {
+     "artifacts_dir": "<root>/<id>/attempts/01-lead",
+     "assignment": {
+      "account": "fixture",
+      "effort": "xhigh",
+      "model": "claude-opus-5-5",
+      "tool": "claude"
+     },
+     "branch": "wf/<id>-writing",
+     "candidate_commit": "<head>",
+     "dispatch_state": "",
+     "exec_state": "queued",
+     "findings": null,
+     "id": "<id>-01",
+     "independence": "",
+     "phase": "intake",
+     "reason": "",
+     "receipts": null,
+     "role": "lead",
+     "seq": 1,
+     "session_id": "",
+     "session_title": "Writing_publication - Inspect the scientific-writing row",
+     "snapshot_id": "",
+     "verdict": "pending",
+     "workspace": "<root>/<id>/ws/lead"
+    },
+    {
+     "artifacts_dir": "<root>/<id>/attempts/02-evidence",
+     "assignment": {
+      "effort": "xhigh",
+      "model": "gpt-6.2-sol",
+      "tool": "codex"
+     },
+     "branch": "",
+     "candidate_commit": "<head>",
+     "dispatch_state": "",
+     "exec_state": "queued",
+     "findings": null,
+     "id": "<id>-02",
+     "independence": "",
+     "phase": "evidence",
+     "reason": "",
+     "receipts": null,
+     "role": "evidence",
+     "seq": 2,
+     "session_id": "",
+     "session_title": "<id>-02-evidence-sol",
+     "snapshot_id": "",
+     "verdict": "pending",
+     "workspace": "<root>/<id>/ws/02-evidence"
+    }
+   ],
+   "base_commit": "<head>",
+   "created_at": "<timestamp>",
+   "driver": {
+    "running": false,
+    "started": false,
+    "state": "not running"
+   },
+   "fix_limit": 0,
+   "id": "<id>",
+   "kind": "scientific-writing",
+   "manuscript": "paper.md",
+   "materials": null,
+   "paused": false,
+   "phase": "evidence",
+   "profile": "",
+   "profile_digest": "sha256:c12ec30a52430b2924def40e308da81667ffa78c98ded74c1161dba0a2e1f925",
+   "reason": "",
+   "repo": "<repo>",
+   "result": "<root>/<id>/result.md",
+   "result_branch": "",
+   "result_commit": "",
+   "roles": {
+    "code": {
+     "tool": ""
+    },
+    "review": {
+     "tool": ""
+    }
+   },
+   "rules": "",
+   "state": "active",
+   "target": "paper.md",
+   "task": {
+    "acceptance": "pending",
+    "exec_state": "running",
+    "fix_iterations": 0,
+    "id": "<id>-t1",
+    "phase": "evidence"
+   },
+   "title": "Inspect the scientific-writing row",
+   "updated_at": "<timestamp>",
+   "verification": ""
+  },
+  "status text": "<id>  Inspect the scientific-writing row\n  repo     <repo>  (manuscript paper.md, base <head>)\n  state    active, phase evidence\n  driver   not running\n  kind     scientific-writing\n  report   <root>/<id>/result.md\n\n  #  ROLE      PHASE     STATE   VERDICT  WHO                             COMMIT        SESSION\n  1  lead      intake    queued  pending  claude/fixture/claude-opus-5-5  <head>  Writing_publication - Inspect the scientific-writing row\n  2  evidence  evidence  queued  pending  codex/default/gpt-6.2-sol       <head>  <id>-02-evidence-sol\n"
+ }
+}
