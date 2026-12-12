@@ -258,7 +258,7 @@ type series struct {
 // the suite's status (a pipe, "|| true"), enough cases, and every case that
 // passed on the baseline in each of its runs. What another run of the
 // series shows does not count for it. A case only some baseline runs showed
-// is asked of the series as a whole.
+// must pass in one run of the series at least.
 func judgeSeries(pc PlanCheck, o CheckOutcome, runs []Receipt, baseline GateCheck) series {
 	s := series{CheckOutcome: o}
 	if len(runs) == 0 {
@@ -279,7 +279,7 @@ func judgeSeries(pc PlanCheck, o CheckOutcome, runs []Receipt, baseline GateChec
 			s.noVerdict = firstNonEmpty(s.noVerdict, fmt.Sprintf("run %d gave no product verdict (%s)", r.Run, r.Outcome))
 			continue
 		}
-		missing := lostCases(pc, baseline, r.Cases, false)
+		missing := lostCases(pc, baseline, r.Cases)
 		lose(missing)
 		switch {
 		case r.Outcome == OutcomeFail || hasFailure(r.Cases):
@@ -305,21 +305,39 @@ func judgeSeries(pc PlanCheck, o CheckOutcome, runs []Receipt, baseline GateChec
 	default:
 		s.Outcome = OutcomeFail
 	}
-	if s.Outcome == OutcomePass || (s.Outcome == OutcomeFail && s.noVerdict == "") {
-		all, _, _ := mergeCases(runs)
-		if gone := lostCases(pc, baseline, all, true); len(gone) > 0 {
-			lose(gone)
+	ran, passed := map[string]bool{}, map[string]bool{}
+	for _, r := range runs {
+		for _, cr := range r.Cases {
+			ran[cr.ID] = ran[cr.ID] || cr.Outcome != CaseSkip
+			passed[cr.ID] = passed[cr.ID] || cr.Outcome == CasePass
+		}
+	}
+	for _, cr := range baseline.Cases {
+		if pc.Cases == "" || cr.Outcome != CasePass || passed[cr.ID] || !contains(baseline.Unsteady, cr.ID) {
+			continue
+		}
+		switch {
+		case s.noVerdict != "":
+			if s.Outcome == OutcomePass {
+				s.Outcome = OutcomeInfra // that run could have shown it
+			}
+		case s.Outcome == OutcomePass || s.Outcome == OutcomeFail:
 			s.Outcome = OutcomeFail
+			if !ran[cr.ID] {
+				lose([]string{cr.ID})
+			}
 		}
 	}
 	return s
 }
 
-// unsteadyCases are the cases that ran in some of the judged runs only.
+// unsteadyCases are the cases that ran in some of the runs only. A run that
+// shows no case at all (it crashed, or left no report) says nothing about
+// them.
 func unsteadyCases(runs []Receipt) []string {
 	judged, ran := 0, map[string]int{}
 	for _, r := range runs {
-		if r.Outcome != OutcomePass && r.Outcome != OutcomeFail {
+		if (r.Outcome != OutcomePass && r.Outcome != OutcomeFail) || r.CasesError != "" || executed(r.Cases) == 0 {
 			continue
 		}
 		judged++
@@ -341,9 +359,9 @@ func unsteadyCases(runs []Receipt) []string {
 	return out
 }
 
-// lostCases are the cases that passed on the baseline and did not run;
-// unsteady counts those only some of its runs showed too.
-func lostCases(pc PlanCheck, baseline GateCheck, cases []CaseResult, unsteady bool) []string {
+// lostCases are the cases that passed in every run of the baseline and did
+// not run.
+func lostCases(pc PlanCheck, baseline GateCheck, cases []CaseResult) []string {
 	if pc.Cases == "" {
 		return nil
 	}
@@ -353,7 +371,7 @@ func lostCases(pc PlanCheck, baseline GateCheck, cases []CaseResult, unsteady bo
 	}
 	var lost []string
 	for _, cr := range baseline.Cases {
-		if cr.Outcome == CasePass && !ran[cr.ID] && (unsteady || !contains(baseline.Unsteady, cr.ID)) {
+		if cr.Outcome == CasePass && !ran[cr.ID] && !contains(baseline.Unsteady, cr.ID) {
 			lost = append(lost, cr.ID)
 		}
 	}
@@ -421,6 +439,13 @@ func classifyGate(gate string, checks []PlanCheck, base *Baseline, sum Verificat
 			// Whatever the other runs found, this one left the device in a
 			// state nobody knows.
 			g.Class, g.Note = ClassInfra, s.noVerdict
+			var failed []string
+			for _, f := range runFailures(pc.Name, runs) {
+				failed = append(failed, firstNonEmpty(f.Case, "a whole run"))
+			}
+			if len(failed) > 0 {
+				g.Note += "; failed next to it: " + strings.Join(limitList(failed, 8), ", ")
+			}
 		default:
 			classifyCandidate(&g, pc, s, casesErr, baseChecks, exception, runs)
 		}
