@@ -364,11 +364,13 @@ dir blocks instead. The workflow never switches account, model or effort on its 
    and runs each preflight first. Every target of a device suite gives its address
    (`access`), an `identity` command and an end state:
    - The program runs the `identity` command itself after the device checks, in an empty
-     directory; the approval request shows it. It names the `access` address, asks the device and prints a line
-     `RUNNING_BUILD=<commit id>` with the build the device reports (12 hex digits at least); a
-     missing line, a failed command or another build makes it inconclusive, and what the suite found on another
-     build, a failure too, goes to no repair. It may not use the checkout or the
-     candidate's id, so the build has to record that id on the device.
+     directory; the approval request shows it. It names the `access` address, asks the
+     device and prints a line `RUNNING_BUILD=<commit id>` with the build the device reports
+     (12 hex digits at least); a missing line, a failed command or another build makes it
+     inconclusive, and what the suite found on another build, a failure too, goes to no
+     repair. When the candidate itself breaks the device that way, `workflow retry` ends the
+     same: cancel, and name the failure in the goal of a new workflow. It may not use the
+     checkout or the candidate's id, so the build has to record that id on the device.
    - `restore` is a command the program runs after the suite, whatever its result; it exits 0
      only once it has seen the device restored. `leave` gives instead the reason the
      candidate stays on the device.
@@ -401,7 +403,7 @@ signature keeps every value of the output but times, durations, addresses, tempo
 goroutine and process ids and local ports, so a test failing with 403 where it failed with
 503 is a regression. With `repeat`, every run is judged by itself: it passes only when it shows enough cases, none
 failing, and every case that passed in each run of the baseline (a case only some of those
-runs showed must appear in one run at least); a known failure hides no other one and no hang
+runs showed must pass in one run at least); a known failure hides no other one and no hang
 in another run. A run the verifier voided (the checkout changed under a check, a
 process outlived it) is never accepted. The final gate checks again the receipts of the
 baseline, of the run each cycle passed on, of the audit, the full suite and the device
