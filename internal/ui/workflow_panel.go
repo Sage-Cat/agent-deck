@@ -874,6 +874,7 @@ func (p *WorkflowPanel) renderList(width int) []string {
 		// The catalog tab: the built-in workflows by name and price. The
 		// workflows themselves are the other tab.
 		body = workflowCatalogNames(p.catalog, p.catCursor, true, width)
+		selHeader = p.catCursor
 		if !p.loaded && p.loadErr != "" {
 			body = append(body, wrapRows(lipgloss.NewStyle().Foreground(ColorRed).Render("cannot read workflows: "+p.loadErr), width)...)
 		}
