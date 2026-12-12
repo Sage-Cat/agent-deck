@@ -189,6 +189,7 @@ func TestResearch_AuditDoesNotVerifyFromAnInterpretationAlone(t *testing.T) {
 // evidence (none listed at all, or one that cites nothing) states a number
 // in its text, and the audit passes it having verified nothing. The answer
 // is delivered, but never as audited with success, anywhere it is shown.
+// A pass that did not check the claim at all is refused.
 func TestResearch_APassThatVerifiedNothingIsNoPassedAudit(t *testing.T) {
 	const number = "Exactly 79% of switch events cause a disconnect."
 	for _, c := range []struct {
@@ -196,11 +197,12 @@ func TestResearch_APassThatVerifiedNothingIsNoPassedAudit(t *testing.T) {
 		claims  []Claim
 		checked []string
 		passed  bool
+		refused bool
 	}{
-		{"no claim listed, nothing checked", nil, nil, false},
-		{"a claim that cites no evidence, not checked", []Claim{{ID: "C1", Statement: number, Class: ClassUnknown, Basis: "nothing was found"}}, nil, false},
-		{"a claim that cites no evidence, checked", []Claim{{ID: "C1", Statement: number, Class: ClassHypothesis, Basis: "nothing was found"}}, []string{"C1"}, false},
-		{"control: a claim verified by its evidence", []Claim{{ID: "C1", Statement: number, Class: ClassHypothesis, Supports: []string{"E1.1"}, Basis: "one observation"}}, []string{"C1"}, true},
+		{"no claim listed, nothing checked", nil, nil, false, false},
+		{"a claim that cites no evidence, not checked", []Claim{{ID: "C1", Statement: number, Class: ClassUnknown, Basis: "nothing was found"}}, nil, false, true},
+		{"a claim that cites no evidence, checked", []Claim{{ID: "C1", Statement: number, Class: ClassHypothesis, Basis: "nothing was found"}}, []string{"C1"}, false, false},
+		{"control: a claim verified by its evidence", []Claim{{ID: "C1", Statement: number, Class: ClassHypothesis, Supports: []string{"E1.1"}, Basis: "one observation"}}, []string{"C1"}, true, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			h, crew := newResearchHarness(t)
@@ -226,6 +228,12 @@ func TestResearch_APassThatVerifiedNothingIsNoPassedAudit(t *testing.T) {
 			}
 			w := h.createResearch(nil)
 			w = h.run(w.ID, 90)
+			if c.refused {
+				if w.State != StateBlocked || w.Phase != PhaseAudit || !strings.Contains(w.Reason, "did not check claims C1") {
+					t.Fatalf("state %s, phase %s: %s; want the pass refused for leaving C1 unchecked", w.State, w.Phase, w.Reason)
+				}
+				return
+			}
 			if w.State != StateReady {
 				t.Fatalf("state %s: %s", w.State, w.Reason)
 			}
@@ -290,5 +298,47 @@ func TestResearch_TheTextsNumbersBelongToClaims(t *testing.T) {
 	}
 	if len(crew.prompts) == 0 {
 		t.Fatal("fixture: no step ran")
+	}
+}
+
+// A pass checks every claim of the answer, one that cites no evidence too
+// (that the answer words it no stronger than its class), and reopens what
+// each piece of evidence a claim rests on rests on: a claim that joins two
+// facts is not verified by the support of one.
+func TestAudit_APassChecksEveryClaimAndEachSupport(t *testing.T) {
+	l := Ledger{
+		Sources:  []LedgerSource{{ID: "S1", Original: "S1"}, {ID: "S2", Original: "S2"}},
+		Evidence: []LedgerEvidence{{ID: "E1.1", Kind: "observation", Source: "S1"}, {ID: "E2.1", Kind: "observation", Source: "S2"}},
+	}
+	one := Claim{ID: "C1", Class: ClassConfirmed, Supports: []string{"E1.1"}}
+	two := Claim{ID: "C1", Class: ClassConfirmed, Supports: []string{"E1.1", "E2.1"}}
+	bare := Claim{ID: "C2", Class: ClassUnknown, Basis: "no measurement found"}
+	for _, c := range []struct {
+		name     string
+		claims   []Claim
+		checked  []string
+		reopened []string
+		ok       bool
+	}{
+		{"two supports, one reopened", []Claim{two}, []string{"C1"}, []string{"E1.1"}, false},
+		{"two supports, one and the source of the other reopened", []Claim{two}, []string{"C1"}, []string{"E1.1", "S2"}, true},
+		{"two supports, both reopened", []Claim{two}, []string{"C1"}, []string{"E1.1", "E2.1"}, true},
+		{"a claim without evidence left unchecked", []Claim{one, bare}, []string{"C1"}, []string{"E1.1"}, false},
+		{"a claim without evidence checked", []Claim{one, bare}, []string{"C1", "C2"}, []string{"E1.1"}, true},
+	} {
+		r := AuditReport{Status: "done", Verdict: AuditPass, ReportSHA256: "v1", Checked: c.checked, Reopened: c.reopened}
+		if err := checkAudit(r, "v1", c.claims, l); (err == nil) != c.ok {
+			t.Errorf("%s: err %v, want ok %v", c.name, err, c.ok)
+		}
+	}
+	r := AuditReport{Status: "done", Verdict: AuditPass, ReportSHA256: "v1", Checked: []string{"C1"}, Reopened: []string{"E1.1"}}
+	if auditVerified(r, two, l) {
+		t.Error("a claim on two supports counted as verified with one reopened")
+	}
+	// A failing audit may leave the claim without evidence to its finding.
+	fail := AuditReport{Status: "done", Verdict: AuditFail, ReportSHA256: "v1", Checked: []string{"C1"}, Reopened: []string{"E1.1"},
+		Findings: []AuditFinding{{ID: "A1", Claim: "C2", Problem: "overclaim", Fix: "synthesis", Significant: true}}}
+	if err := checkAudit(fail, "v1", []Claim{one, bare}, l); err != nil {
+		t.Errorf("a failing audit with a finding on the claim without evidence: %v", err)
 	}
 }

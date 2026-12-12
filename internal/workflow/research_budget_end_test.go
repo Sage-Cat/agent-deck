@@ -524,3 +524,38 @@ func TestResearch_ARevisionPastTheBudgetEndsInconclusive(t *testing.T) {
 		t.Fatalf("result.md (%v):\n%s", err, body)
 	}
 }
+
+// The review's case: with room left only for the synthesis and its audit,
+// the lead ends its decision without a report. Retry is refused to keep
+// that room, so the controller must not wait: the decision gives way to
+// the synthesis, as for a blocked one.
+func TestResearch_ASilentDecisionAtTheBudgetGivesWayToTheSynthesis(t *testing.T) {
+	h, crew := newResearchHarness(t)
+	crew.jobs = crew.jobs[:1]
+	h.f.agent = func(f *fakeSessions, s *fakeSession) {
+		if a := attemptForSession(t, h.c, s); a.Phase == PhaseDirect {
+			s.info.Status = "waiting"
+			return
+		}
+		crew.act(f, s)
+	}
+	w := h.createResearch(&ResearchOptions{Depth: DepthQuick, MaxSteps: 6, MaxRevisions: -1})
+	w = h.run(w.ID, 100)
+	if w.State != StateReady {
+		t.Fatalf("state %s, phase %s: %s", w.State, w.Phase, w.Reason)
+	}
+	res := h.researchResult(w)
+	if res.Stop.Code != StopBudget || !strings.Contains(res.Stop.Detail, "without writing its report") || res.Used.Steps > 6 {
+		t.Fatalf("result %+v", res)
+	}
+	if _, err := os.Stat(h.c.ResultPath(w)); err != nil {
+		t.Fatalf("no result.md: %v", err)
+	}
+	synthesized := false
+	for _, a := range h.attempts(w.ID) {
+		synthesized = synthesized || (a.Role == RoleSynthesizer && a.ExecState == ExecFinished)
+	}
+	if !synthesized {
+		t.Fatal("the synthesis never ran")
+	}
+}
