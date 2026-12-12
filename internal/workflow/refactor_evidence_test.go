@@ -439,3 +439,173 @@ func TestRefactoring_APlanWithoutDeviceCommandsSaysWhatToDo(t *testing.T) {
 		t.Fatalf("retry: %v", err)
 	}
 }
+
+// Every run of a series is judged by itself: one that shows nothing, loses
+// a case or hangs is not covered by what another run showed.
+func TestClassifyGate_EveryRunIsJudgedByItself(t *testing.T) {
+	pass := func(ids ...string) Receipt {
+		r := Receipt{Outcome: OutcomePass}
+		for _, id := range ids {
+			r.Cases = append(r.Cases, CaseResult{ID: id, Outcome: CasePass})
+		}
+		return r
+	}
+	known := Receipt{Outcome: OutcomeFail, Cases: []CaseResult{{ID: "p.K", Outcome: CaseFail, Signature: "k"}, {ID: "p.A", Outcome: CasePass}}}
+	base := &Baseline{Exceptions: []CaseFailure{{Check: "unit", Case: "p.K", Signature: "k"}},
+		Checks: []GateCheck{{Name: "unit", Executed: 2, Cases: []CaseResult{{ID: "p.A", Outcome: CasePass}, {ID: "p.K", Outcome: CaseFail, Signature: "k"}}}}}
+	unread := Receipt{Outcome: OutcomePass, CasesError: "no such file"}
+	for _, tt := range []struct {
+		name     string
+		gate     string
+		required int
+		runs     []Receipt
+		want     string
+	}{
+		{"both show it", GateFinal, 2, []Receipt{pass("p.A"), pass("p.A")}, ClassPassed},
+		{"the second shows no case", GateFinal, 2, []Receipt{pass("p.A"), unread}, ClassRegression},
+		{"the second shows no case, one run is enough", GateFinal, 1, []Receipt{pass("p.A"), unread}, ClassFlaky},
+		{"the second loses a case", GateFinal, 2, []Receipt{pass("p.A"), pass("p.B")}, ClassRegression},
+		{"a hang next to a known failure", GateFinal, 2, []Receipt{known, {Outcome: OutcomeTimeout}}, ClassInfra},
+		{"a lost link next to a known failure", GateFinal, 2, []Receipt{known, {Outcome: OutcomeInfra}}, ClassInfra},
+		{"known failures only", GateFinal, 2, []Receipt{known, known}, ClassKnown},
+		{"a baseline that shows no case once", GateBaseline, 2, []Receipt{pass("p.A"), unread}, ClassInconclusive},
+		{"a baseline that hangs once", GateBaseline, 2, []Receipt{known, {Outcome: OutcomeTimeout}}, ClassInfra},
+	} {
+		sum := VerificationSummary{Verdict: VerdictFail, Checks: []CheckOutcome{{Name: "unit", Required: tt.required, PassRule: "all", Outcome: OutcomeFail}}}
+		if tt.runs[0].Outcome == OutcomePass {
+			sum.Verdict, sum.Checks[0].Outcome = VerdictPass, OutcomePass
+		}
+		for i := range tt.runs {
+			tt.runs[i].Run = i + 1
+			sum.Checks[0].Runs = append(sum.Checks[0].Runs, RunRef{Run: i + 1, Outcome: tt.runs[i].Outcome})
+		}
+		v := classifyGate(tt.gate, []PlanCheck{{Name: "unit", Cases: casesGoTestJSON}}, base, sum, map[string][]Receipt{"unit": tt.runs}, "")
+		if v.Checks[0].Class != tt.want {
+			t.Errorf("%s: %s (%s), want %s", tt.name, v.Checks[0].Class, v.Checks[0].Note, tt.want)
+		}
+	}
+}
+
+// A candidate that hangs in the second run of a check whose failure is
+// known from the baseline is not certified.
+func TestRefactoring_AHangBehindAKnownFailureIsNotCertified(t *testing.T) {
+	h, crew := newRefactorHarness(t)
+	crew.plan = func(p *TestPlan) {
+		c := dockerCheck("twice", "true", GateBaseline, GateCycle, GateFinal)
+		c.Argv[2] = `if [ "$(cat lib.txt)" = v2 ] && ! mkdir {build_dir}/once 2>/dev/null; then sleep 30; fi; echo '{"Action":"output","Package":"q","Test":"T","Output":"boom"}'; echo '{"Action":"fail","Package":"q","Test":"T"}'; exit 1`
+		c.Repeat, c.Timeout = 2, "1s"
+		p.Checks = append(p.Checks, c)
+	}
+	w := h.createRefactoring()
+	w = h.run(w.ID, 300)
+	mustState(t, w, StateWaitingInput)
+	if _, err := h.c.Approve(context.Background(), w.ID, "baseline"); err != nil {
+		t.Fatal(err)
+	}
+	w = h.run(w.ID, 300)
+	mustState(t, w, StateBlocked)
+	reasonHas(t, w, "twice", "no product verdict")
+}
+
+// An input that changes while a cycle's reviewers work stops the workflow
+// after the cycle; once its content is back, retry goes on.
+func TestRefactoring_RetryGoesOnAfterAHoldBetweenCycles(t *testing.T) {
+	h, crew := newRefactorHarness(t)
+	fixture := filepath.Join(t.TempDir(), "fixture.txt")
+	writeT(t, fixture, "v1\n")
+	crew.plan = func(p *TestPlan) { p.Inputs = append(p.Inputs, PlanInput{Name: "fixture", Path: fixture}) }
+	w := h.createRefactoring()
+	ctx := context.Background()
+	for i := 0; i < 300 && w.State == StateActive; i++ {
+		w2, task, atts, err := h.c.load(w.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		done := len(h.refactorState(w.ID).Cycles) == 1
+		for _, a := range atts {
+			done = done && a.ExecState.Terminal()
+		}
+		if done { // the cycle's checks have run: the input changes behind them
+			writeT(t, fixture, "v2\n")
+		}
+		if _, err := h.c.stepRefactoring(ctx, w2, task, atts); err != nil {
+			t.Fatal(err)
+		}
+		if w, err = h.c.Store.View().Workflow(w.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mustState(t, w, StateBlocked)
+	reasonHas(t, w, "input:fixture changed since the baseline")
+	if st := h.refactorState(w.ID); st.passedCycles() != 1 {
+		t.Fatalf("%d cycles passed, want the hold after the first", st.passedCycles())
+	}
+	writeT(t, fixture, "v1\n")
+	if _, err := h.c.Retry(ctx, w.ID, RetryOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	w = h.run(w.ID, 400)
+	mustState(t, w, StateReady)
+	if st := h.refactorState(w.ID); st.passedCycles() != 3 || st.integration().N != 1 {
+		t.Fatalf("%d cycles, integration %d", st.passedCycles(), st.integration().N)
+	}
+}
+
+// Cancelling keeps the lease of a device the suite left in a state nobody
+// agreed to, as the driver does.
+func TestRefactoring_CancelKeepsADeviceInAnUnknownState(t *testing.T) {
+	for name, check := range map[string]string{
+		"link lost":     "echo {candidate} > LAB; exit 255",
+		"unknown build": "echo fedcba9876543210 > LAB; " + deviceOK,
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, _, w := deviceGateRun(t, func(p *TestPlan, lab string) {
+				p.Hardware.Targets[0].Restore, p.Hardware.Targets[0].Leave = nil, "the lab keeps the newest build"
+				p.Checks[1].Argv = []string{"sh", "-c", strings.ReplaceAll(check, "LAB", lab)}
+			})
+			mustState(t, w, StateBlocked)
+			h.c.CancelWait = 200 * time.Millisecond
+			res, err := h.c.Cancel(context.Background(), w.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if leases, _ := h.c.Store.View().Leases(); len(leases) != 1 || len(res.Kept) != 1 {
+				t.Fatalf("released %v, kept %v, leases %+v", res.Released, res.Kept, leases)
+			}
+		})
+	}
+}
+
+// The identity command runs where nothing names the candidate, and the
+// approval shows it.
+func TestRefactoring_TheIdentityCommandSeesNoCandidate(t *testing.T) {
+	h, crew := newRefactorHarness(t)
+	crew.plan = func(p *TestPlan) {
+		hardwarePlan(p, crew.lab, deviceOK)
+		p.Checks[1].Argv = []string{"sh", "-c", deviceOK} // installs nothing
+		p.Hardware.Targets[0].Identity = []string{"sh", "-c", "host=" + crew.lab + `; echo RUNNING_BUILD=$(sed -n 's/^  "candidate_commit": "\(.*\)",$/\1/p' ../../../check-spec.json)`}
+	}
+	w := h.createRefactoring()
+	w = h.run(w.ID, 300)
+	mustState(t, w, StateWaitingInput)
+	reasonHas(t, w, "a shows its build by `sh -c host="+crew.lab, "restored by")
+	if _, err := h.c.Approve(context.Background(), w.ID, "device"); err != nil {
+		t.Fatal(err)
+	}
+	w = h.run(w.ID, 100)
+	mustState(t, w, StateBlocked)
+	reasonHas(t, w, "identity-a")
+}
+
+// A suite that failed on another build says nothing about the candidate:
+// the lead gets no repair for it.
+func TestRefactoring_AFailureOnAnotherBuildIsNoFinding(t *testing.T) {
+	h, _, w := deviceGateRun(t, func(p *TestPlan, lab string) {
+		p.Checks[1].Argv = []string{"sh", "-c", "echo fedcba9876543210 > " + lab + `; echo '{"Action":"fail","Package":"dut","Test":"TestLink"}'; exit 1`}
+	})
+	mustState(t, w, StateBlocked)
+	reasonHas(t, w, "not the candidate")
+	if f := h.refactorState(w.ID).finding("I1-D1"); f != nil {
+		t.Fatalf("a finding for the lead: %+v", f)
+	}
+}
